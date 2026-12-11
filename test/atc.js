@@ -239,5 +239,47 @@ const OFP = {
     assert.strictEqual(out.length, 2, 'pas de répétition');
   });
 
+  await test('ATIS : lettre, météo, pistes fermées, METAR', () => {
+    const ATIS = require('../src/atis');
+    const { parse } = require('../src/metar');
+    const m = parse({ icaoId: 'LFML', reportTime: '2026-12-11 16:30:00', temp: 9, dewp: 3, wdir: 320, wspd: 18, wgst: 28, visib: '6+', altim: 1018,
+      clouds: [{ cover: 'BKN', base: 3500 }], rawOb: 'LFML 111630Z 32018G28KT 9999 BKN035 09/03 Q1018' });
+    assert.strictEqual(m.qnh, 1018); assert.strictEqual(m.wind.dir, 320); assert.strictEqual(m.wind.gust, 28); assert.strictEqual(m.visKm, 10); assert(!m.cavok);
+    const a = ATIS.build({ lang: 'fr', name: 'Marseille', letter: 'Bravo', now: Date.UTC(2026, 11, 11, 16, 30), arrRwy: '31R', closed: ['13L/31R'], wx: m });
+    assert(/Ici Marseille, information Bravo, enregistrée à 16 heures 30 UTC, piste en service 31R, piste 13L\/31R fermée, vent 320 degrés, 18 nœuds, rafales 28 nœuds/.test(a.text), a.text);
+    assert(/nuages fragmentés à 3500 pieds, température 9, point de rosée 3, QNH 1018, accusez réception de l’information Bravo/.test(a.text), a.text);
+    assert(/QNH un zéro un huit/.test(a.say));
+    const e = ATIS.build({ lang: 'en', name: 'Heathrow', letter: 'X-ray', now: 0, depRwy: '27R', wx: { wind: { kt: 1 }, cavok: true, temp: -2, qnh: 1009 } });
+    assert(/Heathrow information X-ray, time 0000, runway in use 27R, wind calm, CAVOK, temperature -2, QNH 1009/.test(e.text), e.text);
+    assert(/minus 2/.test(e.say));
+    assert.strictEqual(ATIS.letterIn('Prévol, Tricolore 1204, avec l’information Bravo, demandons la clearance'), 'Bravo');
+    assert.strictEqual(ATIS.letterIn('with information x-ray'), 'X-ray');
+    assert.strictEqual(ATIS.letterIn('information C'), 'Charlie');
+    const L = new ATIS.Letters();
+    const l1 = L.get('LFPG', 0, '26R'); assert.strictEqual(L.get('LFPG', 1000, '26R'), l1);
+    assert.notStrictEqual(L.get('LFPG', 2000, '08L'), l1, 'la lettre change avec la piste');
+    assert.notStrictEqual(L.get('LFPG', 3600000 * 2, '08L'), L.get('LFPG', 2000, '08L'), 'et avec l’heure');
+  });
+
+  await test('clearance : information rappelée si le pilote ne l’annonce pas', async () => {
+    let t = Date.UTC(2026, 11, 11, 16, 0);
+    const c = new Controller({ delay: 0, now: () => t });
+    const out = []; c.on('tx', (m) => out.push(m));
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    const gate = { lat: 49.0040, lon: 2.5710, onGround: true, gs: 0, ialt: 392, agl: 0, wind: { dir: 260, kt: 12 }, wx: { temp: 8, qnh: 1013, visKm: 10 }, simTime: t };
+    c.tick(gate, []);
+    const a = c.heardAtis('dep');
+    assert(/information/.test(a.text) && /QNH 1013/.test(a.text) && /piste en service 26R/.test(a.text), a.text);
+    const flush = () => new Promise((r) => setTimeout(r, 5));
+    const s = c.suggestions().find((x) => x.intent === 'clearance');
+    assert(s.text.includes('avec l’information ' + a.letter), s.text);
+    c.pilotSays(s.text, 'clearance'); await flush();
+    assert(/^Tricolore 1204, autorisé Marseille/.test(out[out.length - 1].text), 'lettre annoncée : pas de rappel');
+    const c2 = new Controller({ delay: 0, now: () => t }); const o2 = []; c2.on('tx', (m) => o2.push(m));
+    c2.setPlan(simbrief.parse(OFP)); c2.setAirports(LFPG, LFML); c2.tick(gate, []);
+    c2.pilotSays('Prévol, Tricolore 1204, demandons la clearance'); await flush();
+    assert(/^Tricolore 1204, information [A-Z][a-z-]+ en vigueur, QNH 1013, autorisé Marseille/.test(o2[o2.length - 1].text), o2[o2.length - 1].text);
+  });
+
   console.log('\n' + n + ' tests réussis');
 })().catch((e) => { console.error(e); process.exit(1); });

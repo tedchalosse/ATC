@@ -19,6 +19,7 @@ const USER_VARS = [
   ['PLANE ALT ABOVE GROUND', 'feet'], ['GROUND VELOCITY', 'knots'], ['AIRSPEED INDICATED', 'knots'], ['VERTICAL SPEED', 'feet per minute'],
   ['PLANE HEADING DEGREES TRUE', 'degrees'], ['SIM ON GROUND', 'bool'], ['GENERAL ENG COMBUSTION:1', 'bool'], ['BRAKE PARKING POSITION', 'bool'],
   ['AMBIENT WIND DIRECTION', 'degrees'], ['AMBIENT WIND VELOCITY', 'knots'],
+  ['AMBIENT TEMPERATURE', 'celsius'], ['SEA LEVEL PRESSURE', 'millibars'], ['AMBIENT VISIBILITY', 'meters'],
   ['ZULU TIME', 'seconds'], ['ZULU DAY OF MONTH', 'number'], ['ZULU MONTH OF YEAR', 'number'], ['ZULU YEAR', 'number']
 ];
 const AI_VARS = [['PLANE LATITUDE', 'degrees'], ['PLANE LONGITUDE', 'degrees'], ['PLANE ALTITUDE', 'feet'], ['GROUND VELOCITY', 'knots'],
@@ -77,10 +78,10 @@ class Sim extends EventEmitter {
       const b = d.data;
       if (d.requestID === REQ_USER) {
         const v = USER_VARS.map(() => f64(b));
-        const [lat, lon, alt, ialt, agl, gs, ias, vs, hdg, ground, eng, pbrake, wdir, wspd, zulu, day, month, year] = v;
+        const [lat, lon, alt, ialt, agl, gs, ias, vs, hdg, ground, eng, pbrake, wdir, wspd, temp, slp, vis, zulu, day, month, year] = v;
         const simTime = Date.UTC(year, month - 1, day) + Math.round(zulu * 1000);
         this.user = { lat, lon, alt, ialt, agl, gs, ias, vs, hdg, onGround: ground > 0.5, engines: eng > 0.5, parkingBrake: pbrake > 0.5,
-          wind: { dir: wdir, kt: wspd }, simTime: Number.isFinite(simTime) ? simTime : Date.now() };
+          wind: { dir: wdir, kt: wspd }, wx: { temp: Math.round(temp), qnh: Math.round(slp), visKm: Math.round(vis / 100) / 10 }, simTime: Number.isFinite(simTime) ? simTime : Date.now() };
         this.emit('user', this.user);
         return;
       }

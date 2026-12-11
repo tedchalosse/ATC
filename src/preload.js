@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   say: (text, intent, byVoice) => ipcRenderer.invoke('say', text, intent, !!byVoice),
   listen: (wav) => ipcRenderer.invoke('listen', wav),
   resync: () => ipcRenderer.invoke('resync'),
+  atis: (which) => ipcRenderer.invoke('atis', which),
   models: () => ipcRenderer.invoke('models'),
   browse: () => ipcRenderer.invoke('browse'),
   save: (s) => ipcRenderer.invoke('save', s),

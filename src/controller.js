@@ -7,6 +7,7 @@ const geo = require('./geo');
 const P = require('./phrases');
 const RW = require('./runways');
 const pilot = require('./pilot');
+const ATIS = require('./atis');
 
 // centres de contrôle (France : le plus proche ; ailleurs : par pays)
 const ACC_FR = [['Paris', 48.9, 2.4], ['Reims', 49.3, 4.6], ['Brest', 48.2, -3.5], ['Bordeaux', 44.8, -0.6], ['Marseille', 43.6, 5.1]];
@@ -46,6 +47,7 @@ class Controller extends EventEmitter {
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
     this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];
     this.holds = new Map(); this.log = [];
+    this.metars = this.metars || {}; this.letters = this.letters || new ATIS.Letters(); this.atisAck = {};
   }
   setSettings(s) { Object.assign(this.settings, s || {}); }
 
@@ -92,16 +94,55 @@ class Controller extends EventEmitter {
   current(pos) { return this.stationInfo(this.station, this.stationAptKey || 'dep', pos); }
 
   // pistes en service : celle du départ est figée dès le roulage, celle de l'arrivée dès l'approche
+  // météo d'un aéroport : celle du simu si vous y êtes (au sol ou très près et bas), sinon le METAR réel
+  setMetar(icao, m) { if (icao) this.metars[String(icao).toUpperCase()] = m || null; }
+  weather(which) {
+    const apt = this.aptFor(which); if (!apt) return null;
+    const u = this.lastUser;
+    const near = u && geo.nm(u, apt) < (u.onGround ? 5 : 15) && (u.onGround || (u.agl != null && u.agl < 3000));
+    if (near && u.wind) return { wind: u.wind, temp: u.wx && u.wx.temp, qnh: u.wx && u.wx.qnh, visKm: u.wx && u.wx.visKm, cavok: false, clouds: [], source: 'simu' };
+    const m = this.metars[apt.icao];
+    if (m) return Object.assign({ source: 'metar' }, m);
+    return null;
+  }
+  // pistes en service : celle du départ est figée dès le roulage, celle de l'arrivée dès l'approche
   runways() {
-    const wind = this.lastUser && this.lastUser.wind;
     const closed = this.settings.closed;
     if (this.dep && this.dep.runways && (!this.depRwy || this.phaseIs('gate', 'cleared', 'push'))) {
-      this.depRwy = RW.choose(this.dep.runways, wind, { closed, planned: this.plan && this.plan.origin.runway }) || this.depRwy;
+      const w = this.weather('dep');
+      this.depRwy = RW.choose(this.dep.runways, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.origin.runway }) || this.depRwy;
     }
     if (this.arr && this.arr.runways && (!this.arrRwy || !this.phaseIs('approach', 'final', 'landed', 'parking', 'done'))) {
-      const near = this.lastUser && geo.nm(this.lastUser, this.arr) < 150;
-      this.arrRwy = RW.choose(this.arr.runways, near ? wind : null, { closed, planned: this.plan && this.plan.dest.runway }) || this.arrRwy;
+      const w = this.weather('arr');
+      this.arrRwy = RW.choose(this.arr.runways, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.dest.runway }) || this.arrRwy;
     }
+  }
+
+  // ---------- ATIS ----------
+  atis(which) {
+    if (!this.plan) return null;
+    this.runways();
+    const apt = this.aptFor(which);
+    const icao = apt ? apt.icao : (which === 'arr' ? this.plan.dest.icao : this.plan.origin.icao);
+    const lang = this.lang(icao);
+    const rwy = which === 'arr' ? this.arrRwy : this.depRwy;
+    const letter = this.letters.get(icao, (this.lastUser && this.lastUser.simTime) || this.now(), rwy && rwy.name);
+    const f = apt && apt.freqs && apt.freqs.find((x) => x.type === 'atis');
+    const closedPairs = [...new Set(RW.ends((apt && apt.runways) || []).filter((e) => RW.closedSet(this.settings.closed, RW.ends(apt.runways)).has(e.name)).map((e) => e.pair))];
+    const name = apt ? (P.stationBase(apt.name) || icao) : icao;
+    const b = ATIS.build({ lang, name, letter, now: (this.lastUser && this.lastUser.simTime) || this.now(), depRwy: which === 'dep' && rwy ? rwy.name : null,
+      arrRwy: which === 'arr' && rwy ? rwy.name : null, closed: closedPairs, wx: this.weather(which) || {} });
+    return Object.assign(b, { icao, which, lang, freq: f ? f.mhz : null, station: name + ' ATIS', source: (this.weather(which) || {}).source || 'aucune' });
+  }
+  heardAtis(which) { const a = this.atis(which); if (a) { this.flags.atisHeard = Object.assign({}, this.flags.atisHeard, { [which]: a.letter }); } return a; }
+  atisPart(which, lang) {
+    const a = this.atis(which); if (!a) return [];
+    const w = this.weather(which);
+    const fr = lang === 'fr';
+    const out = [fr ? `information ${a.letter} en vigueur` : `information ${a.letter} is current`];
+    if (w && w.qnh) out.push(',', { text: `QNH ${w.qnh}`, say: `QNH ${P.digits(String(w.qnh), lang)}` });
+    out.push(',');
+    return out;
   }
   handoff(role, aptKey) { this.station = role; this.stationAptKey = aptKey; this.flags.needCheckin = true; }
   // « MARSEILLE PROVENCE » → « Marseille » (nom de ville dit à la radio)
@@ -145,6 +186,8 @@ class Controller extends EventEmitter {
     const st = this.current(this.lastUser);
     this.tx('me', st, { text, say: this.spoken(text, st.lang) }, { byVoice: !!byVoice });
     this.lastUserTx = this.now();
+    const heard = ATIS.letterIn(text);
+    if (heard) this.atisAck[this.phaseIs('gate', 'cleared', 'push', 'taxi', 'holding', 'takeoff', 'departure', 'climb') ? 'dep' : 'arr'] = heard;
     const p = pilot.parse(text);
     if (intentHint) p.intent = intentHint;
     this.handle(p);
@@ -173,7 +216,10 @@ class Controller extends EventEmitter {
     const add = (intent, text) => out.push({ intent, text });
     if (this.expect) add('readback', this.readbackText());
     switch (this.phase) {
-      case 'gate': add('clearance', fr ? `${st}, ${cs}, à destination de ${this.plan.dest.icao}, demandons la clearance` : `${st}, ${cs}, IFR to ${this.plan.dest.icao}, request clearance`); break;
+      case 'gate': {
+        const L = this.flags.atisHeard && this.flags.atisHeard.dep;
+        add('clearance', fr ? `${st}, ${cs}, à destination de ${this.plan.dest.icao}${L ? ', avec l’information ' + L : ''}, demandons la clearance` : `${st}, ${cs}, IFR to ${this.plan.dest.icao}${L ? ', with information ' + L : ''}, request clearance`); break;
+      }
       case 'cleared': add('pushback', fr ? `${st}, ${cs}, demandons repoussage et mise en route` : `${st}, ${cs}, request pushback and startup`);
         add('taxi', fr ? `${st}, ${cs}, demandons le roulage` : `${st}, ${cs}, request taxi`); break;
       case 'push': add('taxi', fr ? `${st}, ${cs}, demandons le roulage` : `${st}, ${cs}, request taxi`); break;
@@ -199,7 +245,9 @@ class Controller extends EventEmitter {
     const st = this.current(this.lastUser).name;
     const u = this.lastUser || {};
     const lvl = u.ialt > 5000 ? (fr ? `, niveau ${Math.round(u.ialt / 100)}` : `, flight level ${Math.round(u.ialt / 100)}`) : '';
-    return fr ? `${st}, bonjour, ${cs}${lvl}` : `${st}, hello, ${cs}${lvl}`;
+    const L = this.station === 'approach' && this.flags.atisHeard && this.flags.atisHeard.arr;
+    const info = L ? (fr ? `, avec l’information ${L}` : `, information ${L}`) : '';
+    return fr ? `${st}, bonjour, ${cs}${lvl}${info}` : `${st}, hello, ${cs}${lvl}${info}`;
   }
   readbackText() {
     const e = this.expect; if (!e) return '';
@@ -260,7 +308,9 @@ class Controller extends EventEmitter {
     const sid = this.plan.sid && rwy === this.plan.origin.runway ? (fr ? `départ ${this.plan.sid}` : `${this.plan.sid} departure`) : (fr ? 'départ radar' : 'radar vectors departure');
     const gnd = this.stationInfo('ground', 'dep');
     this.phase = 'cleared';
-    this.say('clearance', 'dep', [fr ? `autorisé ${dest}` : `cleared to ${dest}`, ',', sid, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang), ',',
+    const cur = this.atis('dep');
+    const info = cur && this.atisAck.dep !== cur.letter ? this.atisPart('dep', lang) : [];
+    this.say('clearance', 'dep', [...info, fr ? `autorisé ${dest}` : `cleared to ${dest}`, ',', sid, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang), ',',
       fr ? 'montée initiale' : 'climb', this.levelPart(c, lang), ',', fr ? 'transpondeur' : 'squawk', P.squawk(this.squawk, lang)],
     [rwy, this.squawk], () => this.say('clearance', 'dep', [fr ? 'collationnement correct' : 'readback correct', gnd.freq ? ',' : '',
       gnd.freq ? (fr ? 'rappelez prêt au repoussage sur' : 'call ready for pushback on') : '', gnd.freq ? P.freq(gnd.freq, lang) : '']) && this.handoff('ground', 'dep'));
@@ -353,7 +403,9 @@ class Controller extends EventEmitter {
       this.phase = 'approach';
       const rwy = this.arrRwy ? this.arrRwy.name : this.plan.dest.runway;
       const alt = Math.ceil(((this.arr && this.arr.alt) || 0) / 1000) * 1000 + 4000;
-      return this.say('approach', 'arr', [fr ? 'identifié, descendez' : 'radar contact, descend', P.altitude(alt, lang), ',', fr ? 'attendez approche ILS piste' : 'expect ILS approach runway', P.runway(rwy, lang)], [rwy]);
+      const cur = this.atis('arr');
+      const info = cur && this.atisAck.arr !== cur.letter ? this.atisPart('arr', lang) : [];
+      return this.say('approach', 'arr', [...info, fr ? 'identifié, descendez' : 'radar contact, descend', P.altitude(alt, lang), ',', fr ? 'attendez approche ILS piste' : 'expect ILS approach runway', P.runway(rwy, lang)], [rwy]);
     }
     if (this.phaseIs('final')) return this.tryLanding(true);
     if (this.phaseIs('landed', 'parking')) {
@@ -609,7 +661,7 @@ class Controller extends EventEmitter {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
       phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
       depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel,
-      stepIdx: this.stepIdx, expect: !!this.expect, queue, suggestions: this.suggestions(),
+      stepIdx: this.stepIdx, expect: !!this.expect, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),
       closed: [...RW.closedSet(this.settings.closed, RW.ends([].concat((this.dep && this.dep.runways) || [], (this.arr && this.arr.runways) || [])))]
     };
   }

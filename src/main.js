@@ -17,6 +17,7 @@ const { OpenSky } = require('./opensky');
 const { Company } = require('./company');
 const { Controller } = require('./controller');
 const { Voice, voiceFor } = require('./voice');
+const { Metar } = require('./metar');
 const AIRLINES = require('./data/compagnies.json');
 
 const dataDir = () => app.getPath('userData');
@@ -37,6 +38,7 @@ function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.write
 
 let win = null;
 let sim, engine, opensky, company, ctl, voice;
+const metar = new Metar();
 let models = new fsltl.Models([]);
 let fsltlInfo = { found: false, files: [] };
 let program = { list: schedule.BUNDLED.flights, source: 'intégré', at: 0 };
@@ -134,6 +136,7 @@ async function loadPlan() {
     planErr = '';
     log('Plan SimBrief : ' + p.callsign + ' ' + p.origin.icao + ' → ' + p.dest.icao);
     await loadAirports();
+    refreshMetars().catch(() => {});
   } catch (e) { planErr = String(e.message || e); log('SimBrief : ' + planErr); }
   push();
   return state();
@@ -168,6 +171,12 @@ function atcLoop() {
   push();
 }
 function push() { send('state', state()); }
+
+// météo réelle (METAR) des aéroports de départ et d'arrivée, toutes les 10 minutes
+async function refreshMetars() {
+  if (!ctl || !ctl.plan) return;
+  for (const icao of [ctl.plan.origin.icao, ctl.plan.dest.icao]) ctl.setMetar(icao, await metar.get(icao));
+}
 
 function state() {
   const u = sim && sim.user;
@@ -221,6 +230,19 @@ app.whenReady().then(async () => {
   ipcMain.handle('listen', async (_e, wav) => {
     try { return { text: await voice.listen(Buffer.from(wav), ctl.lang()) }; } catch (e) { return { error: String(e.message || e) }; }
   });
+  // ATIS : texte + voix (une voix posée, sans effet de contrôleur pressé)
+  ipcMain.handle('atis', async (_e, which) => {
+    await refreshMetars().catch(() => {});
+    const a = ctl.heardAtis(which === 'arr' ? 'arr' : 'dep');
+    if (!a) return { error: 'Chargez d’abord votre plan SimBrief.' };
+    push();
+    let audio = null;
+    if (voice.ready) {
+      const v = a.lang === 'fr' ? 'fr-FR-JacquelineNeural' : 'en-GB-LibbyNeural';
+      try { const buf = await voice.speak(a.say, v, a.lang, '-4%'); audio = buf.toString('base64'); } catch (e) { log('voix ATIS : ' + e.message); }
+    }
+    return { atis: a, audio };
+  });
   ipcMain.handle('resync', () => { if (sim.user) ctl.resync(sim.user); push(); return state(); });
   ipcMain.handle('models', () => ({ found: fsltlInfo.found, count: models.count, community: settings.community }));
   ipcMain.handle('browse', async () => {
@@ -271,6 +293,7 @@ app.whenReady().then(async () => {
   refreshProgram().catch(() => {});
   if (settings.simbriefUser || process.env.ATC_DEMO_OFP) loadPlan();
   setInterval(atcLoop, 2000);
+  setInterval(() => refreshMetars().catch(() => {}), 10 * 60000);
   setInterval(trafficLoop, 5000);
   setTimeout(trafficLoop, 1500);
 

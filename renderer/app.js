@@ -117,6 +117,8 @@ function render(s) {
   const p = a.plan;
   $('planPill').textContent = p ? `Plan SimBrief · ${p.callsign} ${p.origin.icao} → ${p.dest.icao}` : 'Pas de plan SimBrief';
   $('planErr').textContent = s.planErr || '';
+  $('atisDep').textContent = p ? 'Départ ' + p.origin.icao : 'Départ';
+  $('atisArr').textContent = p ? 'Arrivée ' + p.dest.icao : 'Arrivée';
   $('planBox').innerHTML = p ? `<b>${esc(p.callsign)}</b> · ${esc(p.origin.icao)} → ${esc(p.dest.icao)}<br>${p.sid ? 'SID ' + esc(p.sid) + ' · ' : ''}${p.star ? 'STAR ' + esc(p.star) + ' · ' : ''}croisière FL${esc(p.initialFl)}` : 'Aucun plan chargé.';
 
   const st = a.station;
@@ -232,6 +234,22 @@ $('vTest').addEventListener('click', async () => {
   $('vTestMsg').textContent = '';
   Radio.unlock(); Radio.setEffect($('sRadio').checked); Radio.playRaw(r.audio);
 });
+// ---------- ATIS ----------
+async function playAtis(which) {
+  Radio.unlock();
+  $('atisHead').textContent = 'Réception de l’ATIS…';
+  const r = await window.api.atis(which);
+  if (r.error) { $('atisHead').textContent = r.error; return; }
+  const a = r.atis;
+  $('atisHead').innerHTML = `<b>${esc(a.station)}</b>${a.freq ? ' · ' + Number(a.freq).toFixed(3) : ''} · information <b>${esc(a.letter)}</b>` +
+    (a.source === 'metar' ? ' · météo réelle (METAR)' : a.source === 'simu' ? ' · météo du simu' : ' · météo indisponible');
+  $('atisText').hidden = false; $('atisText').textContent = a.text;
+  if (r.audio) { await Radio.atisStart(r.audio, () => { $('atisStop').hidden = true; }); $('atisStop').hidden = false; }
+}
+$('atisDep').addEventListener('click', () => playAtis('dep'));
+$('atisArr').addEventListener('click', () => playAtis('arr'));
+$('atisStop').addEventListener('click', () => { Radio.atisStop(); $('atisStop').hidden = true; });
+
 $('loadPlan').addEventListener('click', async () => { $('planErr').textContent = 'Chargement…'; render(await window.api.loadPlan()); });
 $('resync').addEventListener('click', async () => render(await window.api.resync()));
 

@@ -61,6 +61,12 @@
         <p class="small" id="planErr"></p>
       </div>
       <div class="card pad stack">
+        <h2>ATIS</h2>
+        <div class="inline"><button type="button" class="btn ghost" id="atisDep">Départ</button><button type="button" class="btn ghost" id="atisArr">Arrivée</button><button type="button" class="btn ghost" id="atisStop" hidden>Arrêter</button></div>
+        <div class="small" id="atisHead">Écoutez l'ATIS avant de demander votre clearance.</div>
+        <div class="mono" id="atisText" hidden></div>
+      </div>
+      <div class="card pad stack">
         <h2>Votre clearance</h2>
         <div class="mono" id="clr">—</div>
         <div class="kv"><div><span>Piste départ</span><b id="kDep">—</b></div><div><span>Piste arrivée</span><b id="kArr">—</b></div><div><span>Transpondeur</span><b id="kSq">—</b></div><div><span>Niveau autorisé</span><b id="kLvl">—</b></div></div>

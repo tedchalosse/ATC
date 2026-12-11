@@ -55,9 +55,11 @@ window.Radio = (() => {
     while (queue.length) {
       const item = queue.shift();
       if (onStart) onStart(item);
+      duck(true);
       try { if (item.audio) await playOne(item); else await new Promise((r) => setTimeout(r, 400)); } catch (e) { console.log('[radio]', e.message); }
       if (item.done) item.done();
     }
+    duck(false);
     playing = false;
   }
 
@@ -92,7 +94,30 @@ window.Radio = (() => {
     return new Uint8Array(wav);
   }
 
+  // ATIS : joué en boucle sur son propre canal (comme une deuxième radio), jusqu'à l'arrêt
+  let atisSrc = null, atisGain = null;
+  async function atisStart(b64, onEnd) {
+    atisStop();
+    const c = ac();
+    const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+    const buf = await c.decodeAudioData(bytes.buffer.slice(0));
+    const gap = c.createBuffer(1, Math.ceil(c.sampleRate * (buf.duration + 2.5)), c.sampleRate);
+    gap.getChannelData(0).set(buf.getChannelData(0)); // message + 2,5 s de silence, puis on recommence
+    atisSrc = c.createBufferSource(); atisSrc.buffer = gap; atisSrc.loop = true;
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 300;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200;
+    atisGain = c.createGain(); atisGain.gain.value = 0.55;
+    atisSrc.connect(effect ? hp : atisGain); if (effect) hp.connect(lp).connect(atisGain);
+    atisGain.connect(c.destination);
+    atisSrc.onended = () => { if (onEnd) onEnd(); };
+    atisSrc.start();
+  }
+  function atisStop() { if (atisSrc) { try { atisSrc.stop(); } catch (e) { /* rien */ } atisSrc = null; } }
+  // le contrôleur passe devant l'ATIS : on baisse l'ATIS pendant ses messages
+  function duck(on) { if (atisGain) atisGain.gain.value = on ? 0.12 : 0.55; }
+
   return {
+    atisStart, atisStop, duck, get atisOn() { return !!atisSrc; },
     setEffect: (on) => { effect = !!on; },
     play: (item) => { queue.push(item); pump(); },
     onStart: (cb) => { onStart = cb; },

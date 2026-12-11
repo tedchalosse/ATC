@@ -8,7 +8,11 @@
       "Le contrôle fait attendre au point d'arrêt et en finale quand la piste est occupée",
       "Voix de qualité Microsoft Azure avec effet radio, une voix par contrôleur",
       "Réponses par boutons, au clavier ou à la voix (bouton Parler, touche ou bouton du joystick)",
-      "Trafic Les Ailes Tricolores et autres compagnies (modèles FSLTL), qui parle sur votre fréquence"
+      "Trafic Les Ailes Tricolores et autres compagnies (modèles FSLTL), qui parle sur votre fréquence",
+      "ATIS du départ et de l'arrivée : lettre d'information, piste, vent, visibilité, nuages, température, QNH, pistes fermées, lu en boucle",
+      "Météo réelle (METAR) de l'aéroport d'arrivée pour l'ATIS et le choix de la piste",
+      "Le contrôleur rappelle l'information en vigueur et le QNH si vous ne l'annoncez pas",
+      "Voix de pilote pour vos messages cliqués ou écrits (option)"
     ],
     "removed": []
   }
