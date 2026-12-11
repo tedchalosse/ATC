@@ -116,11 +116,12 @@ function onTx(m) {
   const busy = (ctl.aircraft || []).length > 12;
   const msg = Object.assign({}, m);
   if (m.kind === 'me') {
-    // vos messages : lus par une voix de pilote si vous avez cliqué ou écrit (pas si vous avez parlé au micro)
+    // vos messages : lus par une voix de pilote si vous avez cliqué ou écrit (pas si vous avez parlé au micro),
+    // dans leur forme prononcée (« 26 droite », pas « 26R »)
     // le copilote (mode copilote ou logiciel Copilote) parle avec sa propre voix : Rémy, comme dans le logiciel Copilote
     const read = (settings.myVoice || m.byCopilot) && !m.byVoice && voice.ready;
     const mine = m.byCopilot ? 'fr-FR-RemyMultilingualNeural' : lang === 'fr' ? 'fr-FR-MauriceNeural' : 'en-GB-OliverNeural';
-    const pm = read ? voice.speak(m.byCopilot ? (m.say || m.text) : m.text, mine, lang, '+4%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
+    const pm = read ? voice.speak(m.say || m.text, mine, lang, '+4%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
     voiceChain = voiceChain.then(() => pm).then((buf) => send('tx', { msg, audio: buf ? buf.toString('base64') : null }));
     return;
   }

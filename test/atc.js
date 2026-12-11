@@ -299,6 +299,7 @@ const OFP = {
     c.pilotSays(c.suggestions().find((x) => x.intent === 'clearance').text, 'clearance'); await flush(); await flush();
     const rb = out.find((m) => m.byCopilot);
     assert(rb && /26R/.test(rb.text) && new RegExp(c.squawk).test(rb.text), 'collationnement de la clearance par le copilote : ' + (rb && rb.text));
+    assert(/26 droite/.test(rb.say) && !/26R/.test(rb.say), 'prononcé « 26 droite » : ' + rb.say);
     assert(/collationnement correct/.test(out.filter((m) => m.kind === 'atc').pop().text));
     // en croisière : présentation sur la nouvelle fréquence et demande du palier proposé
     c.phase = 'climb'; c.station = 'departure'; c.stationAptKey = 'dep'; c.clearedLevel = 150;
