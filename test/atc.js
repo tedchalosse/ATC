@@ -285,6 +285,35 @@ const OFP = {
     assert(/^Tricolore 1204, information [A-Z][a-z-]+ en vigueur, QNH 1013, autorisé Marseille/.test(o2[o2.length - 1].text), o2[o2.length - 1].text);
   });
 
+  await test('mode copilote : collationnements, présentations et palier automatiques', async () => {
+    let t = Date.UTC(2026, 11, 11, 16, 0);
+    const c = new Controller({ delay: 0, copilotDelay: 0, now: () => t, settings: { copilotMode: true } });
+    const out = []; c.on('tx', (m) => out.push(m));
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    const gate = { lat: 49.0040, lon: 2.5710, onGround: true, gs: 0, ialt: 392, agl: 0, wind: { dir: 260, kt: 12 }, wx: { temp: 8, qnh: 1013, visKm: 10 }, simTime: t };
+    c.tick(gate, []);
+    const flush = () => new Promise((r) => setTimeout(r, 20));
+    // à la porte : rien d'automatique tant que le pilote n'a pas demandé la clearance
+    c.say('clearance', 'dep', ['bonjour']); await flush();
+    assert(!out.some((m) => m.byCopilot), 'pas de réponse avant la demande de clearance');
+    c.pilotSays(c.suggestions().find((x) => x.intent === 'clearance').text, 'clearance'); await flush(); await flush();
+    const rb = out.find((m) => m.byCopilot);
+    assert(rb && /26R/.test(rb.text) && new RegExp(c.squawk).test(rb.text), 'collationnement de la clearance par le copilote : ' + (rb && rb.text));
+    assert(/collationnement correct/.test(out.filter((m) => m.kind === 'atc').pop().text));
+    // en croisière : présentation sur la nouvelle fréquence et demande du palier proposé
+    c.phase = 'climb'; c.station = 'departure'; c.stationAptKey = 'dep'; c.clearedLevel = 150;
+    t += 600000; const climb = { lat: 48.6, lon: 2.6, onGround: false, gs: 330, ialt: 11000, agl: 10500 };
+    c.tick(climb, []); await flush(); await flush(); await flush();
+    assert(out.some((m) => m.byCopilot && /Paris Contrôle/.test(m.station)), 'présentation automatique au Contrôle');
+    assert(/montez niveau 350/.test(out.filter((m) => m.kind === 'atc').pop().text));
+    await flush(); await flush();
+    assert(out.filter((m) => m.byCopilot).pop().text.includes('350'), 'collationnement du niveau 350');
+    t += 1800000; const cruise = { lat: 46.85, lon: 4.10, onGround: false, gs: 450, ialt: 35000, agl: 34000 };
+    c.tick(cruise, []); await flush(); await flush(); await flush(); await flush();
+    assert(out.some((m) => m.byCopilot && /demandons niveau 370/.test(m.text)), 'palier demandé par le copilote');
+    assert.strictEqual(c.clearedFt, 37000);
+  });
+
   await test('liaison copilote : état et demande de palier', async () => {
     const http = require('http');
     const { Liaison, PORT } = require('../src/liaison');

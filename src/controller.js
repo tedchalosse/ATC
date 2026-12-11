@@ -34,9 +34,10 @@ class Controller extends EventEmitter {
   constructor(opts) {
     super();
     const o = opts || {};
-    this.settings = Object.assign({ lang: 'auto', closed: '', hearOthers: true }, o.settings || {});
+    this.settings = Object.assign({ lang: 'auto', closed: '', hearOthers: true, copilotMode: false }, o.settings || {});
     this.now = o.now || (() => Date.now());
     this.delay = o.delay == null ? 2500 : o.delay; // temps de réponse du contrôleur (ms)
+    this.copilotDelay = o.copilotDelay == null ? 3500 : o.copilotDelay; // temps de réponse du copilote (ms)
     this.reset();
   }
 
@@ -161,8 +162,28 @@ class Controller extends EventEmitter {
     const m = Object.assign({ kind, station: station.name, role: station.role, freq: station.freq, lang: station.lang, text: msg.text, say: msg.say, at: this.now() }, extra || {});
     this.log.push(m); if (this.log.length > 300) this.log.shift();
     this.emit('tx', m);
-    if (kind === 'atc') this.lastToUser = m;
+    if (kind === 'atc') { this.lastToUser = m; this.scheduleCopilot(); }
     return m;
+  }
+
+  // ---------- mode copilote : réponses automatiques ----------
+  // Une fois la clearance demandée par le pilote, le copilote collationne, se présente sur
+  // chaque nouvelle fréquence et demande les paliers proposés. Les demandes (repoussage,
+  // roulage, prêt au départ) restent au pilote.
+  copilotActive() { return !!(this.settings.copilotMode && this.plan && !this.phaseIs('noplan', 'gate')); }
+  scheduleCopilot() {
+    if (!this.copilotActive()) return;
+    clearTimeout(this.copilotTimer);
+    this.copilotTimer = setTimeout(() => this.copilotReply(), this.copilotDelay);
+    this.timers.push(this.copilotTimer);
+  }
+  copilotReply() {
+    if (!this.copilotActive()) return;
+    const s = this.suggestions();
+    const pick = s.find((x) => x.intent === 'readback') || (this.flags.needCheckin && s.find((x) => x.intent === 'checkin'));
+    if (pick) { this.pilotSays(pick.text, pick.intent, false, true); return; }
+    const offer = this.stepOffer();
+    if (offer) { this.flags['stepReq' + this.stepIdx] = true; this.copiloteDemande('level', offer.fl, true); }
   }
   later(ms, fn) { const t = setTimeout(fn, ms); this.timers.push(t); }
   me(intentText) { return P.callsign(this.plan.callsign, this.lang()); }
@@ -181,10 +202,10 @@ class Controller extends EventEmitter {
 
   // ---------- ce que dit le pilote ----------
   // text : ce qu'il a dit/écrit ; fromButton : message tout prêt (intention connue)
-  pilotSays(text, intentHint, byVoice) {
+  pilotSays(text, intentHint, byVoice, byCopilot) {
     if (!this.plan) return { ok: false, error: 'Chargez d’abord votre plan SimBrief.' };
     const st = this.current(this.lastUser);
-    this.tx('me', st, { text, say: this.spoken(text, st.lang) }, { byVoice: !!byVoice });
+    this.tx('me', st, { text, say: this.spoken(text, st.lang) }, { byVoice: !!byVoice, byCopilot: !!byCopilot });
     this.lastUserTx = this.now();
     const heard = ATIS.letterIn(text);
     if (heard) this.atisAck[this.phaseIs('gate', 'cleared', 'push', 'taxi', 'holding', 'takeoff', 'departure', 'climb') ? 'dep' : 'arr'] = heard;
@@ -646,17 +667,19 @@ class Controller extends EventEmitter {
   stepOffer() {
     if (!this.plan || !this.phaseIs('cruise')) return null;
     const s = this.plan.steps[this.stepIdx];
-    return s && this.flags['step' + this.stepIdx] ? { fix: s.fix, fl: s.fl } : null;
+    return s && this.flags['step' + this.stepIdx] && !this.flags['stepReq' + this.stepIdx] ? { fix: s.fix, fl: s.fl } : null;
   }
 
   // demande faite par le copilote (logiciel Copilote) : on écrit la phrase du pilote et on la traite
-  copiloteDemande(kind, fl) {
+  copiloteDemande(kind, fl, byCopilot) {
     if (!this.plan) return { ok: false, error: 'pas de plan' };
+    if (kind === 'level' && this.flags['stepReq' + this.stepIdx] && !byCopilot) return { ok: true, already: true };
+    if (kind === 'level') this.flags['stepReq' + this.stepIdx] = true;
     const lang = this.lang(); const fr = lang === 'fr';
     const cs = P.callsign(this.plan.callsign, lang).text;
     const st = this.current(this.lastUser).name;
-    if (kind === 'level' && fl) return this.pilotSays(fr ? `${st}, ${cs}, demandons niveau ${fl}` : `${st}, ${cs}, request flight level ${fl}`, 'level');
-    if (kind === 'descent') return this.pilotSays(fr ? `${st}, ${cs}, prêts pour la descente` : `${st}, ${cs}, ready for descent`, 'descent');
+    if (kind === 'level' && fl) return this.pilotSays(fr ? `${st}, ${cs}, demandons niveau ${fl}` : `${st}, ${cs}, request flight level ${fl}`, 'level', false, true);
+    if (kind === 'descent') return this.pilotSays(fr ? `${st}, ${cs}, prêts pour la descente` : `${st}, ${cs}, ready for descent`, 'descent', false, true);
     return { ok: false, error: 'demande inconnue' };
   }
 
@@ -680,7 +703,7 @@ class Controller extends EventEmitter {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
       phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
       depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel, clearedFt: this.clearedFt, stepOffer: this.stepOffer(),
-      stepIdx: this.stepIdx, expect: !!this.expect, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),
+      stepIdx: this.stepIdx, expect: !!this.expect, copilotMode: !!this.settings.copilotMode, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),
       closed: [...RW.closedSet(this.settings.closed, RW.ends([].concat((this.dep && this.dep.runways) || [], (this.arr && this.arr.runways) || [])))]
     };
   }
