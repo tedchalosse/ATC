@@ -287,7 +287,7 @@ const OFP = {
 
   await test('mode copilote : collationnements, présentations et palier automatiques', async () => {
     let t = Date.UTC(2026, 11, 11, 16, 0);
-    const c = new Controller({ delay: 0, copilotDelay: 0, now: () => t, settings: { copilotMode: true } });
+    const c = new Controller({ delay: 0, copilotDelay: 0, speechMsPerChar: 0, now: () => t, settings: { copilotMode: true } });
     const out = []; c.on('tx', (m) => out.push(m));
     c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
     const gate = { lat: 49.0040, lon: 2.5710, onGround: true, gs: 0, ialt: 392, agl: 0, wind: { dir: 260, kt: 12 }, wx: { temp: 8, qnh: 1013, visKm: 10 }, simTime: t };

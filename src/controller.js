@@ -37,7 +37,8 @@ class Controller extends EventEmitter {
     this.settings = Object.assign({ lang: 'auto', closed: '', hearOthers: true, copilotMode: false }, o.settings || {});
     this.now = o.now || (() => Date.now());
     this.delay = o.delay == null ? 2500 : o.delay; // temps de réponse du contrôleur (ms)
-    this.copilotDelay = o.copilotDelay == null ? 3500 : o.copilotDelay; // temps de réponse du copilote (ms)
+    this.copilotDelay = o.copilotDelay == null ? 2000 : o.copilotDelay; // temps de réaction du copilote après la fin du message (ms)
+    this.speechMsPerChar = o.speechMsPerChar == null ? 70 : o.speechMsPerChar; // durée de parole estimée du contrôleur
     this.reset();
   }
 
@@ -174,7 +175,10 @@ class Controller extends EventEmitter {
   scheduleCopilot() {
     if (!this.copilotActive()) return;
     clearTimeout(this.copilotTimer);
-    this.copilotTimer = setTimeout(() => this.copilotReply(), this.copilotDelay);
+    // on laisse le contrôleur finir de parler (durée estimée d'après le message), puis un temps de réaction
+    const m = this.lastToUser;
+    const talk = m ? String(m.say || m.text || '').length * this.speechMsPerChar : 0;
+    this.copilotTimer = setTimeout(() => this.copilotReply(), talk + this.copilotDelay + Math.random() * 1000 * (this.copilotDelay ? 1 : 0));
     this.timers.push(this.copilotTimer);
   }
   copilotReply() {

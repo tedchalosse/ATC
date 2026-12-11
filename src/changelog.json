@@ -14,7 +14,8 @@
       "Le contrôleur rappelle l'information en vigueur et le QNH si vous ne l'annoncez pas",
       "Voix de pilote pour vos messages cliqués ou écrits (option)",
       "Liaison avec le logiciel Copilote : il suit les niveaux autorisés et demande les paliers à votre place",
-      "Mode copilote (Réglages) : une fois la clearance demandée, le copilote collationne, se présente à chaque contrôleur et demande les paliers, avec sa propre voix"
+      "Mode copilote (Réglages) : une fois la clearance demandée, le copilote collationne, se présente à chaque contrôleur et demande les paliers, avec sa propre voix",
+      "Le copilote attend que le contrôleur ait fini de parler avant de répondre"
     ],
     "removed": []
   }
