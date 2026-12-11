@@ -111,6 +111,7 @@ function render(s) {
   const on = s.sim.connected;
   $('simDot').classList.toggle('on', on);
   $('simText').textContent = on ? 'MSFS 2024 connecté' : 'MSFS 2024 : en attente du simulateur…';
+  $('copPill').hidden = !s.copilote;
   const t = s.sim.user ? s.sim.user.simTime : Date.now();
   $('clock').textContent = hm(t) + ' UTC' + (s.sim.user ? '' : ' (PC)');
   const a = s.atc || {};

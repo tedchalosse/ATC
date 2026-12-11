@@ -172,6 +172,8 @@ const OFP = {
     t += 1800000; const cruise = { lat: 46.85, lon: 4.10, onGround: false, gs: 450, ialt: 35000, agl: 34000 };
     c.tick(cruise, []);
     assert(/à l’approche de MTL, vous pouvez demander le niveau 370/.test(last().text), last().text);
+    assert.deepStrictEqual(c.view().stepOffer, { fix: 'MTL', fl: 370 }, 'palier proposé visible pour le copilote');
+    assert.strictEqual(c.view().clearedFt, 35000);
     const above = Object.assign({ callsign: 'EZY12', onGround: false, gs: 450, alt: 36000 }, geo.dest(cruise, 90, 4));
     c.tick(cruise, [above]);
     c.pilotSays('Tricolore 1204, demandons niveau 370'); await flush();
@@ -180,6 +182,8 @@ const OFP = {
     assert(/montez niveau 370/.test(last().text), last().text);
     c.pilotSays('montons 370 Tricolore 1204'); await flush();
     assert.strictEqual(c.stepIdx, 1);
+    assert.strictEqual(c.view().clearedFt, 37000, 'niveau autorisé lu par le copilote');
+    assert.strictEqual(c.view().stepOffer, null);
 
     // descente, approche, tour
     t += 600000; const tod = Object.assign({ onGround: false, gs: 450, ialt: 37000, agl: 36800 }, geo.dest(LFML, 340, 110));
@@ -279,6 +283,39 @@ const OFP = {
     c2.setPlan(simbrief.parse(OFP)); c2.setAirports(LFPG, LFML); c2.tick(gate, []);
     c2.pilotSays('Prévol, Tricolore 1204, demandons la clearance'); await flush();
     assert(/^Tricolore 1204, information [A-Z][a-z-]+ en vigueur, QNH 1013, autorisé Marseille/.test(o2[o2.length - 1].text), o2[o2.length - 1].text);
+  });
+
+  await test('liaison copilote : état et demande de palier', async () => {
+    const http = require('http');
+    const { Liaison, PORT } = require('../src/liaison');
+    let t = Date.UTC(2026, 11, 11, 16, 0);
+    const c = new Controller({ delay: 0, now: () => t });
+    const out = []; c.on('tx', (m) => out.push(m));
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    c.phase = 'cruise'; c.station = 'center'; c.clearedLevel = 350; c.clearedFt = 35000; c.flags.step0 = true;
+    c.lastUser = { lat: 46.85, lon: 4.10, onGround: false, gs: 450, ialt: 35000, agl: 34000 };
+    const L = new Liaison({ ctl: c, version: 'test' });
+    L.start(); await new Promise((r) => setTimeout(r, 100));
+    const req = (method, path, body, headers) => new Promise((res, rej) => {
+      const r = http.request({ host: '127.0.0.1', port: PORT, path, method, headers: Object.assign({ 'Content-Type': 'application/json' }, headers || {}) }, (x) => {
+        let d = ''; x.on('data', (k) => { d += k; }); x.on('end', () => res({ code: x.statusCode, json: JSON.parse(d) }));
+      });
+      r.on('error', rej); r.end(body ? JSON.stringify(body) : undefined);
+    });
+    try {
+      const e = await req('GET', '/copilote/etat');
+      assert.strictEqual(e.code, 200);
+      assert.strictEqual(e.json.clearedFt, 35000);
+      assert.deepStrictEqual(e.json.stepOffer, { fix: 'MTL', fl: 370 });
+      assert(L.connected, 'copilote vu comme relié');
+      const d = await req('POST', '/copilote/demande', { kind: 'level', fl: 370 });
+      assert.strictEqual(d.code, 200);
+      await new Promise((r) => setTimeout(r, 10));
+      assert(out.some((m) => m.kind === 'me' && /demandons niveau 370/.test(m.text)), 'demande du copilote envoyée');
+      assert(/montez niveau 370/.test(out[out.length - 1].text), out[out.length - 1].text);
+      assert.strictEqual((await req('GET', '/copilote/etat')).json.clearedFt, 37000);
+      assert.strictEqual((await req('GET', '/copilote/etat', null, { Origin: 'https://exemple.com' })).code, 403, 'pages web refusées');
+    } finally { L.stop(); }
   });
 
   console.log('\n' + n + ' tests réussis');

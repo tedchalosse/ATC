@@ -1,0 +1,76 @@
+'use strict';
+// Liaison avec le logiciel Copilote (sur le même PC).
+// Le copilote lit ici ce que le contrôle vient d'autoriser (niveau, transpondeur, poste…)
+// et peut faire une demande à votre place (niveau, descente), comme le pilote qui surveille.
+// Écoute uniquement sur 127.0.0.1 : rien n'est accessible depuis un autre ordinateur.
+
+const http = require('http');
+
+const PORT = 47820;
+
+class Liaison {
+  constructor({ ctl, version, log }) {
+    this.ctl = ctl;
+    this.version = version;
+    this.log = log || (() => {});
+    this.lastSeen = 0;
+    this.server = null;
+  }
+
+  get connected() { return Date.now() - this.lastSeen < 5000; }
+
+  start() {
+    this.server = http.createServer((req, res) => this.handle(req, res));
+    this.server.on('error', (e) => this.log('Liaison copilote indisponible : ' + e.message));
+    this.server.listen(PORT, '127.0.0.1', () => this.log('Liaison copilote prête (port ' + PORT + ')'));
+  }
+
+  stop() { if (this.server) this.server.close(); }
+
+  reply(res, code, obj) {
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(obj));
+  }
+
+  etat() {
+    const ctl = this.ctl;
+    const v = ctl.view();
+    const last = ctl.lastToUser;
+    return {
+      app: 'ATC', version: this.version,
+      plan: v.plan ? { callsign: v.plan.callsign, origin: v.plan.origin && v.plan.origin.icao, dest: v.plan.dest && v.plan.dest.icao } : null,
+      phase: v.phase, station: v.station ? { name: v.station.name, freq: v.station.freq } : null,
+      squawk: v.squawk, clearedFt: v.clearedFt, clearedLevel: v.clearedLevel, expect: v.expect,
+      stepOffer: v.stepOffer, depRwy: v.depRwy, arrRwy: v.arrRwy,
+      lastAtc: last ? { at: last.at, station: last.station, text: last.text } : null,
+    };
+  }
+
+  handle(req, res) {
+    // pas d'accès depuis une page web (seul le logiciel Copilote appelle la liaison)
+    if (req.headers.origin) return this.reply(res, 403, { error: 'refusé' });
+    const url = (req.url || '').split('?')[0];
+    if (req.method === 'GET' && url === '/copilote/etat') {
+      if (!this.connected) this.log('Copilote relié');
+      this.lastSeen = Date.now();
+      return this.reply(res, 200, this.etat());
+    }
+    if (req.method === 'POST' && url === '/copilote/demande') {
+      let body = '';
+      req.on('data', (c) => { body += c; if (body.length > 2000) req.destroy(); });
+      req.on('end', () => {
+        let d = {};
+        try { d = JSON.parse(body || '{}'); } catch (e) { return this.reply(res, 400, { error: 'JSON invalide' }); }
+        const fl = Number(d.fl);
+        const r = this.ctl.copiloteDemande(String(d.kind || ''), Number.isFinite(fl) && fl >= 10 && fl <= 600 ? Math.round(fl) : null);
+        this.log('Copilote : demande ' + d.kind + (d.fl ? ' FL' + d.fl : ''));
+        if (this.onChange) this.onChange();
+        return this.reply(res, r && r.ok ? 200 : 409, r || { ok: false });
+      });
+      return undefined;
+    }
+    return this.reply(res, 404, { error: 'inconnu' });
+  }
+}
+
+module.exports = { Liaison, PORT };

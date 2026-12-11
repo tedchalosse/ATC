@@ -18,6 +18,7 @@ const { Company } = require('./company');
 const { Controller } = require('./controller');
 const { Voice, voiceFor } = require('./voice');
 const { Metar } = require('./metar');
+const { Liaison } = require('./liaison');
 const AIRLINES = require('./data/compagnies.json');
 
 const dataDir = () => app.getPath('userData');
@@ -37,7 +38,7 @@ function loadSettings() {
 function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); }
 
 let win = null;
-let sim, engine, opensky, company, ctl, voice;
+let sim, engine, opensky, company, ctl, voice, liaison;
 const metar = new Metar();
 let models = new fsltl.Models([]);
 let fsltlInfo = { found: false, files: [] };
@@ -184,7 +185,7 @@ function state() {
   return {
     version: app.getVersion(),
     sim: { connected: !!(sim && sim.connected), user: u ? { lat: u.lat, lon: u.lon, ialt: u.ialt, gs: u.gs, onGround: u.onGround, wind: u.wind, simTime: u.simTime, hdg: u.hdg } : null },
-    atc: ctl ? ctl.view() : null, planErr,
+    atc: ctl ? ctl.view() : null, planErr, copilote: !!(liaison && liaison.connected),
     airports: ctl ? { dep: ctl.dep && { icao: ctl.dep.icao, name: ctl.dep.name, lat: ctl.dep.lat, lon: ctl.dep.lon, runways: ctl.dep.runways }, arr: ctl.arr && { icao: ctl.arr.icao, name: ctl.arr.name, lat: ctl.arr.lat, lon: ctl.arr.lon, runways: ctl.arr.runways } } : {},
     voice: { ready: voice && voice.ready, error: voice ? voice.error : '' },
     traffic: {
@@ -223,6 +224,9 @@ app.whenReady().then(async () => {
   ctl = new Controller({ settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers } });
   ctl.on('tx', onTx);
   ctl.on('hold', (h) => engine.hold(h.icao, h.ms));
+  liaison = new Liaison({ ctl, version: app.getVersion(), log });
+  liaison.onChange = () => push();
+  liaison.start();
 
   ipcMain.handle('state', () => state());
   ipcMain.handle('load-plan', () => loadPlan());

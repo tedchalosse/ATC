@@ -43,7 +43,7 @@ class Controller extends EventEmitter {
   reset() {
     this.plan = null; this.dep = null; this.arr = null;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null;
-    this.depRwy = null; this.arrRwy = null; this.squawk = null; this.initialAlt = null; this.clearedLevel = null;
+    this.depRwy = null; this.arrRwy = null; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
     this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];
     this.holds = new Map(); this.log = [];
@@ -303,7 +303,7 @@ class Controller extends EventEmitter {
     this.runways();
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     const rwy = this.depRwy ? this.depRwy.name : this.plan.origin.runway;
-    const c = this.initialClimb(); this.initialAlt = c;
+    const c = this.initialClimb(); this.initialAlt = c; this.clearedFt = c.kind === 'fl' ? c.fl * 100 : c.ft;
     const dest = this.city('dest');
     const sid = this.plan.sid && rwy === this.plan.origin.runway ? (fr ? `départ ${this.plan.sid}` : `${this.plan.sid} departure`) : (fr ? 'départ radar' : 'radar vectors departure');
     const gnd = this.stationInfo('ground', 'dep');
@@ -390,19 +390,20 @@ class Controller extends EventEmitter {
     if (this.phaseIs('holding')) return this.tryTakeoff(true);
     if (this.phaseIs('departure')) {
       const fl = Math.min(this.plan.initialFl || 150, 150);
-      this.phase = 'climb'; this.clearedLevel = fl;
+      this.phase = 'climb'; this.clearedLevel = fl; this.clearedFt = fl * 100;
       return this.say('departure', 'dep', [fr ? 'identifié, montez' : 'radar contact, climb', P.level(fl, lang)], [String(fl)]);
     }
     if (this.phaseIs('climb', 'cruise') && this.station === 'center') {
       this.phase = 'cruise';
       const fl = this.plan.initialFl;
-      if (u.ialt != null && u.ialt < fl * 100 - 300 && this.clearedLevel !== fl) { this.clearedLevel = fl; return this.say('center', null, [fr ? 'identifié, montez' : 'radar contact, climb', P.level(fl, lang)], [String(fl)]); }
+      if (u.ialt != null && u.ialt < fl * 100 - 300 && this.clearedLevel !== fl) { this.clearedLevel = fl; this.clearedFt = fl * 100; return this.say('center', null, [fr ? 'identifié, montez' : 'radar contact, climb', P.level(fl, lang)], [String(fl)]); }
       return this.say('center', null, [fr ? 'identifié' : 'radar contact']);
     }
     if (this.phaseIs('descent') && this.station === 'approach') {
       this.phase = 'approach';
       const rwy = this.arrRwy ? this.arrRwy.name : this.plan.dest.runway;
       const alt = Math.ceil(((this.arr && this.arr.alt) || 0) / 1000) * 1000 + 4000;
+      this.clearedFt = alt;
       const cur = this.atis('arr');
       const info = cur && this.atisAck.arr !== cur.letter ? this.atisPart('arr', lang) : [];
       return this.say('approach', 'arr', [...info, fr ? 'identifié, descendez' : 'radar contact, descend', P.altitude(alt, lang), ',', fr ? 'attendez approche ILS piste' : 'expect ILS approach runway', P.runway(rwy, lang)], [rwy]);
@@ -427,7 +428,7 @@ class Controller extends EventEmitter {
       this.flags.levelWanted = fl;
       return this.say(role, role === 'center' ? null : 'dep', [fr ? `maintenez, trafic ${P.callsign(conflict.callsign, lang).text}, rappel dans quelques minutes` : `maintain present level, traffic ${P.callsign(conflict.callsign, lang).text}, expect higher shortly`]);
     }
-    this.flags.levelWanted = null; this.clearedLevel = fl;
+    this.flags.levelWanted = null; this.clearedLevel = fl; this.clearedFt = fl * 100;
     const s = this.plan.steps[this.stepIdx];
     if (s && fl >= s.fl) this.stepIdx++;
     return this.say(role, role === 'center' ? null : 'dep', [fl * 100 > (u.ialt || 0) ? (fr ? 'montez' : 'climb') : (fr ? 'descendez' : 'descend'), P.level(fl, lang)], [String(fl)]);
@@ -441,7 +442,7 @@ class Controller extends EventEmitter {
     const fl = elev > 5000 ? Math.ceil((elev + 6000) / 1000) * 10 : 100;
     const rwy = this.arrRwy ? this.arrRwy.name : this.plan.dest.runway;
     const star = this.plan.star && rwy === this.plan.dest.runway ? (fr ? `, attendez l’arrivée ${this.plan.star}` : `, expect ${this.plan.star} arrival`) : '';
-    this.flags.descentGiven = true; this.phase = 'descent'; this.clearedLevel = fl;
+    this.flags.descentGiven = true; this.phase = 'descent'; this.clearedLevel = fl; this.clearedFt = fl * 100;
     return this.say('center', null, [asked ? (fr ? 'descendez' : 'descend') : (fr ? 'descendez à votre discrétion' : 'descend at your discretion'), P.level(fl, lang), star, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang)], [String(fl), rwy]);
   }
 
@@ -472,7 +473,7 @@ class Controller extends EventEmitter {
     const lang = this.lang(this.plan.dest.icao); const fr = lang === 'fr';
     const alt = Math.ceil(((this.arr && this.arr.alt) || 0) / 1000) * 1000 + 3000;
     this.flags.landingCleared = false; this.flags.waitLanding = false; this.flags.toldContinue = false; this.flags.goAroundAt = this.now();
-    this.phase = 'approach';
+    this.phase = 'approach'; this.clearedFt = alt;
     return this.say('tower', 'arr', [fr ? 'bien reçu, montez' : 'roger, climb', P.altitude(alt, lang), ',', fr ? 'suivez la procédure de remise de gaz' : 'follow published missed approach']);
   }
 
@@ -641,6 +642,24 @@ class Controller extends EventEmitter {
   }
 
   // ---------- pour l'interface ----------
+  // palier proposé par le contrôle (« vous pouvez demander le niveau … ») pas encore demandé
+  stepOffer() {
+    if (!this.plan || !this.phaseIs('cruise')) return null;
+    const s = this.plan.steps[this.stepIdx];
+    return s && this.flags['step' + this.stepIdx] ? { fix: s.fix, fl: s.fl } : null;
+  }
+
+  // demande faite par le copilote (logiciel Copilote) : on écrit la phrase du pilote et on la traite
+  copiloteDemande(kind, fl) {
+    if (!this.plan) return { ok: false, error: 'pas de plan' };
+    const lang = this.lang(); const fr = lang === 'fr';
+    const cs = P.callsign(this.plan.callsign, lang).text;
+    const st = this.current(this.lastUser).name;
+    if (kind === 'level' && fl) return this.pilotSays(fr ? `${st}, ${cs}, demandons niveau ${fl}` : `${st}, ${cs}, request flight level ${fl}`, 'level');
+    if (kind === 'descent') return this.pilotSays(fr ? `${st}, ${cs}, prêts pour la descente` : `${st}, ${cs}, ready for descent`, 'descent');
+    return { ok: false, error: 'demande inconnue' };
+  }
+
   view() {
     const u = this.lastUser;
     const cur = this.plan ? this.current(u) : null;
@@ -660,7 +679,7 @@ class Controller extends EventEmitter {
     return {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
       phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
-      depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel,
+      depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel, clearedFt: this.clearedFt, stepOffer: this.stepOffer(),
       stepIdx: this.stepIdx, expect: !!this.expect, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),
       closed: [...RW.closedSet(this.settings.closed, RW.ends([].concat((this.dep && this.dep.runways) || [], (this.arr && this.arr.runways) || [])))]
     };
