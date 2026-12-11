@@ -140,15 +140,26 @@ class Controller extends EventEmitter {
 
   // ---------- ce que dit le pilote ----------
   // text : ce qu'il a dit/écrit ; fromButton : message tout prêt (intention connue)
-  pilotSays(text, intentHint) {
+  pilotSays(text, intentHint, byVoice) {
     if (!this.plan) return { ok: false, error: 'Chargez d’abord votre plan SimBrief.' };
     const st = this.current(this.lastUser);
-    this.tx('me', st, { text, say: '' });
+    this.tx('me', st, { text, say: this.spoken(text, st.lang) }, { byVoice: !!byVoice });
     this.lastUserTx = this.now();
     const p = pilot.parse(text);
     if (intentHint) p.intent = intentHint;
     this.handle(p);
     return { ok: true, intent: p.intent };
+  }
+
+  // ce que la voix du pilote prononce : indicatif, pistes, niveaux, transpondeur comme à la radio
+  spoken(text, lang) {
+    const cs = P.callsign(this.plan.callsign, lang);
+    let t = String(text).split(cs.text).join(cs.say);
+    t = t.replace(/\b(\d{2}[LRC])\b/g, (m) => P.runway(m, lang).say);
+    t = t.replace(/\b(niveau|flight level|FL) ?(\d{2,3})\b/gi, (m, w, n) => P.level(+n, lang).say);
+    t = t.replace(/\b(transpondeur|squawk) (\d{4})\b/gi, (m, w, n) => w + ' ' + P.digits(n, lang));
+    t = t.replace(/\b(\d{3}\.\d{1,3})\b/g, (m) => P.freq(+m, lang).say);
+    return t;
   }
 
   // messages tout prêts selon la phase (boutons de l'interface)

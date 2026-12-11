@@ -45,10 +45,10 @@ Radio.onStart(() => {
   p.el.classList.add('playing');
 });
 
-async function say(text, intent) {
+async function say(text, intent, byVoice) {
   const t = String(text || '').trim();
   if (!t) return;
-  const r = await window.api.say(t, intent);
+  const r = await window.api.say(t, intent, byVoice);
   if (r && r.error) $('pttHint').textContent = r.error;
 }
 $('sendForm').addEventListener('submit', (e) => { e.preventDefault(); say($('msg').value); $('msg').value = ''; });
@@ -70,7 +70,7 @@ async function pttUp() {
   if (r.error) { $('pttHint').textContent = r.error; return; }
   if (!r.text) { $('pttHint').textContent = 'Je n’ai pas compris, recommencez.'; return; }
   $('pttHint').textContent = '';
-  say(r.text);
+  say(r.text, null, true);
 }
 $('ptt').addEventListener('pointerdown', pttDown);
 $('ptt').addEventListener('pointerup', pttUp);
@@ -208,7 +208,7 @@ window.addEventListener('resize', () => { if (!$('trafic').hidden) drawGround();
 // ---------- réglages ----------
 function fillForm(st) {
   formLoaded = true;
-  $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers;
+  $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false;
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
   $('sTraffic').checked = st.traffic; $('sOthers').checked = st.others; $('sRadius').value = st.radiusNm; $('sMax').value = st.maxAi; $('sDensity').value = st.density; $('sBooked').checked = st.skipBooked;
@@ -216,7 +216,7 @@ function fillForm(st) {
 }
 $('save').addEventListener('click', async () => {
   const s = await window.api.save({
-    simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked,
+    simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
     traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,
     skipBooked: $('sBooked').checked, openskyId: $('sOsId').value, openskySecret: $('sOsSecret').value

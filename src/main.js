@@ -21,7 +21,7 @@ const AIRLINES = require('./data/compagnies.json');
 
 const dataDir = () => app.getPath('userData');
 const DEFAULTS = {
-  simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true,
+  simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true,
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
   community: '', openskyId: '', openskySecret: '', extraAirports: '', latTitles: { A320: '', B77W: '' }
@@ -112,7 +112,14 @@ function onTx(m) {
   else { key = m.station; country = /^LF/.test(ctl.stationApt || (ctl.plan && ctl.plan.origin.icao) || '') ? 'fr' : ''; }
   const busy = (ctl.aircraft || []).length > 12;
   const msg = Object.assign({}, m);
-  if (m.kind === 'me') { voiceChain = voiceChain.then(() => send('tx', { msg, audio: null })); return; }
+  if (m.kind === 'me') {
+    // vos messages : lus par une voix de pilote si vous avez cliqué ou écrit (pas si vous avez parlé au micro)
+    const read = settings.myVoice && !m.byVoice && voice.ready;
+    const mine = lang === 'fr' ? 'fr-FR-MauriceNeural' : 'en-GB-OliverNeural';
+    const pm = read ? voice.speak(m.text, mine, lang, '+4%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
+    voiceChain = voiceChain.then(() => pm).then((buf) => send('tx', { msg, audio: buf ? buf.toString('base64') : null }));
+    return;
+  }
   const v = voiceFor(key, lang, country);
   const p = voice.ready ? voice.speak(m.say || m.text, v, lang, busy ? '+15%' : '+6%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
   voiceChain = voiceChain.then(() => p).then((buf) => send('tx', { msg, audio: buf ? buf.toString('base64') : null }));
@@ -210,7 +217,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('state', () => state());
   ipcMain.handle('load-plan', () => loadPlan());
-  ipcMain.handle('say', (_e, text, intent) => { const r = ctl.pilotSays(String(text || '').slice(0, 300), intent || null); push(); return r; });
+  ipcMain.handle('say', (_e, text, intent, byVoice) => { const r = ctl.pilotSays(String(text || '').slice(0, 300), intent || null, !!byVoice); push(); return r; });
   ipcMain.handle('listen', async (_e, wav) => {
     try { return { text: await voice.listen(Buffer.from(wav), ctl.lang()) }; } catch (e) { return { error: String(e.message || e) }; }
   });
@@ -238,7 +245,7 @@ app.whenReady().then(async () => {
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
-    for (const k of ['hearOthers', 'radioEffect', 'traffic', 'others', 'skipBooked']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
