@@ -133,8 +133,10 @@ const OFP = {
     c.pilotSays('Tricolore 1204 demandons repoussage et mise en route'); await flush();
     assert(/repoussage et mise en route approuvés/.test(last().text));
     c.pilotSays('repoussage approuvé Tricolore 1204'); await flush();
+    const taxis = []; c.on('taxi', (t) => taxis.push(t));
     c.pilotSays('Tricolore 1204 demandons le roulage'); await flush();
     assert(/roulez point d’arrêt piste 26R/.test(last().text), last().text);
+    assert.deepStrictEqual(taxis.map((t) => [t.kind, t.rwy]), [['dep', '26R']], 'roulage transmis au tracker LAT');
     assert.strictEqual(c.phase, 'taxi');
     c.pilotSays('roulons point d arrêt 26 droite Tricolore 1204'); await flush();
 

@@ -337,6 +337,7 @@ class Controller extends EventEmitter {
     const rwy = this.depRwy ? this.depRwy.name : this.plan.origin.runway;
     const t = this.nearbyGroundTraffic();
     this.phase = 'taxi';
+    this.emit('taxi', { kind: 'dep', callsign: this.plan.callsign, rwy: String(rwy || '') }); // le tracker LAT affiche la carte de roulage
     return this.say('ground', 'dep', [fr ? 'roulez point d’arrêt piste' : 'taxi to holding point runway', P.runway(rwy, lang),
       t ? (fr ? `, attention ${P.callsign(t.callsign, lang).text} qui roule à proximité` : `, caution ${P.callsign(t.callsign, lang).text} taxiing nearby`) : ''], [rwy]);
   }
@@ -410,6 +411,7 @@ class Controller extends EventEmitter {
     if (this.phaseIs('final')) return this.tryLanding(true);
     if (this.phaseIs('landed', 'parking')) {
       this.phase = 'parking';
+      this.emit('taxi', { kind: 'arr', callsign: this.plan.callsign }); // le tracker LAT affiche la carte jusqu'à la porte
       const city = this.city('dest');
       return this.say('ground', 'arr', [fr ? `roulez vers votre poste de stationnement${city ? ', bienvenue à ' + city : ''}` : `taxi to your stand${city ? ', welcome to ' + city : ''}`]);
     }

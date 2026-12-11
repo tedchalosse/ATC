@@ -107,6 +107,22 @@ function allFlights(simNow) {
 // ---------- voix ----------
 let voiceChain = Promise.resolve();
 const FR_AIRLINES = new Set(['LAT', 'AFR', 'HOP', 'TVF', 'CRL', 'FBU', 'FWI', 'CCM']);
+// Roulage donné par le contrôle : écrit pour le tracker Les Ailes Tricolores, qui affiche la carte de roulage.
+// Même forme que le journal de BeyondATC (« [Instruction] CALLSIGN, taxi to … »), toujours en anglais.
+const SHARED_TAXI = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-instructions.log');
+function shareTaxi(t) {
+  try {
+    const cs = String((t && t.callsign) || '').replace(/[^A-Z0-9 ]/gi, '').trim() || 'LAT';
+    const rwy = String((t && t.rwy) || '').replace(/[^0-9LRC]/gi, '').toUpperCase();
+    const line = t && t.kind === 'arr' ? '[Instruction] ' + cs + ', taxi to your stand' : rwy ? '[Instruction] ' + cs + ', taxi to holding point runway ' + rwy : '';
+    if (!line) return;
+    fs.mkdirSync(path.dirname(SHARED_TAXI), { recursive: true });
+    let size = 0; try { size = fs.statSync(SHARED_TAXI).size; } catch (e) { /* pas encore de fichier */ }
+    if (size > 512 * 1024) fs.writeFileSync(SHARED_TAXI, ''); // petit fichier : on repart de zéro de temps en temps
+    fs.appendFileSync(SHARED_TAXI, line + '\r\n');
+  } catch (e) { /* le tracker n'est pas indispensable */ }
+}
+
 function onTx(m) {
   const lang = m.lang;
   let key, country;
@@ -222,6 +238,7 @@ app.whenReady().then(async () => {
   engine = new Engine({ sim, models, settings, airports, log, plans: (f, A, B) => plan.write(path.join(dataDir(), 'plans'), f.callsign, A, B) });
   ctl = new Controller({ settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers } });
   ctl.on('tx', onTx);
+  ctl.on('taxi', shareTaxi);
   ctl.on('hold', (h) => engine.hold(h.icao, h.ms));
 
   ipcMain.handle('state', () => state());
