@@ -1,0 +1,243 @@
+'use strict';
+// Tests du contrôle (sans MSFS) : node test/atc.js
+const assert = require('assert');
+const geo = require('../src/geo');
+const P = require('../src/phrases');
+const RW = require('../src/runways');
+const pilot = require('../src/pilot');
+const simbrief = require('../src/simbrief');
+const { ssml, voiceFor } = require('../src/voice');
+const { Controller, squawkFor } = require('../src/controller');
+
+let n = 0;
+const test = async (name, fn) => { await fn(); n++; console.log('ok  ' + name); };
+
+// LFPG simplifié : 26R/08L (cap 266°) et 27L/09R
+const LFPG = { icao: 'LFPG', name: 'Paris Charles de Gaulle Airport', lat: 49.0097, lon: 2.5479, alt: 392,
+  runways: [
+    { lat: 49.0255, lon: 2.5570, hdg: 86, lengthM: 4200, widthM: 45, primary: '08L', secondary: '26R' },
+    { lat: 48.9960, lon: 2.5610, hdg: 86, lengthM: 4200, widthM: 45, primary: '09R', secondary: '27L' }
+  ],
+  freqs: [{ type: 'clearance', mhz: 126.655, name: 'DE GAULLE DELIVERY' }, { type: 'ground', mhz: 121.805, name: 'DE GAULLE SOL' },
+    { type: 'tower', mhz: 119.25, name: 'DE GAULLE TOUR' }, { type: 'departure', mhz: 133.375, name: 'DE GAULLE DEPART' }] };
+const LFML = { icao: 'LFML', name: 'Marseille Provence Airport', lat: 43.4393, lon: 5.2214, alt: 74,
+  runways: [{ lat: 43.4400, lon: 5.2150, hdg: 134, lengthM: 3500, widthM: 45, primary: '13L', secondary: '31R' }],
+  freqs: [{ type: 'approach', mhz: 120.2, name: 'MARSEILLE APPROCHE' }, { type: 'tower', mhz: 118.1, name: 'PROVENCE TOUR' }, { type: 'ground', mhz: 121.6, name: 'PROVENCE SOL' }] };
+
+const OFP = {
+  general: { icao_airline: 'LAT', flight_number: '1204', initial_altitude: '35000', stepclimb_string: 'LFPG/0350 MTL/0370', route: 'OPALE UN491 MTL UM129 ...', cruise_tas: '450' },
+  atc: { callsign: 'LAT1204' },
+  origin: { icao_code: 'LFPG', plan_rwy: '26R', name: 'Paris Charles de Gaulle', pos_lat: '49.0097', pos_long: '2.5479' },
+  destination: { icao_code: 'LFML', plan_rwy: '31R', name: 'Marseille Provence', pos_lat: '43.4393', pos_long: '5.2214' },
+  aircraft: { icaocode: 'A320' },
+  navlog: { fix: [
+    { ident: 'OPALE', stage: 'CLB', via_airway: 'OPALE5A', is_sid_star: '1', pos_lat: '48.95', pos_long: '2.30', altitude_feet: '8000' },
+    { ident: 'MTL', stage: 'CRZ', via_airway: 'UN491', is_sid_star: '0', pos_lat: '46.60', pos_long: '4.20', altitude_feet: '35000' },
+    { ident: 'ARLES', stage: 'DES', via_airway: 'ARLES1M', is_sid_star: '1', pos_lat: '43.70', pos_long: '4.70', altitude_feet: '9000' }
+  ] }
+};
+
+(async () => {
+  await test('phraséologie : indicatifs, pistes, niveaux, fréquences', () => {
+    assert.strictEqual(P.callsign('LAT1204', 'fr').text, 'Tricolore 1204');
+    assert.strictEqual(P.callsign('LAT1204', 'fr').say, 'Tricolore 12 zéro quatre');
+    assert.strictEqual(P.callsign('AFR1534', 'en').say, 'Air France one five three four');
+    assert.strictEqual(P.runway('26R', 'fr').say, '26 droite');
+    assert.strictEqual(P.runway('09L', 'en').say, 'zero niner left');
+    assert.strictEqual(P.level(350, 'fr').say, 'niveau trois cinq zéro');
+    assert.strictEqual(P.freq(121.805, 'fr').say, '121 décimale huit zéro cinq');
+    assert.strictEqual(P.freq(119.25, 'en').text, '119.25');
+    assert.strictEqual(P.squawk('4721', 'en').say, 'four seven two one');
+    assert.strictEqual(P.stationBase('DE GAULLE TOUR'), 'De Gaulle');
+    assert.strictEqual(P.stationBase('Paris Charles de Gaulle Airport'), 'De Gaulle');
+  });
+
+  await test('compréhension du pilote (français et anglais)', () => {
+    assert.strictEqual(pilot.parse('De Gaulle Prévol, Tricolore 1204, demandons la clearance pour Marseille').intent, 'clearance');
+    assert.strictEqual(pilot.parse('Delivery, Tricolore 1204 request IFR clearance to Marseille').intent, 'clearance');
+    assert.strictEqual(pilot.parse('Tricolore 1204 demandons repoussage et mise en route').intent, 'pushback');
+    assert.strictEqual(pilot.parse('request taxi').intent, 'taxi');
+    assert.strictEqual(pilot.parse('Tricolore 1204 point d arrêt 26 droite prêt au départ').intent, 'ready');
+    const l = pilot.parse('Tricolore 1204, demandons niveau trois sept zéro');
+    assert.strictEqual(l.intent, 'level'); assert.strictEqual(l.level, 370);
+    assert.strictEqual(pilot.parse('request flight level 390').level, 390);
+    assert.strictEqual(pilot.parse('répétez').intent, 'sayagain');
+    assert.strictEqual(pilot.parse('Marseille Approche bonjour Tricolore 1204 niveau 100').intent, 'checkin');
+    assert(pilot.readbackOk(pilot.parse('piste 26 droite transpondeur 4721 Tricolore 1204'), ['26R', '4721']));
+    assert(pilot.readbackOk(pilot.parse('runway two six right squawk four seven two one'), ['26R', '4721']));
+    assert(!pilot.readbackOk(pilot.parse('piste 27 gauche transpondeur 4721'), ['26R', '4721']));
+    assert(pilot.readbackOk(pilot.parse('bien reçu'), ['26R']));
+  });
+
+  await test('plan SimBrief : départ, arrivée, SID/STAR, paliers', () => {
+    const p = simbrief.parse(OFP);
+    assert.strictEqual(p.callsign, 'LAT1204'); assert.strictEqual(p.origin.icao, 'LFPG'); assert.strictEqual(p.dest.runway, '31R');
+    assert.strictEqual(p.sid, 'OPALE5A'); assert.strictEqual(p.star, 'ARLES1M'); assert.strictEqual(p.initialFl, 350);
+    assert.deepStrictEqual(p.steps, [{ fix: 'MTL', fl: 370 }]);
+    assert.deepStrictEqual(simbrief.parseSteps('EGLL/N0450F360 SAM/N0450F380'), [{ fix: 'EGLL', fl: 360 }, { fix: 'SAM', fl: 380 }]);
+  });
+
+  await test('pistes : vent, pistes fermées, occupation', () => {
+    const west = { dir: 260, kt: 12 }, east = { dir: 80, kt: 12 };
+    assert.strictEqual(RW.choose(LFPG.runways, west, { planned: '26R' }).name, '26R');
+    assert(['08L', '09R'].includes(RW.choose(LFPG.runways, east, { planned: '26R' }).name));
+    assert.strictEqual(RW.choose(LFPG.runways, west, { planned: '26R', closed: '08L/26R' }).name, '27L');
+    assert.strictEqual(RW.choose(LFPG.runways, west, { planned: '26R', closed: '26R' }).name, '27L', 'fermer un sens ferme la piste');
+    const e = RW.ends(LFPG.runways).find((x) => x.name === '26R');
+    assert(RW.onRunway(e, { lat: 49.0255, lon: 2.5570, onGround: true }), 'avion au milieu de la piste');
+    assert(!RW.onRunway(e, { lat: 49.0200, lon: 2.5570, onGround: true }), 'à 600 m de l’axe : pas sur la piste');
+    const fin = geo.dest(e.threshold, (e.hdg + 180) % 360, 3);
+    assert(RW.onFinal(e, Object.assign({ onGround: false, agl: 900 }, fin), 5), 'en finale à 3 NM');
+    const st = RW.traffic(e, [Object.assign({ callsign: 'AFR1', onGround: false, agl: 900 }, fin)]);
+    assert(st.free && st.final.length === 1 && Math.abs(st.final[0].distNm - 3) < 0.1);
+  });
+
+  await test('voix : SSML et une voix stable par poste', () => {
+    const x = ssml('Tricolore 1204 & co', 'fr-FR-RemyMultilingualNeural', 'en');
+    assert(x.includes('&amp;') && x.includes('<lang xml:lang="en-US">'));
+    assert.strictEqual(voiceFor('De Gaulle Tour', 'fr'), voiceFor('De Gaulle Tour', 'fr'));
+    assert(/^fr-FR/.test(voiceFor('De Gaulle Tower', 'en', 'fr')), 'anglais avec accent français en France');
+    assert(/^en-/.test(voiceFor('London Control', 'en', '')));
+    assert(/^[1-7][0-7]{3}$/.test(squawkFor('x')));
+  });
+
+  // ---------- un vol complet, de la porte à la porte ----------
+  await test('vol complet LFPG → LFML avec le contrôle', async () => {
+    let t = Date.UTC(2026, 11, 11, 16, 0);
+    const c = new Controller({ delay: 0, now: () => t });
+    const out = [];
+    c.on('tx', (m) => out.push(m));
+    const holds = []; c.on('hold', (h) => holds.push(h));
+    c.setPlan(simbrief.parse(OFP));
+    c.setAirports(LFPG, LFML);
+    const flush = () => new Promise((r) => setTimeout(r, 5));
+    const last = () => [...out].reverse().find((m) => m.kind === 'atc');
+    const gate = { lat: 49.0040, lon: 2.5710, onGround: true, gs: 0, ialt: 392, agl: 0, engines: false, parkingBrake: true, wind: { dir: 260, kt: 12 } };
+    c.tick(gate, []);
+    assert.strictEqual(c.phase, 'gate');
+    assert.strictEqual(c.current(gate).name, 'De Gaulle Prévol');
+    assert.strictEqual(c.current(gate).freq, 126.655);
+
+    // clearance + collationnement
+    const sugg = c.suggestions().find((s) => s.intent === 'clearance');
+    c.pilotSays(sugg.text, 'clearance'); await flush();
+    assert(/autorisé Marseille, départ OPALE5A, piste 26R, montée initiale niveau 70, transpondeur \d{4}/.test(last().text), last().text);
+    assert(/niveau sept zéro/.test(last().say));
+    c.pilotSays('piste 27 gauche, transpondeur ' + c.squawk + ', Tricolore 1204'); await flush();
+    assert(/négatif/.test(last().text), 'mauvais collationnement corrigé');
+    c.pilotSays(c.readbackText(), 'readback'); await flush();
+    assert(/collationnement correct/.test(last().text) && /121\.805/.test(last().text), last().text);
+    assert.strictEqual(c.current(gate).name, 'De Gaulle Sol');
+
+    // repoussage, roulage
+    c.pilotSays('Tricolore 1204 demandons repoussage et mise en route'); await flush();
+    assert(/repoussage et mise en route approuvés/.test(last().text));
+    c.pilotSays('repoussage approuvé Tricolore 1204'); await flush();
+    c.pilotSays('Tricolore 1204 demandons le roulage'); await flush();
+    assert(/roulez point d’arrêt piste 26R/.test(last().text), last().text);
+    assert.strictEqual(c.phase, 'taxi');
+    c.pilotSays('roulons point d arrêt 26 droite Tricolore 1204'); await flush();
+
+    // au point d'arrêt : passage à la Tour, trafic en finale → attente
+    const e = c.depRwy;
+    const hp = Object.assign({}, gate, geo.dest(e.threshold, (e.hdg + 90) % 360, 0.08), { gs: 2, engines: true, parkingBrake: false });
+    t += 600000; c.tick(hp, []);
+    assert(/contactez la Tour 119\.25/.test(last().text), last().text);
+    assert.strictEqual(c.current(hp).name, 'De Gaulle Tour');
+    const landing = Object.assign({ callsign: 'AFR1534', onGround: false, gs: 140, alt: 392 + 700 }, geo.dest(e.threshold, (e.hdg + 180) % 360, 2.5));
+    t += 5000; c.pilotSays(c.suggestions().find((s) => s.intent === 'ready').text, 'ready'); c.tick(hp, [landing]); await flush();
+    assert(/maintenez avant piste 26R, trafic en finale à 2.5 nautiques, Air France 1534/.test(last().text), last().text);
+    c.pilotSays('maintenons avant 26 droite Tricolore 1204'); await flush();
+    // l'avion a atterri et dégagé : autorisé décollage, départs IA retenus
+    t += 60000; c.tick(hp, []); await flush();
+    assert(/piste 26R, autorisé décollage, vent 260° 12 kt/.test(last().text), last().text);
+    assert.deepStrictEqual(holds[0], { icao: 'LFPG', ms: 180000 });
+    c.pilotSays('autorisé décollage 26 droite Tricolore 1204'); await flush();
+
+    // en l'air : Départ, puis Contrôle
+    t += 90000; const air = { lat: 49.03, lon: 2.40, onGround: false, gs: 180, ialt: 2500, agl: 2100, wind: { dir: 260, kt: 12 } };
+    c.tick(air, []);
+    assert(/contactez le Départ 133\.375, au revoir/.test(last().text), last().text);
+    c.pilotSays(c.checkinText(), 'checkin'); await flush();
+    assert(/identifié, montez niveau 150/.test(last().text), last().text);
+    c.pilotSays('montons niveau 150 Tricolore 1204'); await flush();
+    t += 300000; const climb = { lat: 48.6, lon: 2.6, onGround: false, gs: 330, ialt: 11000, agl: 10500 };
+    c.tick(climb, []);
+    assert(/contactez Paris Contrôle/.test(last().text), last().text);
+    c.pilotSays(c.checkinText(), 'checkin'); await flush();
+    assert(/Paris Contrôle/.test(last().station) && /montez niveau 350/.test(last().text), last().station + ' ' + last().text);
+    c.pilotSays('montons niveau 350 Tricolore 1204'); await flush();
+
+    // palier : rappel près de MTL, demande, trafic au-dessus puis autorisé
+    t += 1800000; const cruise = { lat: 46.85, lon: 4.10, onGround: false, gs: 450, ialt: 35000, agl: 34000 };
+    c.tick(cruise, []);
+    assert(/à l’approche de MTL, vous pouvez demander le niveau 370/.test(last().text), last().text);
+    const above = Object.assign({ callsign: 'EZY12', onGround: false, gs: 450, alt: 36000 }, geo.dest(cruise, 90, 4));
+    c.tick(cruise, [above]);
+    c.pilotSays('Tricolore 1204, demandons niveau 370'); await flush();
+    assert(/maintenez, trafic Easy 12/.test(last().text), last().text);
+    c.tick(cruise, []); t += 130000; c.tick(cruise, []); await flush();
+    assert(/montez niveau 370/.test(last().text), last().text);
+    c.pilotSays('montons 370 Tricolore 1204'); await flush();
+    assert.strictEqual(c.stepIdx, 1);
+
+    // descente, approche, tour
+    t += 600000; const tod = Object.assign({ onGround: false, gs: 450, ialt: 37000, agl: 36800 }, geo.dest(LFML, 340, 110));
+    c.tick(tod, []);
+    assert(/descendez à votre discrétion niveau 100, attendez l’arrivée ARLES1M, piste 31R/.test(last().text), last().text);
+    c.pilotSays('descendons niveau 100, piste 31 droite, Tricolore 1204'); await flush();
+    t += 600000; const des = Object.assign({ onGround: false, gs: 300, ialt: 15000, agl: 14900 }, geo.dest(LFML, 340, 40));
+    c.tick(des, []);
+    assert(/contactez Provence Approche 120\.2|contactez Marseille Approche 120\.2/.test(last().text), last().text);
+    c.pilotSays(c.checkinText(), 'checkin'); await flush();
+    assert(/attendez approche ILS piste 31R/.test(last().text), last().text);
+    c.pilotSays('ILS 31 droite Tricolore 1204'); await flush();
+    const a = c.arrRwy;
+    t += 400000; const app = Object.assign({ onGround: false, gs: 170, ialt: 3000, agl: 2900 }, geo.dest(a.threshold, (a.hdg + 180) % 360, 9));
+    c.tick(app, []);
+    assert(/contactez la Tour 118\.1/.test(last().text), last().text);
+    // la piste est occupée : continuez, puis remise de gaz
+    const onRwy = Object.assign({ callsign: 'RYR9', onGround: true, gs: 5, alt: 74 }, a.center);
+    c.pilotSays(c.checkinText(), 'checkin'); c.tick(app, [onRwy]); await flush();
+    assert(/continuez l’approche, piste occupée/.test(last().text), last().text);
+    t += 120000; const short = Object.assign({ onGround: false, gs: 140, ialt: 300, agl: 230 }, geo.dest(a.threshold, (a.hdg + 180) % 360, 0.6));
+    c.tick(short, [onRwy]);
+    assert(/remettez les gaz/.test(last().text), last().text);
+    assert.strictEqual(c.phase, 'approach');
+    // deuxième approche : piste libre, autorisé atterrissage
+    t += 120000; c.tick(app, []);
+    c.pilotSays(c.checkinText(), 'checkin'); await flush();
+    assert(/piste 31R, autorisé atterrissage/.test(last().text), last().text);
+    c.pilotSays('autorisé atterrissage 31 droite Tricolore 1204'); await flush();
+    // au sol : dégagement, Sol, parking
+    t += 120000; const rolled = Object.assign({ onGround: true, gs: 20, ialt: 74, agl: 0, engines: true }, a.center);
+    c.tick(rolled, []); c.tick(rolled, []);
+    assert(/dégagez dès que possible, contactez le Sol 121\.6/.test(last().text), last().text);
+    c.pilotSays(c.checkinText(), 'checkin'); await flush();
+    assert(/roulez vers votre poste de stationnement, bienvenue à Marseille/.test(last().text), last().text);
+    const parked = Object.assign({ onGround: true, gs: 0, ialt: 74, agl: 0, engines: false, parkingBrake: true }, LFML);
+    t += 300000; c.tick(parked, []); t += 30000; c.tick(parked, []);
+    assert.strictEqual(c.phase, 'done');
+    assert(out.filter((m) => m.kind === 'atc').length >= 20);
+  });
+
+  await test('les autres avions parlent sur la fréquence de la Tour', async () => {
+    let t = Date.UTC(2026, 11, 11, 16, 0);
+    const c = new Controller({ delay: 0, now: () => t });
+    const out = []; c.on('tx', (m) => out.push(m));
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    const gate = { lat: 49.0040, lon: 2.5710, onGround: true, gs: 0, ialt: 392, agl: 0, wind: { dir: 260, kt: 12 } };
+    c.tick(gate, []); c.phase = 'holding'; c.station = 'tower'; c.stationAptKey = 'dep';
+    const e = c.depRwy;
+    const lining = Object.assign({ callsign: 'AFR1534', onGround: true, gs: 5, alt: 392 }, geo.dest(e.threshold, e.hdg, 0.1));
+    t += 60000; c.tick(gate, [lining]);
+    const ai = out.filter((m) => m.kind === 'atc-ai' || m.kind === 'ai');
+    assert.strictEqual(ai.length, 2);
+    assert(/Air France 1534, piste 26R, autorisé décollage/.test(ai[0].text), ai[0].text);
+    assert(/autorisé décollage piste 26R, Air France 1534/.test(ai[1].text), ai[1].text);
+    t += 5000; c.tick(gate, [lining]);
+    assert.strictEqual(out.length, 2, 'pas de répétition');
+  });
+
+  console.log('\n' + n + ' tests réussis');
+})().catch((e) => { console.error(e); process.exit(1); });

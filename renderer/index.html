@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data: blob:">
+<title>ATC</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="flag" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div><div class="name">ATC</div><div class="sub">Les Ailes Tricolores · contrôle aérien et trafic pour MSFS 2024</div></div>
+  </div>
+  <div class="pills">
+    <span class="pill"><span class="dot" id="simDot"></span><span id="simText">MSFS 2024 : en attente…</span></span>
+    <span class="pill" id="planPill">Pas de plan SimBrief</span>
+    <span class="pill strong" id="clock">--:-- UTC</span>
+  </div>
+</header>
+<div class="update" id="update" hidden>Une nouvelle version est prête. <button type="button" id="updBtn">Redémarrer et installer</button></div>
+<nav class="tabs" aria-label="Onglets">
+  <button type="button" class="tab on" data-tab="radio">Radio</button>
+  <button type="button" class="tab" data-tab="trafic">Trafic contrôlé</button>
+  <button type="button" class="tab" data-tab="reglages">Réglages</button>
+</nav>
+
+<main>
+<!-- RADIO -->
+<section class="page" id="radio">
+  <div class="cols">
+    <div class="main">
+      <div class="freq">
+        <div><div class="lbl">Fréquence active</div><div><span class="mhz" id="fMhz">---.---</span><span class="nm" id="fName">—</span></div></div>
+        <div class="pills">
+          <div class="box"><div class="lbl">Suivante</div><b id="fNext">—</b></div>
+          <div class="box"><div class="lbl">Votre phase</div><b id="fPhase">—</b></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="head"><h1>Échanges radio</h1><span class="small">Vous et le trafic autour de vous, sur la même fréquence</span></div>
+        <div class="chat" id="chat"><p class="small" id="chatEmpty">Chargez votre plan SimBrief, puis demandez votre clearance.</p></div>
+        <div class="pad stack" style="border-top:1px solid #E6EAF0">
+          <div class="small" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em">Réponses proposées</div>
+          <div class="sugg" id="sugg"></div>
+          <form class="send" id="sendForm">
+            <label class="sr" for="msg" style="position:absolute;left:-9999px">Message au contrôle</label>
+            <input type="text" id="msg" placeholder="Écrire au contrôle, ou maintenir « Parler »…" autocomplete="off">
+            <button type="submit" class="btn navy">Envoyer</button>
+            <button type="button" class="btn red ptt" id="ptt">Parler</button>
+          </form>
+          <p class="small" id="pttHint"></p>
+        </div>
+      </div>
+    </div>
+    <aside class="side">
+      <div class="card pad stack">
+        <h2>Votre vol</h2>
+        <div id="planBox" class="small">Aucun plan chargé.</div>
+        <div class="inline"><button type="button" class="btn navy" id="loadPlan">Charger le plan SimBrief</button><button type="button" class="btn ghost" id="resync" title="Recaler le contrôle sur la position réelle de l’avion">Recaler</button></div>
+        <p class="small" id="planErr"></p>
+      </div>
+      <div class="card pad stack">
+        <h2>Votre clearance</h2>
+        <div class="mono" id="clr">—</div>
+        <div class="kv"><div><span>Piste départ</span><b id="kDep">—</b></div><div><span>Piste arrivée</span><b id="kArr">—</b></div><div><span>Transpondeur</span><b id="kSq">—</b></div><div><span>Niveau autorisé</span><b id="kLvl">—</b></div></div>
+        <div class="small" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em">Paliers SimBrief</div>
+        <div id="steps" class="q"></div>
+      </div>
+      <div class="card pad stack">
+        <h2 id="qTitle">File d'attente piste</h2>
+        <div id="queue" class="q"></div>
+      </div>
+      <div class="warn" id="voiceWarn" hidden></div>
+    </aside>
+  </div>
+</section>
+
+<!-- TRAFIC -->
+<section class="page" id="trafic" hidden>
+  <div class="cols">
+    <div class="main">
+      <div class="card dark">
+        <div class="head"><h1 id="gTitle">Vue du sol</h1>
+          <div class="legend"><span><i class="d red"></i>Les Ailes Tricolores</span><span><i class="d blue"></i>Autres compagnies</span><span><i class="d" style="background:#FFC24D"></i>Vous</span></div></div>
+        <canvas id="ground"></canvas>
+      </div>
+      <div class="card">
+        <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip red" id="cLat">0 avion LAT</span><span class="chip blue" id="cOth">0 autre compagnie</span></div></div>
+        <div class="scroll"><table><thead><tr><th>Vol</th><th>Trajet</th><th>Départ</th><th>Arrivée</th><th>Avion</th><th>État</th></tr></thead><tbody id="tTraffic"></tbody></table></div>
+        <p class="foot" id="tFoot"></p>
+      </div>
+    </div>
+    <aside class="side">
+      <div class="card pad stack">
+        <h2>Pistes en service</h2>
+        <div class="row"><span>Départ</span><b id="rDep">—</b></div>
+        <div class="row"><span>Arrivée</span><b id="rArr">—</b></div>
+        <div class="row"><span>Vent</span><b id="rWind">—</b></div>
+        <div class="row"><span>Fermées</span><b id="rClosed" style="color:#A3182A">aucune</b></div>
+        <p class="small">Choisies selon le vent de la météo du simu, sans les pistes fermées (Réglages).</p>
+      </div>
+      <div class="card pad stack">
+        <h2>Ce que fait le contrôle</h2>
+        <div>Vous guide de la porte à la porte, poste après poste</div>
+        <div>Fait attendre au point d'arrêt si la piste ou la finale est occupée</div>
+        <div>Retient les départs IA pendant votre décollage et votre atterrissage</div>
+        <div>Fait remettre les gaz si la piste n'est pas libre</div>
+        <div>Parle aux avions IA sur votre fréquence</div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- REGLAGES -->
+<section class="page" id="reglages" hidden>
+  <h1>Réglages</h1>
+  <div class="grid">
+    <div class="card pad stack">
+      <h2>Contrôle</h2>
+      <label class="col">Identifiant SimBrief (nom d'utilisateur ou numéro) <input type="text" id="sSimbrief" autocomplete="off"></label>
+      <label class="row">Langue des contrôleurs <select id="sLang"><option value="auto">Français en France, anglais ailleurs</option><option value="en">Toujours en anglais</option><option value="fr">Toujours en français</option></select></label>
+      <label class="col">Pistes fermées (ex. 09R/27L, 26L) <input type="text" id="sClosed" autocomplete="off"></label>
+      <label class="check"><input type="checkbox" id="sHear">Entendre les échanges des autres avions</label>
+    </div>
+    <div class="card pad stack">
+      <h2>Voix (Microsoft Azure)</h2>
+      <label class="col">Clé Azure Speech <input type="password" id="sKey" autocomplete="off"></label>
+      <label class="col">Région <input type="text" id="sRegion" placeholder="francecentral" autocomplete="off"></label>
+      <label class="check"><input type="checkbox" id="sRadio">Effet radio (son de casque, grésillement, clic)</label>
+      <div class="inline"><button type="button" class="btn ghost" id="vTest">Tester la voix</button><span class="small" id="vTestMsg"></span></div>
+      <div class="col"><span>Bouton « Parler »</span>
+        <span class="inline"><b id="pttName" style="align-self:center">Espace</b><button type="button" class="btn ghost" id="pttLearn">Choisir une touche ou un bouton du joystick</button></span></div>
+    </div>
+    <div class="card pad stack">
+      <h2>Trafic</h2>
+      <label class="check"><input type="checkbox" id="sTraffic">Créer le trafic (avions LAT + autres compagnies)</label>
+      <label class="check"><input type="checkbox" id="sOthers">Autres compagnies (horaires réels, OpenSky)</label>
+      <label class="row">Rayon (NM) <input type="number" id="sRadius" min="10" max="150"></label>
+      <label class="row">Avions maximum <input type="number" id="sMax" min="1" max="60"></label>
+      <label class="row">Densité (%) <input type="number" id="sDensity" min="0" max="100"></label>
+      <label class="check"><input type="checkbox" id="sBooked">Pas d'avion IA pour un vol pris par un pilote LAT</label>
+      <label class="col">Client ID OpenSky <input type="text" id="sOsId" autocomplete="off"></label>
+      <label class="col">Client secret OpenSky <input type="password" id="sOsSecret" autocomplete="off"></label>
+    </div>
+    <div class="card pad stack">
+      <h2>Modèles d'avions</h2>
+      <label class="col">Dossier Community de MSFS 2024 <span class="inline"><input type="text" id="sCommunity" readonly><button type="button" class="btn ghost" id="browse">Parcourir</button></span></label>
+      <div class="row"><span class="ok" id="sFsltl">—</span></div>
+      <p class="small">Coupez le trafic IA de base du simulateur et celui de Beyond ATC : ATC gère tout seul.</p>
+      <h2 style="margin-top:6px">Journal</h2>
+      <pre id="log" class="log"></pre>
+    </div>
+  </div>
+  <div class="actions"><span class="small" id="saved"></span><button type="button" class="btn navy" id="save">Enregistrer</button></div>
+</section>
+</main>
+<script src="audio.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

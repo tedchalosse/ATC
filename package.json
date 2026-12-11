@@ -1,0 +1,71 @@
+{
+  "name": "atc-lat",
+  "version": "0.1.0",
+  "description": "ATC Les Ailes Tricolores : contrôle aérien, voix de qualité et trafic pour Microsoft Flight Simulator 2024",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/trafic.js && node test/atc.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "author": "Les Ailes Tricolores",
+  "license": "UNLICENSED",
+  "private": true,
+  "productName": "ATC",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tedchalosse/ATC.git"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.87.1",
+    "electron-updater": "^6.6.2",
+    "node-simconnect": "^4.2.1"
+  },
+  "devDependencies": {
+    "electron": "^39.8.10",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "fr.lesailestricolores.atc",
+    "productName": "ATC",
+    "copyright": "Les Ailes Tricolores",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build-res"
+    },
+    "files": [
+      "src/**/*",
+      "renderer/**/*",
+      "build-res/icon.png",
+      "package.json"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "tedchalosse",
+        "repo": "ATC"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build-res/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ATC",
+      "artifactName": "ATC-Setup-${version}.${ext}",
+      "language": "1036"
+    }
+  }
+}

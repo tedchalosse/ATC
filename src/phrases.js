@@ -1,0 +1,92 @@
+'use strict';
+// Phraséologie : ce que disent les contrôleurs et les pilotes, en français et en anglais.
+// Chaque message a deux formes : « text » (affiché, chiffres compacts) et « say » (prononcé, chiffres un par un).
+
+const TELEPHONY = {
+  LAT: 'Tricolore', AFR: 'Air France', HOP: 'Air Hop', TVF: 'France Soleil', TRA: 'Transavia', EZY: 'Easy', EJU: 'Alpine', EZS: 'Topswiss',
+  RYR: 'Ryanair', VLG: 'Vueling', IBE: 'Iberia', BAW: 'Speedbird', SHT: 'Shuttle', VIR: 'Virgin', DLH: 'Lufthansa', EWG: 'Eurowings',
+  SWR: 'Swiss', AUA: 'Austrian', BEL: 'Beeline', KLM: 'KLM', SAS: 'Scandinavian', FIN: 'Finnair', TAP: 'Air Portugal', ITY: 'Itarrow',
+  LOT: 'Lot', TOM: 'Tomson', CFG: 'Condor', WZZ: 'Wizz Air', NAX: 'Nor Shuttle', AEE: 'Aegean', THY: 'Turkish', PGT: 'Sunturk',
+  UAE: 'Emirates', QTR: 'Qatari', ETD: 'Etihad', RAM: 'Royal Air Maroc', DAH: 'Air Algérie', TAR: 'Tunair', AAL: 'American', DAL: 'Delta',
+  UAL: 'United', ACA: 'Air Canada', TSC: 'Air Transat', FDX: 'FedEx', UPS: 'UPS', DHK: 'World Express', CLX: 'Cargolux', FWI: 'French West',
+  CRL: 'Corsair', FBU: 'French Bee', VOE: 'Volotea', CCM: 'Corse', EXS: 'Channex'
+};
+
+const FR_DIGITS = ['zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf'];
+const EN_DIGITS = ['zero', 'one', 'two', 'tree', 'four', 'fife', 'six', 'seven', 'eight', 'niner'];
+const digits = (s, lang) => String(s).replace(/\D/g, '').split('').map((d) => (lang === 'fr' ? FR_DIGITS : EN_DIGITS)[+d]).join(' ');
+
+// « 1204 » → français « douze zéro quatre », anglais « one two zero four »
+function flightNumber(n, lang) {
+  const s = String(n || '').replace(/^0+/, '') || '0';
+  if (lang !== 'fr') return digits(s, 'en').replace(/tree/g, 'three').replace(/fife/g, 'five').replace(/niner/g, 'nine');
+  if (s.length === 4 && s[2] !== '0') return `${+s.slice(0, 2)} ${+s.slice(2)}`;
+  if (s.length === 4) return `${+s.slice(0, 2)} ${digits(s.slice(2), 'fr')}`;
+  if (s.length === 3) return `${digits(s[0], 'fr')} ${+s.slice(1) < 10 ? digits(s.slice(1), 'fr') : +s.slice(1)}`;
+  return s;
+}
+
+function callsign(cs, lang) {
+  const m = /^([A-Z]{3})(\d{1,4})([A-Z]{0,2})$/.exec(String(cs || '').toUpperCase());
+  if (!m) return { text: cs, say: String(cs || '').split('').join(' ') };
+  const name = TELEPHONY[m[1]] || m[1].split('').join(' ');
+  const say = `${name} ${flightNumber(m[2], lang)}${m[3] ? ' ' + m[3].split('').join(' ') : ''}`;
+  return { text: `${name} ${m[2]}${m[3]}`, say };
+}
+
+const DES = { L: ['gauche', 'left'], R: ['droite', 'right'], C: ['centre', 'center'] };
+function runway(r, lang) {
+  const m = /^(\d{2})([LRC]?)$/.exec(String(r || ''));
+  if (!m) return { text: r, say: r };
+  const fr = lang === 'fr';
+  const say = (fr ? `${+m[1]}` : digits(m[1], 'en')) + (m[2] ? ' ' + DES[m[2]][fr ? 0 : 1] : '');
+  return { text: m[1] + m[2], say };
+}
+function level(fl, lang) {
+  const fr = lang === 'fr';
+  return { text: (fr ? 'niveau ' : 'flight level ') + fl, say: (fr ? 'niveau ' : 'flight level ') + digits(String(fl), lang) };
+}
+function altitude(ft, lang) {
+  const fr = lang === 'fr';
+  const t = ft >= 1000 ? `${ft / 1000 === Math.round(ft / 1000) ? (ft / 1000) + (fr ? ' mille' : ' thousand') : ft}` : String(ft);
+  return { text: `${ft} ft`, say: `${t} ${fr ? 'pieds' : 'feet'}` };
+}
+function freq(mhz, lang) {
+  const s = Number(mhz).toFixed(3).replace(/0$/, '');
+  const [a, b] = s.split('.');
+  const fr = lang === 'fr';
+  return { text: s, say: fr ? `${+a} décimale ${digits(b, 'fr')}` : `${digits(a, 'en')} decimal ${digits(b, 'en')}` };
+}
+const squawk = (code, lang) => ({ text: String(code), say: digits(code, lang) });
+const wind = (w, lang) => {
+  if (!w || w.kt < 3) return { text: lang === 'fr' ? 'vent calme' : 'wind calm', say: lang === 'fr' ? 'vent calme' : 'wind calm' };
+  const dir = String(Math.round(w.dir / 10) * 10 || 360).padStart(3, '0');
+  const kt = Math.round(w.kt);
+  return lang === 'fr' ? { text: `vent ${dir}° ${kt} kt`, say: `vent ${digits(dir, 'fr')} degrés, ${kt} nœuds` }
+    : { text: `wind ${dir} at ${kt}`, say: `wind ${digits(dir, 'en')} degrees, ${digits(kt, 'en')} knots` };
+};
+
+// Assemble des morceaux { text, say } ou des chaînes en un message
+function join(parts, sep) {
+  const s = sep == null ? ' ' : sep;
+  return {
+    text: parts.filter((p) => p != null && p !== '').map((p) => (typeof p === 'string' ? p : p.text)).join(s).replace(/\s+,/g, ',').replace(/\s{2,}/g, ' ').trim(),
+    say: parts.filter((p) => p != null && p !== '').map((p) => (typeof p === 'string' ? p : p.say)).join(s).replace(/\s+,/g, ',').replace(/\s{2,}/g, ' ').trim()
+  };
+}
+
+const ROLE = {
+  clearance: ['Prévol', 'Delivery'], ground: ['Sol', 'Ground'], tower: ['Tour', 'Tower'], departure: ['Départ', 'Departure'],
+  approach: ['Approche', 'Approach'], center: ['Contrôle', 'Control']
+};
+// « DE GAULLE TOWER » / « Paris Charles de Gaulle Airport » → « De Gaulle »
+function stationBase(name) {
+  const s = String(name || '').replace(/\b(TOWER|TWR|GROUND|GND|SOL|TOUR|APPROACH|APP|APPROCHE|DELIVERY|DEL|CLEARANCE|CLR|PREVOL|PRÉVOL|DEPARTURE|DEP|DEPART|ATIS|INFO|RADIO|CONTROL|CONTRÔLE|AIRPORT|AÉROPORT|AEROPORT|INTERNATIONAL|INTL|INT'L|REGIONAL)\b/gi, ' ')
+    .replace(/[-–/()]/g, ' ').replace(/\s+/g, ' ').trim();
+  const words = s.split(' ').filter(Boolean);
+  const keep = words.length > 2 ? words.slice(-2) : words;
+  return keep.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+}
+function station(base, role, lang) { return `${base} ${ROLE[role][lang === 'fr' ? 0 : 1]}`.trim(); }
+
+module.exports = { TELEPHONY, digits, flightNumber, callsign, runway, level, altitude, freq, squawk, wind, join, stationBase, station, ROLE };

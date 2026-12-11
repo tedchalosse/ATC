@@ -1,0 +1,104 @@
+'use strict';
+// Son de la radio : lecture des messages l'un après l'autre avec l'effet radio
+// (son de casque, léger grésillement, clic au début et à la fin), et enregistrement du micro en WAV 16 kHz.
+window.Radio = (() => {
+  let ctx = null;
+  const ac = () => { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); return ctx; };
+  let effect = true;
+  const queue = [];
+  let playing = false;
+  let onStart = null;
+
+  function noiseBuffer(c, sec) {
+    const b = c.createBuffer(1, Math.ceil(c.sampleRate * sec), c.sampleRate);
+    const d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return b;
+  }
+  function click(c, t, gain) {
+    const src = c.createBufferSource(); src.buffer = noiseBuffer(c, 0.035);
+    const g = c.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800;
+    src.connect(bp).connect(g).connect(c.destination); src.start(t);
+  }
+  function curve(amount) {
+    const n = 1024, k = amount, out = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = (i * 2) / n - 1; out[i] = ((1 + k) * x) / (1 + k * Math.abs(x)); }
+    return out;
+  }
+
+  async function playOne(item) {
+    const c = ac();
+    const bytes = Uint8Array.from(atob(item.audio), (ch) => ch.charCodeAt(0));
+    const buf = await c.decodeAudioData(bytes.buffer.slice(0));
+    const t0 = c.currentTime + 0.05;
+    const src = c.createBufferSource(); src.buffer = buf;
+    if (!effect) { src.connect(c.destination); src.start(t0); return new Promise((r) => { src.onended = r; }); }
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 380;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3000;
+    const sh = c.createWaveShaper(); sh.curve = curve(item.kind === 'ai' ? 14 : 8);
+    const out = c.createGain(); out.gain.value = item.kind === 'ai' ? 0.55 : 0.75;
+    src.connect(hp).connect(lp).connect(sh).connect(out).connect(c.destination);
+    // souffle radio pendant le message
+    const n = c.createBufferSource(); n.buffer = noiseBuffer(c, buf.duration + 0.25);
+    const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 2200; nf.Q.value = 0.6;
+    const ng = c.createGain(); ng.gain.value = item.kind === 'ai' ? 0.05 : 0.03;
+    n.connect(nf).connect(ng).connect(c.destination);
+    click(c, t0 - 0.03, 0.25); n.start(t0); src.start(t0 + 0.08);
+    click(c, t0 + 0.1 + buf.duration, 0.3);
+    return new Promise((r) => { src.onended = () => { try { n.stop(); } catch (e) { /* rien */ } setTimeout(r, 350); }; });
+  }
+
+  async function pump() {
+    if (playing) return;
+    playing = true;
+    while (queue.length) {
+      const item = queue.shift();
+      if (onStart) onStart(item);
+      try { if (item.audio) await playOne(item); else await new Promise((r) => setTimeout(r, 400)); } catch (e) { console.log('[radio]', e.message); }
+      if (item.done) item.done();
+    }
+    playing = false;
+  }
+
+  // ---------- micro ----------
+  let stream = null, recNode = null, recSrc = null, chunks = [], recRate = 48000;
+  async function startRec() {
+    const c = ac();
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    recSrc = c.createMediaStreamSource(stream);
+    recNode = c.createScriptProcessor(4096, 1, 1);
+    recRate = c.sampleRate; chunks = [];
+    recNode.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    recSrc.connect(recNode); recNode.connect(c.destination);
+    click(c, c.currentTime, 0.15);
+  }
+  function stopRec() {
+    if (!recNode) return null;
+    recNode.disconnect(); recSrc.disconnect(); stream.getTracks().forEach((t) => t.stop());
+    recNode = null;
+    const len = chunks.reduce((a, b) => a + b.length, 0);
+    if (len < recRate * 0.3) return null; // trop court
+    const all = new Float32Array(len); let o = 0; for (const ch of chunks) { all.set(ch, o); o += ch.length; }
+    // rééchantillonnage simple vers 16 kHz
+    const ratio = recRate / 16000, outLen = Math.floor(len / ratio), pcm = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) { const s = all[Math.floor(i * ratio)]; pcm[i] = Math.max(-1, Math.min(1, s)) * 0x7fff; }
+    const wav = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(wav);
+    const w = (p, s) => { for (let i = 0; i < s.length; i++) v.setUint8(p + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+    new Int16Array(wav, 44).set(pcm);
+    return new Uint8Array(wav);
+  }
+
+  return {
+    setEffect: (on) => { effect = !!on; },
+    play: (item) => { queue.push(item); pump(); },
+    onStart: (cb) => { onStart = cb; },
+    playRaw: (b64) => playOne({ audio: b64, kind: 'atc' }),
+    unlock: () => ac(),
+    startRec, stopRec,
+    get busy() { return playing; }
+  };
+})();

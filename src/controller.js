@@ -1,0 +1,607 @@
+'use strict';
+// Le contrôleur : suit votre vol de la porte à la porte (Prévol, Sol, Tour, Départ, Contrôle, Approche, Tour, Sol),
+// répond à vos demandes, donne les instructions au bon moment, range tout le monde sur la piste
+// et parle aussi aux avions IA autour de vous (sur la même fréquence).
+const { EventEmitter } = require('events');
+const geo = require('./geo');
+const P = require('./phrases');
+const RW = require('./runways');
+const pilot = require('./pilot');
+
+// centres de contrôle (France : le plus proche ; ailleurs : par pays)
+const ACC_FR = [['Paris', 48.9, 2.4], ['Reims', 49.3, 4.6], ['Brest', 48.2, -3.5], ['Bordeaux', 44.8, -0.6], ['Marseille', 43.6, 5.1]];
+const ACC = { EG: 'London', ED: 'Langen', EB: 'Brussels', EH: 'Amsterdam', LS: 'Swiss', LE: 'Madrid', LI: 'Roma', LP: 'Lisboa', EI: 'Shannon',
+  LO: 'Wien', LK: 'Praha', EP: 'Warszawa', EK: 'Copenhagen', ES: 'Sweden', EN: 'Norway', EF: 'Helsinki', LG: 'Athinai', LT: 'Ankara',
+  GM: 'Casablanca', DA: 'Alger', DT: 'Tunis', LX: 'Gibraltar', LM: 'Malta', EL: 'Luxembourg', LJ: 'Ljubljana', LD: 'Zagreb', LH: 'Budapest' };
+
+const PHASE_LABEL = {
+  noplan: 'Pas de plan', gate: 'À la porte', cleared: 'Clearance reçue', push: 'Repoussage', taxi: 'Roulage', holding: 'Point d’arrêt',
+  takeoff: 'Décollage', departure: 'Départ', climb: 'Montée', cruise: 'Croisière', descent: 'Descente', approach: 'Approche',
+  final: 'Finale', landed: 'Atterri', parking: 'Roulage vers le parking', done: 'Arrivé'
+};
+
+function squawkFor(seed) {
+  let h = 7; for (const c of String(seed)) h = (h * 33 + c.charCodeAt(0)) >>> 0;
+  for (;;) {
+    const code = [0, 1, 2, 3].map((i) => (h >>> (i * 3)) & 7).join('');
+    if (!['7500', '7600', '7700', '2000', '1200', '7000', '0000'].includes(code) && code[0] !== '0') return code;
+    h = (h * 1103515245 + 12345) >>> 0;
+  }
+}
+
+class Controller extends EventEmitter {
+  constructor(opts) {
+    super();
+    const o = opts || {};
+    this.settings = Object.assign({ lang: 'auto', closed: '', hearOthers: true }, o.settings || {});
+    this.now = o.now || (() => Date.now());
+    this.delay = o.delay == null ? 2500 : o.delay; // temps de réponse du contrôleur (ms)
+    this.reset();
+  }
+
+  reset() {
+    this.plan = null; this.dep = null; this.arr = null;
+    this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null;
+    this.depRwy = null; this.arrRwy = null; this.squawk = null; this.initialAlt = null; this.clearedLevel = null;
+    this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
+    this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];
+    this.holds = new Map(); this.log = [];
+  }
+  setSettings(s) { Object.assign(this.settings, s || {}); }
+
+  // ---------- plan et aéroports ----------
+  setPlan(plan) {
+    const keep = this.plan && plan && this.plan.callsign === plan.callsign && this.plan.origin.icao === plan.origin.icao && this.plan.dest.icao === plan.dest.icao;
+    if (!keep) { this.reset(); this.plan = plan; this.squawk = squawkFor(plan.callsign + plan.origin.icao + plan.dest.icao); this.phase = 'gate'; }
+    else this.plan = plan;
+  }
+  setAirports(dep, arr) { if (dep) this.dep = dep; if (arr) this.arr = arr; }
+
+  lang(where) {
+    const l = this.settings.lang;
+    if (l === 'fr' || l === 'en') return l;
+    const apt = where || this.stationApt || (this.plan && this.plan.origin.icao) || '';
+    return /^LF/.test(apt) ? 'fr' : 'en';
+  }
+
+  aptFor(which) { return which === 'arr' ? this.arr : this.dep; }
+  freqOf(apt, role) {
+    if (!apt || !apt.freqs) return null;
+    const order = { clearance: ['clearance', 'ground', 'tower'], ground: ['ground', 'tower'], tower: ['tower', 'ctaf', 'unicom'],
+      departure: ['departure', 'approach'], approach: ['approach', 'departure'] }[role] || [role];
+    for (const t of order) { const f = apt.freqs.find((x) => x.type === t); if (f) return f; }
+    return null;
+  }
+  baseOf(apt) {
+    if (!apt) return '';
+    const f = apt.freqs && apt.freqs.find((x) => x.name && !/atis/i.test(x.name));
+    return P.stationBase((f && f.name) || apt.name || apt.icao) || apt.icao;
+  }
+  centerName(pos) {
+    const icao = (this.plan && (pos && this.arr && geo.nm(pos, this.arr) < geo.nm(pos, this.dep || this.arr) ? this.plan.dest.icao : this.plan.origin.icao)) || '';
+    if (/^LF/.test(icao) && pos) return ACC_FR.map(([n, la, lo]) => ({ n, d: geo.nm(pos, { lat: la, lon: lo }) })).sort((a, b) => a.d - b.d)[0].n;
+    return ACC[icao.slice(0, 2)] || '';
+  }
+  stationInfo(role, aptKey, pos) {
+    const apt = this.aptFor(aptKey);
+    const lang = this.lang(apt ? apt.icao : undefined);
+    if (role === 'center') { const n = this.centerName(pos); return { role, apt: null, name: n ? P.station(n, 'center', lang) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq: null, lang }; }
+    const f = this.freqOf(apt, role);
+    return { role, apt: apt && apt.icao, name: P.station(this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
+  }
+  current(pos) { return this.stationInfo(this.station, this.stationAptKey || 'dep', pos); }
+
+  // pistes en service : celle du départ est figée dès le roulage, celle de l'arrivée dès l'approche
+  runways() {
+    const wind = this.lastUser && this.lastUser.wind;
+    const closed = this.settings.closed;
+    if (this.dep && this.dep.runways && (!this.depRwy || this.phaseIs('gate', 'cleared', 'push'))) {
+      this.depRwy = RW.choose(this.dep.runways, wind, { closed, planned: this.plan && this.plan.origin.runway }) || this.depRwy;
+    }
+    if (this.arr && this.arr.runways && (!this.arrRwy || !this.phaseIs('approach', 'final', 'landed', 'parking', 'done'))) {
+      const near = this.lastUser && geo.nm(this.lastUser, this.arr) < 150;
+      this.arrRwy = RW.choose(this.arr.runways, near ? wind : null, { closed, planned: this.plan && this.plan.dest.runway }) || this.arrRwy;
+    }
+  }
+  handoff(role, aptKey) { this.station = role; this.stationAptKey = aptKey; this.flags.needCheckin = true; }
+  // « MARSEILLE PROVENCE » → « Marseille » (nom de ville dit à la radio)
+  city(which) {
+    const p = this.plan && (which === 'dest' ? this.plan.dest : this.plan.origin);
+    const apt = which === 'dest' ? this.arr : this.dep;
+    const raw = (p && p.name) || (apt && apt.name) || (p && p.icao) || '';
+    const w = String(raw).replace(/[-–/(),]/g, ' ').trim().split(/\s+/)[0] || '';
+    return /^[A-Z0-9]{4}$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  }
+  phaseIs(...p) { return p.includes(this.phase); }
+
+  // ---------- émission des messages ----------
+  // kind : 'atc' (contrôleur vers vous), 'me' (vous), 'atc-ai' (contrôleur vers un avion IA), 'ai' (pilote IA)
+  tx(kind, station, msg, extra) {
+    const m = Object.assign({ kind, station: station.name, role: station.role, freq: station.freq, lang: station.lang, text: msg.text, say: msg.say, at: this.now() }, extra || {});
+    this.log.push(m); if (this.log.length > 300) this.log.shift();
+    this.emit('tx', m);
+    if (kind === 'atc') this.lastToUser = m;
+    return m;
+  }
+  later(ms, fn) { const t = setTimeout(fn, ms); this.timers.push(t); }
+  me(intentText) { return P.callsign(this.plan.callsign, this.lang()); }
+
+  // le contrôleur parle au pilote, et attend éventuellement un collationnement
+  say(stationRole, aptKey, parts, required, then) {
+    const st = this.stationInfo(stationRole, aptKey, this.lastUser);
+    const cs = P.callsign(this.plan.callsign, st.lang);
+    const msg = P.join([cs, ','].concat(parts));
+    this.station = stationRole; this.stationAptKey = aptKey;
+    this.stationApt = st.apt || this.stationApt;
+    this.expect = required ? { required, msg, then } : null;
+    return this.tx('atc', st, msg);
+  }
+  respond(fn) { this.later(this.delay, fn); }
+
+  // ---------- ce que dit le pilote ----------
+  // text : ce qu'il a dit/écrit ; fromButton : message tout prêt (intention connue)
+  pilotSays(text, intentHint) {
+    if (!this.plan) return { ok: false, error: 'Chargez d’abord votre plan SimBrief.' };
+    const st = this.current(this.lastUser);
+    this.tx('me', st, { text, say: '' });
+    this.lastUserTx = this.now();
+    const p = pilot.parse(text);
+    if (intentHint) p.intent = intentHint;
+    this.handle(p);
+    return { ok: true, intent: p.intent };
+  }
+
+  // messages tout prêts selon la phase (boutons de l'interface)
+  suggestions() {
+    if (!this.plan) return [];
+    const lang = this.lang();
+    const fr = lang === 'fr';
+    const cs = P.callsign(this.plan.callsign, lang).text;
+    const st = this.current(this.lastUser).name;
+    const out = [];
+    const add = (intent, text) => out.push({ intent, text });
+    if (this.expect) add('readback', this.readbackText());
+    switch (this.phase) {
+      case 'gate': add('clearance', fr ? `${st}, ${cs}, à destination de ${this.plan.dest.icao}, demandons la clearance` : `${st}, ${cs}, IFR to ${this.plan.dest.icao}, request clearance`); break;
+      case 'cleared': add('pushback', fr ? `${st}, ${cs}, demandons repoussage et mise en route` : `${st}, ${cs}, request pushback and startup`);
+        add('taxi', fr ? `${st}, ${cs}, demandons le roulage` : `${st}, ${cs}, request taxi`); break;
+      case 'push': add('taxi', fr ? `${st}, ${cs}, demandons le roulage` : `${st}, ${cs}, request taxi`); break;
+      case 'taxi': case 'holding': add('ready', fr ? `${st}, ${cs}, point d’arrêt piste ${this.depRwy ? this.depRwy.name : ''}, prêt au départ` : `${st}, ${cs}, holding point runway ${this.depRwy ? this.depRwy.name : ''}, ready for departure`); break;
+      case 'departure': case 'climb': case 'approach': case 'final': case 'landed': case 'parking':
+        if (this.flags.needCheckin) add('checkin', this.checkinText()); break;
+      case 'cruise': {
+        if (this.flags.needCheckin) add('checkin', this.checkinText());
+        const s = this.plan.steps[this.stepIdx];
+        if (s) add('level', fr ? `${st}, ${cs}, demandons niveau ${s.fl}` : `${st}, ${cs}, request flight level ${s.fl}`);
+        add('descent', fr ? `${st}, ${cs}, prêts pour la descente` : `${st}, ${cs}, ready for descent`); break;
+      }
+      case 'descent': if (this.flags.needCheckin) add('checkin', this.checkinText()); break;
+      default: break;
+    }
+    add('sayagain', fr ? `${st}, ${cs}, répétez` : `${st}, ${cs}, say again`);
+    const seen = new Set();
+    return out.filter((x) => (seen.has(x.text) ? false : seen.add(x.text)));
+  }
+  checkinText() {
+    const lang = this.lang(); const fr = lang === 'fr';
+    const cs = P.callsign(this.plan.callsign, lang).text;
+    const st = this.current(this.lastUser).name;
+    const u = this.lastUser || {};
+    const lvl = u.ialt > 5000 ? (fr ? `, niveau ${Math.round(u.ialt / 100)}` : `, flight level ${Math.round(u.ialt / 100)}`) : '';
+    return fr ? `${st}, bonjour, ${cs}${lvl}` : `${st}, hello, ${cs}${lvl}`;
+  }
+  readbackText() {
+    const e = this.expect; if (!e) return '';
+    const cs = P.callsign(this.plan.callsign, this.lang()).text;
+    let t = e.msg.text.replace(new RegExp('^' + cs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ',\\s*'), '');
+    t = t.replace(/^(bonjour|hello),?\s*/i, '');
+    return `${t.charAt(0).toUpperCase()}${t.slice(1).replace(/[.]$/, '')}, ${cs}`;
+  }
+
+  handle(p) {
+    const fr = this.lang() === 'fr';
+    if (p.intent === 'none') return;
+    if (p.intent === 'sayagain') { if (this.lastToUser) this.respond(() => this.tx('atc', this.current(this.lastUser), this.lastToUser)); return; }
+    if (p.intent === 'radiocheck') { this.respond(() => this.say(this.station, this.stationAptKey || 'dep', [fr ? 'je vous reçois cinq sur cinq' : 'read you five']) ); return; }
+    // collationnement attendu
+    if (this.expect && (p.intent === 'readback' || p.intent === 'checkin' && !this.flags.needCheckin)) {
+      const e = this.expect;
+      if (!pilot.readbackOk(p, e.required)) {
+        this.respond(() => this.say(this.station, this.stationAptKey || 'dep', [fr ? 'négatif, je répète :' : 'negative, I say again:', e.msg.text.split(', ').slice(1).join(', ')], e.required, e.then));
+        return;
+      }
+      this.expect = null;
+      if (e.then) this.respond(e.then);
+      return;
+    }
+    if (p.intent !== 'readback' && p.intent !== 'checkin') this.expect = null;
+    switch (p.intent) {
+      case 'clearance': return this.respond(() => this.giveClearance());
+      case 'pushback': return this.respond(() => this.givePushback());
+      case 'taxi': return this.respond(() => this.giveTaxi());
+      case 'ready': return this.respond(() => this.onReady());
+      case 'level': return this.respond(() => this.onLevelRequest(p.level));
+      case 'descent': return this.respond(() => this.giveDescent(true));
+      case 'checkin': return this.respond(() => this.onCheckin());
+      case 'goaround': return this.respond(() => this.onGoAround());
+      default: {
+        if (this.flags.needCheckin) return this.respond(() => this.onCheckin());
+        return undefined;
+      }
+    }
+  }
+
+  // ---------- instructions ----------
+  initialClimb() {
+    const elev = (this.dep && this.dep.alt) || 0;
+    if (elev > 3000) return { kind: 'alt', ft: Math.ceil((elev + 5000) / 1000) * 1000 };
+    return { kind: 'fl', fl: Math.min(70, this.plan.initialFl || 70) };
+  }
+  levelPart(c, lang) { return c.kind === 'fl' ? P.level(c.fl, lang) : P.altitude(c.ft, lang); }
+
+  giveClearance() {
+    if (!this.phaseIs('gate', 'cleared')) return;
+    this.runways();
+    const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
+    const rwy = this.depRwy ? this.depRwy.name : this.plan.origin.runway;
+    const c = this.initialClimb(); this.initialAlt = c;
+    const dest = this.city('dest');
+    const sid = this.plan.sid && rwy === this.plan.origin.runway ? (fr ? `départ ${this.plan.sid}` : `${this.plan.sid} departure`) : (fr ? 'départ radar' : 'radar vectors departure');
+    const gnd = this.stationInfo('ground', 'dep');
+    this.phase = 'cleared';
+    this.say('clearance', 'dep', [fr ? `autorisé ${dest}` : `cleared to ${dest}`, ',', sid, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang), ',',
+      fr ? 'montée initiale' : 'climb', this.levelPart(c, lang), ',', fr ? 'transpondeur' : 'squawk', P.squawk(this.squawk, lang)],
+    [rwy, this.squawk], () => this.say('clearance', 'dep', [fr ? 'collationnement correct' : 'readback correct', gnd.freq ? ',' : '',
+      gnd.freq ? (fr ? 'rappelez prêt au repoussage sur' : 'call ready for pushback on') : '', gnd.freq ? P.freq(gnd.freq, lang) : '']) && this.handoff('ground', 'dep'));
+  }
+
+  givePushback() {
+    if (this.phaseIs('gate')) return this.say('clearance', 'dep', [this.lang() === 'fr' ? 'demandez d’abord votre clearance' : 'request your clearance first']);
+    if (!this.phaseIs('cleared')) return undefined;
+    const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
+    this.phase = 'push';
+    return this.say('ground', 'dep', [fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved'], ['']);
+  }
+
+  nearbyGroundTraffic() {
+    const u = this.lastUser; if (!u) return null;
+    return (this.aircraft || []).filter((a) => a.onGround && a.gs > 3 && geo.nm(u, a) < 0.35).sort((a, b) => geo.nm(u, a) - geo.nm(u, b))[0] || null;
+  }
+
+  giveTaxi() {
+    if (this.phaseIs('gate')) return this.say('clearance', 'dep', [this.lang() === 'fr' ? 'demandez d’abord votre clearance' : 'request your clearance first']);
+    if (!this.phaseIs('cleared', 'push')) return undefined;
+    this.runways();
+    const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
+    const rwy = this.depRwy ? this.depRwy.name : this.plan.origin.runway;
+    const t = this.nearbyGroundTraffic();
+    this.phase = 'taxi';
+    return this.say('ground', 'dep', [fr ? 'roulez point d’arrêt piste' : 'taxi to holding point runway', P.runway(rwy, lang),
+      t ? (fr ? `, attention ${P.callsign(t.callsign, lang).text} qui roule à proximité` : `, caution ${P.callsign(t.callsign, lang).text} taxiing nearby`) : ''], [rwy]);
+  }
+
+  runwayStatus(e, aptKey, finalNm) {
+    if (!e) return { free: true, on: [], final: [] };
+    const apt = this.aptFor(aptKey);
+    const elev = (apt && apt.alt) || 0;
+    const list = (this.aircraft || []).map((a) => Object.assign({}, a, { agl: a.alt != null ? a.alt - elev : null }));
+    return RW.traffic(e, list, { finalNm: finalNm || 4 });
+  }
+
+  onReady() {
+    if (this.phaseIs('taxi', 'push', 'cleared') && this.station !== 'tower') {
+      const tw = this.stationInfo('tower', 'dep');
+      const fr = tw.lang === 'fr';
+      this.phase = 'holding';
+      const m = this.say(this.station, 'dep', [fr ? 'contactez la Tour' : 'contact Tower', tw.freq ? P.freq(tw.freq, tw.lang) : '']);
+      this.handoff('tower', 'dep');
+      return m;
+    }
+    if (this.phaseIs('holding', 'taxi')) { this.flags.needCheckin = false; this.phase = 'holding'; return this.tryTakeoff(true); }
+    return undefined;
+  }
+
+  tryTakeoff(asked) {
+    const e = this.depRwy;
+    const st = this.runwayStatus(e, 'dep', 4);
+    const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
+    const rwy = e ? e.name : this.plan.origin.runway;
+    if (!st.free || st.final.length) {
+      if (asked || !this.flags.toldHold) {
+        this.flags.toldHold = true; this.flags.waitTakeoff = true;
+        const who = st.on[0] || st.final[0];
+        const reason = st.on.length ? (fr ? 'trafic sur la piste' : 'traffic on the runway') : (fr ? `trafic en finale à ${st.final[0].distNm} nautiques` : `traffic on final, ${st.final[0].distNm} miles`);
+        return this.say('tower', 'dep', [fr ? 'maintenez avant piste' : 'hold short runway', P.runway(rwy, lang), ',', reason, who && who.callsign ? `, ${P.callsign(who.callsign, lang).text}` : ''], [rwy]);
+      }
+      return undefined;
+    }
+    this.flags.waitTakeoff = false; this.flags.toldHold = false;
+    this.phase = 'takeoff';
+    this.emit('hold', { icao: this.plan.origin.icao, ms: 3 * 60000 });
+    const w = this.lastUser && this.lastUser.wind;
+    return this.say('tower', 'dep', [fr ? 'piste' : 'runway', P.runway(rwy, lang), ',', fr ? 'autorisé décollage' : 'cleared for takeoff', ',', P.wind(w, lang)], [rwy]);
+  }
+
+  onCheckin() {
+    this.flags.needCheckin = false;
+    const u = this.lastUser || {};
+    const lang = this.lang(); const fr = lang === 'fr';
+    if (this.phaseIs('holding')) return this.tryTakeoff(true);
+    if (this.phaseIs('departure')) {
+      const fl = Math.min(this.plan.initialFl || 150, 150);
+      this.phase = 'climb'; this.clearedLevel = fl;
+      return this.say('departure', 'dep', [fr ? 'identifié, montez' : 'radar contact, climb', P.level(fl, lang)], [String(fl)]);
+    }
+    if (this.phaseIs('climb', 'cruise') && this.station === 'center') {
+      this.phase = 'cruise';
+      const fl = this.plan.initialFl;
+      if (u.ialt != null && u.ialt < fl * 100 - 300 && this.clearedLevel !== fl) { this.clearedLevel = fl; return this.say('center', null, [fr ? 'identifié, montez' : 'radar contact, climb', P.level(fl, lang)], [String(fl)]); }
+      return this.say('center', null, [fr ? 'identifié' : 'radar contact']);
+    }
+    if (this.phaseIs('descent') && this.station === 'approach') {
+      this.phase = 'approach';
+      const rwy = this.arrRwy ? this.arrRwy.name : this.plan.dest.runway;
+      const alt = Math.ceil(((this.arr && this.arr.alt) || 0) / 1000) * 1000 + 4000;
+      return this.say('approach', 'arr', [fr ? 'identifié, descendez' : 'radar contact, descend', P.altitude(alt, lang), ',', fr ? 'attendez approche ILS piste' : 'expect ILS approach runway', P.runway(rwy, lang)], [rwy]);
+    }
+    if (this.phaseIs('final')) return this.tryLanding(true);
+    if (this.phaseIs('landed', 'parking')) {
+      this.phase = 'parking';
+      const city = this.city('dest');
+      return this.say('ground', 'arr', [fr ? `roulez vers votre poste de stationnement${city ? ', bienvenue à ' + city : ''}` : `taxi to your stand${city ? ', welcome to ' + city : ''}`]);
+    }
+    return this.say(this.station, this.stationAptKey || 'dep', [fr ? 'bonjour' : 'hello']);
+  }
+
+  onLevelRequest(fl) {
+    if (!fl || !this.phaseIs('climb', 'cruise', 'departure')) return undefined;
+    const lang = this.lang(); const fr = lang === 'fr';
+    const u = this.lastUser || {};
+    const lo = Math.min(u.ialt || 0, fl * 100) - 1000, hi = Math.max(u.ialt || 0, fl * 100) + 1000;
+    const conflict = (this.aircraft || []).find((a) => !a.onGround && a.alt != null && a.alt > lo && a.alt < hi && geo.nm(u, a) < 10);
+    const role = this.station === 'center' || this.phaseIs('cruise') ? 'center' : 'departure';
+    if (conflict) {
+      this.flags.levelWanted = fl;
+      return this.say(role, role === 'center' ? null : 'dep', [fr ? `maintenez, trafic ${P.callsign(conflict.callsign, lang).text}, rappel dans quelques minutes` : `maintain present level, traffic ${P.callsign(conflict.callsign, lang).text}, expect higher shortly`]);
+    }
+    this.flags.levelWanted = null; this.clearedLevel = fl;
+    const s = this.plan.steps[this.stepIdx];
+    if (s && fl >= s.fl) this.stepIdx++;
+    return this.say(role, role === 'center' ? null : 'dep', [fl * 100 > (u.ialt || 0) ? (fr ? 'montez' : 'climb') : (fr ? 'descendez' : 'descend'), P.level(fl, lang)], [String(fl)]);
+  }
+
+  giveDescent(asked) {
+    if (!this.phaseIs('cruise', 'climb') || this.flags.descentGiven) return undefined;
+    this.runways();
+    const lang = this.lang(this.plan.dest.icao); const fr = lang === 'fr';
+    const elev = (this.arr && this.arr.alt) || 0;
+    const fl = elev > 5000 ? Math.ceil((elev + 6000) / 1000) * 10 : 100;
+    const rwy = this.arrRwy ? this.arrRwy.name : this.plan.dest.runway;
+    const star = this.plan.star && rwy === this.plan.dest.runway ? (fr ? `, attendez l’arrivée ${this.plan.star}` : `, expect ${this.plan.star} arrival`) : '';
+    this.flags.descentGiven = true; this.phase = 'descent'; this.clearedLevel = fl;
+    return this.say('center', null, [asked ? (fr ? 'descendez' : 'descend') : (fr ? 'descendez à votre discrétion' : 'descend at your discretion'), P.level(fl, lang), star, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang)], [String(fl), rwy]);
+  }
+
+  tryLanding(asked) {
+    const e = this.arrRwy;
+    const lang = this.lang(this.plan.dest.icao); const fr = lang === 'fr';
+    const rwy = e ? e.name : this.plan.dest.runway;
+    const st = this.runwayStatus(e, 'arr', 4);
+    const u = this.lastUser || {};
+    const myDist = e ? Math.max(0, -RW.project(e, u).along / geo.M_PER_NM) : 99;
+    const ahead = st.final.filter((a) => a.distNm < myDist - 0.5);
+    if (!st.free || ahead.length) {
+      this.flags.waitLanding = true;
+      if (asked || !this.flags.toldContinue) {
+        this.flags.toldContinue = true;
+        return this.say('tower', 'arr', [fr ? 'continuez l’approche' : 'continue approach', ahead.length ? (fr ? `, numéro ${ahead.length + 1}` : `, number ${ahead.length + 1}`) : (fr ? ', piste occupée' : ', runway occupied')]);
+      }
+      return undefined;
+    }
+    this.flags.waitLanding = false; this.flags.landingCleared = true; this.flags.toldContinue = false;
+    this.emit('hold', { icao: this.plan.dest.icao, ms: 4 * 60000 });
+    const w = this.lastUser && this.lastUser.wind;
+    return this.say('tower', 'arr', [fr ? 'piste' : 'runway', P.runway(rwy, lang), ',', fr ? 'autorisé atterrissage' : 'cleared to land', ',', P.wind(w, lang)], [rwy]);
+  }
+
+  onGoAround() {
+    if (!this.phaseIs('final')) return undefined;
+    const lang = this.lang(this.plan.dest.icao); const fr = lang === 'fr';
+    const alt = Math.ceil(((this.arr && this.arr.alt) || 0) / 1000) * 1000 + 3000;
+    this.flags.landingCleared = false; this.flags.waitLanding = false; this.flags.toldContinue = false; this.flags.goAroundAt = this.now();
+    this.phase = 'approach';
+    return this.say('tower', 'arr', [fr ? 'bien reçu, montez' : 'roger, climb', P.altitude(alt, lang), ',', fr ? 'suivez la procédure de remise de gaz' : 'follow published missed approach']);
+  }
+
+  // ---------- ce qui se déclenche tout seul selon la position ----------
+  // user : état de votre avion ; aircraft : avions IA [{ callsign, lat, lon, alt, gs, onGround }]
+  tick(user, aircraft) {
+    this.lastUser = user; this.aircraft = aircraft || [];
+    if (!this.plan || !user) return;
+    const fr = this.lang() === 'fr';
+    const busy = this.now() - this.lastUserTx < this.delay + 1500;
+    // calage au démarrage : en vol ou loin de l'aéroport de départ
+    if (this.phase === 'gate' && this.dep) {
+      const dDep = geo.nm(user, this.dep);
+      if (!user.onGround && user.agl > 1500) this.resync(user);
+      else if (dDep > 5 && this.arr && geo.nm(user, this.arr) < 5) { this.phase = 'parking'; this.station = 'ground'; this.stationAptKey = 'arr'; }
+    }
+    this.runways();
+    if (busy) return;
+    const dDep = this.dep ? geo.nm(user, this.dep) : 999;
+    const dArr = this.arr ? geo.nm(user, this.arr) : 999;
+
+    switch (this.phase) {
+      case 'taxi': {
+        const e = this.depRwy;
+        if (e && !this.expect && geo.nm(user, e.threshold) * geo.M_PER_NM < 700 && user.gs < 10 && this.station !== 'tower') {
+          const tw = this.stationInfo('tower', 'dep');
+          this.phase = 'holding';
+          this.say('ground', 'dep', [tw.lang === 'fr' ? 'contactez la Tour' : 'contact Tower', tw.freq ? P.freq(tw.freq, tw.lang) : '']);
+          this.handoff('tower', 'dep');
+        }
+        if (!user.onGround && user.agl > 300) this.resync(user);
+        break;
+      }
+      case 'holding':
+        if (this.flags.waitTakeoff && !this.expect) this.tryTakeoff(false);
+        if (!user.onGround && user.agl > 300) this.resync(user);
+        break;
+      case 'takeoff':
+        if (!user.onGround && user.agl > 1000 && !this.expect) {
+          const d = this.stationInfo('departure', 'dep');
+          this.phase = 'departure';
+          this.say('tower', 'dep', [d.lang === 'fr' ? 'contactez le Départ' : 'contact Departure', d.freq ? P.freq(d.freq, d.lang) : '', ',', d.lang === 'fr' ? 'au revoir' : 'good day']);
+          this.handoff('departure', 'dep');
+        }
+        break;
+      case 'climb':
+        if (!this.expect && (user.ialt > 10500 || dDep > 35) && this.station !== 'center') {
+          const c = this.stationInfo('center', null, user);
+          this.say(this.station, 'dep', [fr ? `contactez ${c.name}` : `contact ${c.name}`, ',', fr ? 'au revoir' : 'good day']);
+          this.handoff('center', null);
+        }
+        break;
+      case 'cruise': {
+        const s = this.plan.steps[this.stepIdx];
+        const fix = s && this.plan.fixes.find((f) => f.ident === s.fix);
+        if (s && fix && !this.flags['step' + this.stepIdx] && geo.nm(user, fix) < 25 && !this.expect) {
+          this.flags['step' + this.stepIdx] = true;
+          this.say('center', null, [fr ? `à l’approche de ${s.fix}, vous pouvez demander le niveau ${s.fl}` : `approaching ${s.fix}, you may request flight level ${s.fl}`]);
+        }
+        if (this.flags.levelWanted && !this.expect && this.now() - (this.flags.levelAskedAt || 0) > 120000) { this.flags.levelAskedAt = this.now(); this.onLevelRequest(this.flags.levelWanted); }
+        const tod = Math.max(0, ((user.ialt || 0) - ((this.arr && this.arr.alt) || 0)) / 1000 * 3) + 15;
+        if (!this.expect && dArr < tod) this.giveDescent(false);
+        break;
+      }
+      case 'descent':
+        if (!this.expect && (dArr < 45 || user.ialt < 11000) && this.station !== 'approach') {
+          const a = this.stationInfo('approach', 'arr');
+          this.say(this.station, this.stationAptKey, [a.lang === 'fr' ? 'contactez' : 'contact', a.name, a.freq ? P.freq(a.freq, a.lang) : '']);
+          this.handoff('approach', 'arr');
+        }
+        break;
+      case 'approach': {
+        const e = this.arrRwy;
+        const dThr = e ? geo.nm(user, e.threshold) : dArr;
+        if (!this.expect && dThr < 12 && user.agl < 5000 && this.now() - (this.flags.goAroundAt || 0) > 90000) {
+          const t = this.stationInfo('tower', 'arr');
+          this.phase = 'final';
+          this.say('approach', 'arr', [t.lang === 'fr' ? 'contactez la Tour' : 'contact Tower', t.freq ? P.freq(t.freq, t.lang) : '']);
+          this.handoff('tower', 'arr');
+        }
+        break;
+      }
+      case 'final': {
+        const e = this.arrRwy;
+        if (this.flags.waitLanding && !this.expect) this.tryLanding(false);
+        if (e && this.flags.waitLanding && !this.flags.landingCleared) {
+          const q = RW.project(e, user);
+          if (-q.along < 0.8 * geo.M_PER_NM && user.agl < 500 && !user.onGround) {
+            const lang = this.lang(this.plan.dest.icao);
+            this.flags.goAroundAt = this.now();
+            this.say('tower', 'arr', [lang === 'fr' ? 'remettez les gaz, je répète, remettez les gaz, piste occupée' : 'go around, I say again, go around, runway occupied']);
+            this.phase = 'approach'; this.flags.waitLanding = false; this.flags.toldContinue = false;
+          }
+        }
+        if (user.onGround && dArr < 5) { this.phase = 'landed'; this.flags.landedAt = this.now(); }
+        break;
+      }
+      case 'landed':
+        if (!this.flags.vacateSaid && user.gs < 35 && !this.expect) {
+          const g = this.stationInfo('ground', 'arr');
+          this.flags.vacateSaid = true;
+          this.say('tower', 'arr', [g.lang === 'fr' ? 'dégagez dès que possible, contactez le Sol' : 'vacate when able, contact Ground', g.freq ? P.freq(g.freq, g.lang) : '']);
+          this.handoff('ground', 'arr');
+        }
+        break;
+      case 'parking':
+        if (user.gs < 1 && (!user.engines || user.parkingBrake) && dArr < 5 && this.flags.parkedSince == null) this.flags.parkedSince = this.now();
+        if (this.flags.parkedSince && this.now() - this.flags.parkedSince > 20000) this.phase = 'done';
+        break;
+      default: break;
+    }
+    this.aiChatter(user);
+  }
+
+  // reprise en cours de vol (logiciel lancé tard, ou décollage sans passer par le contrôle)
+  resync(user) {
+    const dArr = this.arr ? geo.nm(user, this.arr) : 999;
+    const dDep = this.dep ? geo.nm(user, this.dep) : 999;
+    this.expect = null; this.flags.needCheckin = true;
+    if (dArr < 40) { this.phase = 'descent'; this.flags.descentGiven = true; this.station = 'approach'; this.stationAptKey = 'arr'; }
+    else if (dDep < 30 && user.ialt < 10000) { this.phase = 'departure'; this.station = 'departure'; this.stationAptKey = 'dep'; }
+    else { this.phase = 'climb'; this.station = 'center'; this.stationAptKey = null; }
+  }
+
+  // ---------- les autres avions sur la fréquence ----------
+  aiChatter(user) {
+    if (!this.settings.hearOthers || this.expect) return;
+    const now = this.now();
+    if (now - this.lastAi < 25000 || now - this.lastUserTx < 8000) return;
+    const role = this.station;
+    if (!['ground', 'tower'].includes(role)) return;
+    const apt = this.aptFor(this.stationAptKey || 'dep');
+    if (!apt) return;
+    const lang = this.lang(apt.icao); const fr = lang === 'fr';
+    const e = this.stationAptKey === 'arr' ? this.arrRwy : this.depRwy;
+    for (const a of this.aircraft) {
+      if (!a.callsign || geo.nm(a, apt) > 12) continue;
+      const prev = this.aiState.get(a.callsign) || {};
+      const agl = a.alt != null ? a.alt - (apt.alt || 0) : null;
+      const st = { moving: a.onGround && a.gs > 3, onRwy: e ? RW.onRunway(e, a) : false, final: e ? RW.onFinal(e, Object.assign({ agl }, a), 6) : false };
+      this.aiState.set(a.callsign, Object.assign({}, prev, st));
+      const station = this.stationInfo(role, this.stationAptKey || 'dep', user);
+      const cs = P.callsign(a.callsign, lang);
+      const rwy = e ? P.runway(e.name, lang) : null;
+      let ctl = null, rb = null;
+      if (role === 'tower' && rwy && st.onRwy && a.gs < 20 && !prev.saidTakeoff) {
+        ctl = P.join([cs, ',', fr ? 'piste' : 'runway', rwy, ',', fr ? 'autorisé décollage' : 'cleared for takeoff']);
+        rb = P.join([fr ? 'autorisé décollage piste' : 'cleared for takeoff runway', rwy, ',', cs]);
+        this.aiState.get(a.callsign).saidTakeoff = true;
+      } else if (role === 'tower' && rwy && st.final && !prev.saidLand) {
+        ctl = P.join([cs, ',', fr ? 'piste' : 'runway', rwy, ',', fr ? 'autorisé atterrissage' : 'cleared to land']);
+        rb = P.join([fr ? 'autorisé atterrissage piste' : 'cleared to land runway', rwy, ',', cs]);
+        this.aiState.get(a.callsign).saidLand = true;
+      } else if (role === 'ground' && st.moving && !prev.moving && !st.onRwy && !prev.saidTaxi && this.stationAptKey !== 'arr') {
+        ctl = P.join([cs, ',', fr ? 'roulez point d’arrêt piste' : 'taxi to holding point runway', rwy || '']);
+        rb = P.join([fr ? 'roulons point d’arrêt piste' : 'taxi holding point runway', rwy || '', ',', cs]);
+        this.aiState.get(a.callsign).saidTaxi = true;
+      }
+      if (ctl) {
+        this.lastAi = now;
+        this.tx('atc-ai', station, ctl, { to: a.callsign });
+        this.tx('ai', station, rb, { from: a.callsign, voiceKey: 'pilot-' + a.callsign });
+        return;
+      }
+    }
+  }
+
+  // ---------- pour l'interface ----------
+  view() {
+    const u = this.lastUser;
+    const cur = this.plan ? this.current(u) : null;
+    let next = null;
+    if (this.plan) {
+      const nx = { gate: ['ground', 'dep'], cleared: ['ground', 'dep'], push: ['ground', 'dep'], taxi: ['tower', 'dep'], holding: ['departure', 'dep'], takeoff: ['departure', 'dep'],
+        departure: ['center', null], climb: ['center', null], cruise: ['approach', 'arr'], descent: ['approach', 'arr'], approach: ['tower', 'arr'], final: ['ground', 'arr'], landed: ['ground', 'arr'] }[this.phase];
+      if (nx && !(nx[0] === this.station && nx[1] === (this.stationAptKey || null))) next = this.stationInfo(nx[0], nx[1], u);
+    }
+    const queue = [];
+    const e = this.phaseIs('approach', 'final', 'landed') ? this.arrRwy : this.depRwy;
+    if (e && this.plan) {
+      const st = this.runwayStatus(e, this.phaseIs('approach', 'final', 'landed') ? 'arr' : 'dep', 8);
+      for (const a of st.on) queue.push({ callsign: a.callsign, what: a.gs > 30 ? 'sur la piste (roule)' : 'sur la piste' });
+      for (const a of st.final) queue.push({ callsign: a.callsign, what: `finale ${a.distNm} NM` });
+    }
+    return {
+      plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
+      phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
+      depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel,
+      stepIdx: this.stepIdx, expect: !!this.expect, queue, suggestions: this.suggestions(),
+      closed: [...RW.closedSet(this.settings.closed, RW.ends([].concat((this.dep && this.dep.runways) || [], (this.arr && this.arr.runways) || [])))]
+    };
+  }
+}
+
+module.exports = { Controller, squawkFor, PHASE_LABEL };

@@ -1,0 +1,15 @@
+[
+  {
+    "version": "0.1.0",
+    "added": [
+      "Contrôle de la porte à la porte d'après votre plan SimBrief : Prévol, Sol, Tour, Départ, Contrôle, Approche, Tour, Sol",
+      "Clearance, repoussage, roulage, décollage, montée, paliers SimBrief, descente, approche, atterrissage, remise de gaz",
+      "Pistes en service selon le vent du simu, pistes fermées choisies dans les Réglages",
+      "Le contrôle fait attendre au point d'arrêt et en finale quand la piste est occupée",
+      "Voix de qualité Microsoft Azure avec effet radio, une voix par contrôleur",
+      "Réponses par boutons, au clavier ou à la voix (bouton Parler, touche ou bouton du joystick)",
+      "Trafic Les Ailes Tricolores et autres compagnies (modèles FSLTL), qui parle sur votre fréquence"
+    ],
+    "removed": []
+  }
+]

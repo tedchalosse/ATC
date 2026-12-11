@@ -1,0 +1,64 @@
+'use strict';
+// Comprend ce que dit le pilote (au clavier ou à la voix), en français ou en anglais,
+// et le range dans une intention : demande de clearance, repoussage, roulage, prêt au départ,
+// demande de niveau, de descente, « répétez », ou collationnement (on répète l'instruction).
+
+const WORD_NUM = {
+  zero: 0, zéro: 0, one: 1, un: 1, une: 1, two: 2, deux: 2, three: 3, tree: 3, trois: 3, four: 4, quatre: 4, five: 5, fife: 5, cinq: 5,
+  six: 6, seven: 7, sept: 7, eight: 8, huit: 8, nine: 9, niner: 9, neuf: 9
+};
+
+function norm(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[’']/g, ' ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// « trois cinq zéro » → « 350 » (chiffres dits un par un, collés)
+function wordsToDigits(s) {
+  return s.split(' ').map((w) => (w in WORD_NUM ? String(WORD_NUM[w]) : w)).join(' ').replace(/\b(\d) (?=\d\b)/g, '$1');
+}
+
+// niveau demandé : « FL370 », « niveau 370 », « flight level three seven zero », « 37 000 pieds »
+function requestedLevel(t) {
+  let m = /\b(?:fl|niveau|level|flight level) ?(\d{2,3})\b/.exec(t);
+  if (m) return +m[1];
+  m = /\b(\d{2})(?: ?000| mille| thousand)\b/.exec(t);
+  if (m && +m[1] >= 10) return +m[1] * 10;
+  return null;
+}
+
+const has = (t, ...words) => words.some((w) => new RegExp('\\b' + w + '\\b').test(t));
+
+function parse(raw) {
+  const t0 = norm(raw);
+  const t = wordsToDigits(t0);
+  const out = { text: raw, norm: t, intent: 'readback', level: requestedLevel(t), numbers: (t.match(/\d+/g) || []) };
+  if (!t) { out.intent = 'none'; return out; }
+  if (has(t, 'repetez', 'repeter', 'say again', 'repeat', 'pardon')) out.intent = 'sayagain';
+  else if (has(t, 'radio check', 'essai radio')) out.intent = 'radiocheck';
+  else if (/(clearance|clairance|autorisation|ifr|plan de vol)/.test(t) && has(t, 'demand\\w*', 'request\\w*', 'pret a copier', 'ready to copy', 'pour', 'to')) out.intent = 'clearance';
+  else if (/(repouss|push ?back|mise en route|start ?up|startup|demarr)/.test(t) && !has(t, 'approved', 'approuve', 'autorise')) out.intent = 'pushback';
+  else if (/(rouler|roulage|taxi)/.test(t) && has(t, 'demand\\w*', 'request\\w*', 'pret\\w*', 'ready', 'pour rouler', 'for taxi')) out.intent = 'taxi';
+  else if (/(pret au depart|pret pour le depart|pret au decollage|ready for departure|ready for take ?off|ready to go|pret pour decoller)/.test(t)) out.intent = 'ready';
+  else if (/(demand\w*|request\w*) (la |une )?(descente|descent|descendre)|(prets? (a|pour) (la )?descen)|ready for descent|request descent/.test(t)) out.intent = 'descent';
+  else if (out.level && has(t, 'demand\\w*', 'request\\w*', 'requesting', 'souhait\\w*', 'aimerions')) out.intent = 'level';
+  else if (/(avec vous|with you|bonjour|hello|good (morning|afternoon|evening)|bonsoir)/.test(t) && !/(roulons|taxi to|monte|climb|descend)/.test(t)) out.intent = 'checkin';
+  else if (/(degageons|piste degagee|runway vacated|vacated)/.test(t)) out.intent = 'vacated';
+  else if (/(remise de gaz|go ?around|remettons les gaz)/.test(t)) out.intent = 'goaround';
+  return out;
+}
+
+// Le collationnement contient-il les éléments importants ? (chiffres de piste, niveau, transpondeur, fréquence)
+function readbackOk(parsed, required) {
+  if (!required || !required.length) return true;
+  const t = parsed.norm.replace(/\s/g, '');
+  if (!/\d/.test(t)) return true; // « bien reçu » sans chiffres : on accepte
+  return required.every((r) => {
+    const k = String(r).toLowerCase().replace(/[^0-9a-z]/g, '');
+    const d = k.replace(/\D/g, '');
+    return t.includes(k) || (d && t.includes(d)) || (k.endsWith('l') && t.includes(d + 'gauche')) || (k.endsWith('r') && t.includes(d + 'droite')) ||
+      (k.endsWith('l') && t.includes(d + 'left')) || (k.endsWith('r') && t.includes(d + 'right'));
+  });
+}
+
+module.exports = { parse, readbackOk, norm, wordsToDigits, requestedLevel };

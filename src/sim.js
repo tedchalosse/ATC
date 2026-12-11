@@ -1,0 +1,208 @@
+'use strict';
+// Connexion à Microsoft Flight Simulator 2024 par SimConnect :
+// - votre avion : position, altitude, vitesse, cap, vent, moteurs, frein de parc, heure UTC du simu ;
+// - les aéroports : coordonnées, pistes et fréquences lues dans la base du simulateur ;
+// - les avions IA : création, plan de vol, retrait, et suivi de leur position.
+// Se reconnecte tout seul si le simulateur est fermé ou pas encore lancé.
+const { EventEmitter } = require('events');
+const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstants } = require('node-simconnect');
+
+const DEF_USER = 1, REQ_USER = 1;
+const DEF_AI = 2;
+const DEF_FAC = 3;
+let nextReq = 100;
+const newReq = () => { nextReq = nextReq >= 1e6 ? 100 : nextReq + 1; return nextReq; };
+
+const USER_VARS = [
+  ['PLANE LATITUDE', 'degrees'], ['PLANE LONGITUDE', 'degrees'], ['PLANE ALTITUDE', 'feet'], ['INDICATED ALTITUDE', 'feet'],
+  ['PLANE ALT ABOVE GROUND', 'feet'], ['GROUND VELOCITY', 'knots'], ['AIRSPEED INDICATED', 'knots'], ['VERTICAL SPEED', 'feet per minute'],
+  ['PLANE HEADING DEGREES TRUE', 'degrees'], ['SIM ON GROUND', 'bool'], ['GENERAL ENG COMBUSTION:1', 'bool'], ['BRAKE PARKING POSITION', 'bool'],
+  ['AMBIENT WIND DIRECTION', 'degrees'], ['AMBIENT WIND VELOCITY', 'knots'],
+  ['E:ZULU TIME', 'seconds'], ['E:ZULU DAY OF MONTH', 'number'], ['E:ZULU MONTH OF YEAR', 'number'], ['E:ZULU YEAR', 'number']
+];
+const AI_VARS = [['PLANE LATITUDE', 'degrees'], ['PLANE LONGITUDE', 'degrees'], ['PLANE ALTITUDE', 'feet'], ['GROUND VELOCITY', 'knots'],
+  ['SIM ON GROUND', 'bool'], ['PLANE HEADING DEGREES TRUE', 'degrees']];
+
+const DESIG = ['', 'L', 'R', 'C', '', 'A', 'B', ''];
+const FREQ_TYPES = { 1: 'atis', 5: 'ground', 6: 'tower', 7: 'clearance', 8: 'approach', 9: 'departure', 10: 'center', 3: 'unicom', 4: 'ctaf' };
+
+function rwyName(num, des) {
+  if (!(num >= 1 && num <= 36)) return '';
+  return String(num).padStart(2, '0') + (DESIG[des] || '');
+}
+
+class Sim extends EventEmitter {
+  constructor() {
+    super();
+    this.handle = null; this.connected = false; this.simName = '';
+    this.user = null;
+    this.live = new Map();         // objectId → { lat, lon, alt, gs, onGround, hdg, at }
+    this.pending = new Map();      // requestId → { resolve, reject, timer }
+    this.sends = new Map();        // paquet envoyé → requestId (pour relier une erreur du simu à sa demande)
+    this.facReq = new Map();       // requestId → { resolve, data, timer }
+    this.objReq = new Map();
+    this.stopped = false;
+  }
+
+  start() { this.stopped = false; this.connect(); }
+  stop() { this.stopped = true; clearTimeout(this.retry); try { this.handle && this.handle.close(); } catch (e) { /* rien */ } }
+
+  async connect() {
+    if (this.stopped) return;
+    try {
+      const { recvOpen, handle } = await open('ATC Les Ailes Tricolores', Protocol.KittyHawk);
+      this.handle = handle; this.connected = true; this.simName = recvOpen.applicationName;
+      this.setup(handle);
+      this.emit('status', this.status());
+    } catch (e) {
+      this.connected = false;
+      this.emit('status', this.status());
+      clearTimeout(this.retry); this.retry = setTimeout(() => this.connect(), 5000);
+    }
+  }
+
+  status() { return { connected: this.connected, name: this.simName }; }
+
+  setup(h) {
+    for (const [n, u] of USER_VARS) h.addToDataDefinition(DEF_USER, n, u, SimConnectDataType.FLOAT64);
+    h.requestDataOnSimObject(REQ_USER, DEF_USER, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.SECOND);
+    for (const [n, u] of AI_VARS) h.addToDataDefinition(DEF_AI, n, u, SimConnectDataType.FLOAT64);
+    for (const f of ['OPEN AIRPORT', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'NAME64',
+      'OPEN RUNWAY', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'HEADING', 'LENGTH', 'WIDTH', 'PRIMARY_NUMBER', 'PRIMARY_DESIGNATOR', 'SECONDARY_NUMBER', 'SECONDARY_DESIGNATOR', 'CLOSE RUNWAY',
+      'OPEN FREQUENCY', 'TYPE', 'FREQUENCY', 'NAME', 'CLOSE FREQUENCY',
+      'CLOSE AIRPORT']) h.addToFacilityDefinition(DEF_FAC, f);
+
+    h.on('simObjectData', (d) => {
+      const b = d.data;
+      if (d.requestID === REQ_USER) {
+        const v = USER_VARS.map(() => b.readFloat64());
+        const [lat, lon, alt, ialt, agl, gs, ias, vs, hdg, ground, eng, pbrake, wdir, wspd, zulu, day, month, year] = v;
+        const simTime = Date.UTC(year, month - 1, day) + Math.round(zulu * 1000);
+        this.user = { lat, lon, alt, ialt, agl, gs, ias, vs, hdg, onGround: ground > 0.5, engines: eng > 0.5, parkingBrake: pbrake > 0.5,
+          wind: { dir: wdir, kt: wspd }, simTime: Number.isFinite(simTime) ? simTime : Date.now() };
+        this.emit('user', this.user);
+        return;
+      }
+      const [lat, lon, alt, gs, ground, hdg] = AI_VARS.map(() => b.readFloat64());
+      this.live.set(d.objectID, { lat, lon, alt, gs, onGround: ground > 0.5, hdg, at: Date.now() });
+    });
+    h.on('assignedObjectID', (r) => {
+      const p = this.pending.get(r.requestID);
+      if (!p) return;
+      this.pending.delete(r.requestID); clearTimeout(p.timer);
+      this.watch(r.objectID);
+      p.resolve(r.objectID);
+    });
+    h.on('facilityData', (d) => {
+      const p = this.facReq.get(d.userRequestId);
+      if (!p) return;
+      try {
+        const b = d.data;
+        if (d.type === 0) {
+          p.data.lat = b.readFloat64(); p.data.lon = b.readFloat64(); p.data.altM = b.readFloat64(); p.data.name = String(b.readString64() || '').trim();
+        } else if (d.type === 1) {
+          const lat = b.readFloat64(), lon = b.readFloat64(), altM = b.readFloat64();
+          const hdg = b.readFloat32(), len = b.readFloat32(), wid = b.readFloat32();
+          const pn = b.readInt32(), pd = b.readInt32(), sn = b.readInt32(), sd = b.readInt32();
+          p.data.runways.push({ lat, lon, altM, hdg, lengthM: len, widthM: wid, primary: rwyName(pn, pd), secondary: rwyName(sn, sd) });
+        } else if (d.type === 3) {
+          const type = b.readInt32(), hz = b.readInt32(), name = String(b.readString64() || '').trim();
+          if (FREQ_TYPES[type] && hz > 0) p.data.freqs.push({ type: FREQ_TYPES[type], mhz: Math.round(hz / 1000) / 1000, name });
+        }
+      } catch (e) { /* champ illisible : on garde le reste */ }
+    });
+    h.on('facilityDataEnd', (d) => {
+      const p = this.facReq.get(d.userRequestId);
+      if (!p) return;
+      this.facReq.delete(d.userRequestId); clearTimeout(p.timer);
+      p.resolve(p.data);
+    });
+    h.on('exception', (ex) => {
+      const reqId = this.sends.get(ex.sendId);
+      if (reqId == null) return;
+      this.sends.delete(ex.sendId);
+      const p = this.pending.get(reqId);
+      if (p) { this.pending.delete(reqId); clearTimeout(p.timer); p.reject(new Error(explain(ex.exceptionName))); }
+      const f = this.facReq.get(reqId);
+      if (f) { this.facReq.delete(reqId); clearTimeout(f.timer); f.resolve(null); }
+    });
+    const lost = () => {
+      if (this.handle !== h) return;
+      this.connected = false; this.handle = null; this.user = null; this.live.clear(); this.objReq.clear();
+      for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('Simulateur déconnecté')); }
+      this.pending.clear();
+      this.emit('status', this.status());
+      clearTimeout(this.retry); this.retry = setTimeout(() => this.connect(), 5000);
+    };
+    h.on('quit', lost); h.on('close', lost); h.on('error', lost);
+  }
+
+  watch(objectId) {
+    if (!this.handle) return;
+    const req = newReq();
+    this.objReq.set(objectId, req);
+    this.handle.requestDataOnSimObject(req, DEF_AI, objectId, SimConnectPeriod.SECOND, 0, 0, 1); // toutes les 2 s
+  }
+
+  objects() { return this.live; }
+
+  wait(reqId, sendId, ms, what) {
+    this.sends.set(sendId, reqId);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(reqId); reject(new Error(what + ' : pas de réponse du simulateur')); }, ms);
+      this.pending.set(reqId, { resolve, reject, timer });
+    });
+  }
+
+  createParked(title, tail, icao) {
+    if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
+    const req = newReq();
+    return this.wait(req, this.handle.aICreateParkedATCAircraft(title, tail, icao, req), 20000, 'Création au parking');
+  }
+  createEnroute(title, tail, flightNumber, planPath, fraction) {
+    if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
+    const req = newReq();
+    return this.wait(req, this.handle.aICreateEnrouteATCAircraft(title, tail, flightNumber, planPath, fraction, false, req), 20000, 'Création en vol');
+  }
+  setPlan(objectId, planPath) {
+    if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
+    const req = newReq();
+    const p = this.wait(req, this.handle.aISetAircraftFlightPlan(objectId, planPath, req), 60000, 'Plan de vol');
+    setTimeout(() => { const x = this.pending.get(req); if (x) { this.pending.delete(req); clearTimeout(x.timer); x.resolve(true); } }, 2000);
+    return p;
+  }
+  remove(objectId) {
+    const req = this.objReq.get(objectId);
+    this.live.delete(objectId); this.objReq.delete(objectId);
+    if (!this.handle) return Promise.resolve();
+    try { if (req != null) this.handle.requestDataOnSimObject(req, DEF_AI, objectId, SimConnectPeriod.NEVER); } catch (e) { /* rien */ }
+    try { this.handle.aIRemoveObject(objectId, newReq()); } catch (e) { /* déjà parti */ }
+    return Promise.resolve();
+  }
+
+  // aéroport complet : coordonnées, nom, pistes, fréquences
+  airportFull(icao) {
+    if (!this.handle) return Promise.resolve(null);
+    const req = newReq();
+    return new Promise((resolve) => {
+      const data = { icao, name: icao, runways: [], freqs: [] };
+      const timer = setTimeout(() => { this.facReq.delete(req); resolve(null); }, 15000);
+      this.facReq.set(req, { data, timer, resolve: (d) => {
+        if (!d || !Number.isFinite(d.lat) || (!d.lat && !d.lon)) return resolve(null);
+        resolve({ icao, name: d.name || icao, lat: d.lat, lon: d.lon, alt: Math.round((d.altM || 0) * 3.28084), runways: d.runways, freqs: d.freqs });
+      } });
+      try { this.sends.set(this.handle.requestFacilityData(DEF_FAC, req, icao), req); } catch (e) { clearTimeout(timer); this.facReq.delete(req); resolve(null); }
+    });
+  }
+  airport(icao) { return this.airportFull(icao); }
+}
+
+function explain(name) {
+  const n = String(name || '');
+  if (/CREATE_OBJECT_FAILED|OBJECT_CONTAINER/i.test(n)) return 'modèle d’avion introuvable dans le simulateur';
+  if (/NO_PARKING|PARKING|ATC_FAILED/i.test(n)) return 'aucune place de parking libre';
+  if (/FLIGHT_PLAN/i.test(n)) return 'plan de vol refusé par le simulateur';
+  return 'refusé par le simulateur (' + n + ')';
+}
+
+module.exports = { Sim, explain, rwyName };

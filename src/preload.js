@@ -1,0 +1,18 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  state: () => ipcRenderer.invoke('state'),
+  loadPlan: () => ipcRenderer.invoke('load-plan'),
+  say: (text, intent) => ipcRenderer.invoke('say', text, intent),
+  listen: (wav) => ipcRenderer.invoke('listen', wav),
+  resync: () => ipcRenderer.invoke('resync'),
+  models: () => ipcRenderer.invoke('models'),
+  browse: () => ipcRenderer.invoke('browse'),
+  save: (s) => ipcRenderer.invoke('save', s),
+  voiceTest: () => ipcRenderer.invoke('voice-test'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  onState: (cb) => ipcRenderer.on('state', (_e, s) => cb(s)),
+  onTx: (cb) => ipcRenderer.on('tx', (_e, s) => cb(s)),
+  onUpdate: (cb) => ipcRenderer.on('update', (_e, s) => cb(s))
+});
