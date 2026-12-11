@@ -178,6 +178,8 @@ function drawGround() {
   const apt = [ap.dep, ap.arr].filter(Boolean).sort((x, y) => (u ? dist(u, x) - dist(u, y) : 0))[0];
   c.font = '13px Segoe UI'; c.textAlign = 'center';
   if (!apt) { c.fillStyle = '#C9D6EE'; c.fillText(S.atc && S.atc.plan ? 'Lecture des pistes dans le simulateur…' : 'Chargez votre plan SimBrief.', w / 2, h / 2); return; }
+  // En vol loin des aéroports (plus de 15 NM) : vue « en route » centrée sur votre avion.
+  if (u && !u.onGround && dist(u, apt) * 60 > 15) return drawEnroute(c, w, h, u, ap);
   $('gTitle').textContent = `${apt.icao} · vue du sol`;
   const lat0 = apt.lat, k = Math.cos(lat0 * Math.PI / 180);
   const toM = (p) => [(p.lon - apt.lon) * 111320 * k, (p.lat - lat0) * 110540];
@@ -204,6 +206,43 @@ function drawGround() {
   };
   for (const a of S.aircraft || []) dot(a, a.isLat ? '#FF5A6B' : '#7FB0FF', a.callsign + (a.onGround ? (a.gs > 3 ? ' · roule' : '') : ' · ' + Math.round(a.alt) + ' ft'), false);
   if (u) dot(u, '#FFC24D', 'Vous', true);
+}
+// ---------- vue en route ----------
+function drawEnroute(c, w, h, u, ap) {
+  const fl = Math.round((u.ialt || 0) / 100);
+  $('gTitle').textContent = `En route · ${u.ialt >= 10000 ? 'FL' + String(fl).padStart(3, '0') : Math.round(u.ialt || 0) + ' ft'}`;
+  const R = (S.settings && S.settings.radiusNm) || 80; // rayon affiché (NM) = rayon du trafic
+  const k = Math.cos(u.lat * Math.PI / 180);
+  const sc = (Math.min(w, h) / 2 - 20) / R;
+  const px = (p) => [w / 2 + (p.lon - u.lon) * 60 * k * sc, h / 2 - (p.lat - u.lat) * 60 * sc];
+  // cercles de distance
+  c.strokeStyle = 'rgba(201,214,238,.18)'; c.lineWidth = 1; c.fillStyle = 'rgba(201,214,238,.55)'; c.font = '11px Consolas'; c.textAlign = 'left';
+  for (const nm of [R / 2, R]) { c.beginPath(); c.arc(w / 2, h / 2, nm * sc, 0, Math.PI * 2); c.stroke(); c.fillText(Math.round(nm) + ' NM', w / 2 + 4, h / 2 - nm * sc + 12); }
+  // route SimBrief
+  const pts = [ap.dep, ...(S.route || []), ap.arr].filter((p) => p && p.lat != null);
+  if (pts.length > 1) {
+    c.strokeStyle = '#E94B8A'; c.lineWidth = 2; c.setLineDash([6, 4]); c.beginPath();
+    pts.forEach((p, i) => { const [x, y] = px(p); if (i) c.lineTo(x, y); else c.moveTo(x, y); }); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#F2B6CE'; c.font = '10px Consolas';
+    for (const p of S.route || []) { const [x, y] = px(p); if (x > 0 && y > 0 && x < w && y < h) { c.fillRect(x - 2, y - 2, 4, 4); c.fillText(p.ident, x + 5, y - 4); } }
+  }
+  for (const a of [ap.dep, ap.arr].filter(Boolean)) {
+    const [x, y] = px(a); if (x < -40 || y < -40 || x > w + 40 || y > h + 40) continue;
+    c.fillStyle = '#C9D6EE'; c.beginPath(); c.arc(x, y, 4, 0, Math.PI * 2); c.fill(); c.font = '700 12px Segoe UI'; c.fillText(a.icao, x + 7, y + 4);
+  }
+  const dot = (p, col, label, me) => {
+    const [x, y] = px(p); if (x < -30 || y < -30 || x > w + 30 || y > h + 30) return;
+    c.fillStyle = col; c.beginPath(); c.arc(x, y, me ? 7 : 5, 0, Math.PI * 2); c.fill();
+    c.font = (me ? '700 ' : '600 ') + '12px Segoe UI'; c.textAlign = 'left';
+    const tw = c.measureText(label).width;
+    c.fillStyle = me ? '#FFC24D' : 'rgba(15,37,71,.88)'; c.fillRect(x + 8, y - 9, tw + 10, 18);
+    c.fillStyle = me ? '#0F2547' : '#FFFFFF'; c.fillText(label, x + 13, y + 4);
+  };
+  for (const a of S.aircraft || []) if (!a.onGround) dot(a, a.isLat ? '#FF5A6B' : '#7FB0FF', `${a.callsign} · ${a.alt >= 10000 ? 'FL' + String(Math.round(a.alt / 100)).padStart(3, '0') : Math.round(a.alt) + ' ft'}`, false);
+  // votre avion : point + trait de cap
+  const hd = (u.hdg || 0) * Math.PI / 180;
+  c.strokeStyle = '#FFC24D'; c.lineWidth = 2; c.beginPath(); c.moveTo(w / 2, h / 2); c.lineTo(w / 2 + Math.sin(hd) * 26, h / 2 - Math.cos(hd) * 26); c.stroke();
+  dot(u, '#FFC24D', 'Vous', true);
 }
 const dist = (a, b) => Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos(a.lat * Math.PI / 180));
 window.addEventListener('resize', () => { if (!$('trafic').hidden) drawGround(); });

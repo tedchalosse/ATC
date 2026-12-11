@@ -15,7 +15,8 @@
       "Voix de pilote pour vos messages cliqués ou écrits (option)",
       "Liaison avec le logiciel Copilote : il suit les niveaux autorisés et demande les paliers à votre place",
       "Mode copilote (Réglages) : une fois la clearance demandée, le copilote collationne, se présente à chaque contrôleur et demande les paliers, avec sa propre voix",
-      "Le copilote attend que le contrôleur ait fini de parler avant de répondre"
+      "Le copilote attend que le contrôleur ait fini de parler avant de répondre",
+      "Carte « en route » en vol : votre avion au centre, route SimBrief, trafic autour avec son niveau"
     ],
     "removed": []
   }
