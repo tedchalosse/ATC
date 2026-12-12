@@ -59,8 +59,10 @@ class Models {
     const types = [T].concat(SIMILAR[T] || []);
     const ok = (l) => (l || []).filter((x) => !bad || !bad.has(x));
     const choose = (list) => list[hash(seed || A + T) % list.length];
-    for (const t of types) { const l = ok(this.byKey.get(A + '|' + t)); if (l.length) return { title: choose(l), exact: t === T, livery: true, type: t }; }
-    for (const t of types) { const l = ok(this.generic.get(t)); if (l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
+    let known = false; // la compagnie (ou un modèle générique) existe : on ne prendra jamais la livrée d'une autre compagnie
+    for (const t of types) { const raw = this.byKey.get(A + '|' + t); if (raw && raw.length) known = true; const l = ok(raw); if (l.length) return { title: choose(l), exact: t === T, livery: true, type: t }; }
+    for (const t of types) { const raw = this.generic.get(t); if (raw && raw.length) known = true; const l = ok(raw); if (l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
+    if (known) return null;
     for (const t of types) { const l = ok(this.byType.get(t)); if (l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
     return null;
   }

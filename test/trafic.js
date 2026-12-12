@@ -187,6 +187,7 @@ const T0 = Date.UTC(2026, 11, 11, 0, 0); // vendredi 11 déc. 2026, 00:00 UTC
     const atMrs = { lat: LFML.lat + 0.02, lon: LFML.lon };
     const f = e.flights[0];
     sim.failTitle = e.titleFor(f).title;
+    e.failTitles = new Map([[sim.failTitle, 2]]); // déjà refusé deux fois : le troisième refus l'écarte
     await e.tick(f.arr + 5 * 60000, atMrs, 1000);
     assert.strictEqual(sim.created.length, 0, 'premier modèle refusé');
     await e.tick(f.arr + 6 * 60000, atMrs, 7000);
@@ -197,6 +198,27 @@ const T0 = Date.UTC(2026, 11, 11, 0, 0); // vendredi 11 déc. 2026, 00:00 UTC
     assert.strictEqual(sim.removed.length, 0, 'reste garé pendant l’escale');
     await e.tick(f.arr + 45 * 60000, atMrs, 40 * 60000);
     assert.strictEqual(sim.removed.length, 1, 'retiré à la fin de l’escale');
+  });
+
+  await test('modèles : jamais la livrée d’une autre compagnie pour remplacer un modèle absent', () => {
+    const { Models } = require('../src/fsltl');
+    const m = new Models([{ prefix: 'LAT', type: 'A320', models: ['LAT-A320'] }, { prefix: '', type: 'A320', models: ['GEN-A320'] }, { prefix: 'VLG', type: 'A320', models: ['VLG-A320'] }]);
+    assert.strictEqual(m.pick('', 'A320', 'x', new Set(['GEN-A320'])), null, 'générique écarté : pas de Vueling à la place');
+    assert.strictEqual(m.pick('LAT', 'A320', 'x', new Set(['LAT-A320'])).title, 'GEN-A320', 'livrée écartée : générique');
+    assert.strictEqual(m.pick('XYZ', 'B77W', 'x'), null);
+    const m2 = new Models([{ prefix: 'VLG', type: 'A320', models: ['VLG-A320'] }]);
+    assert.strictEqual(m2.pick('', 'A320', 'x').title, 'VLG-A320', 'aucun générique installé du tout : on prend ce qui existe');
+  });
+
+  await test('moteur : un refus isolé (en croisière…) n’écarte pas un modèle', async () => {
+    const sim = fakeSim(); const e = mkEngine(sim);
+    e.setFlights([flight('AFR21', 0)]);
+    const atMrs = { lat: LFML.lat + 0.02, lon: LFML.lon };
+    const f = e.flights[0];
+    const t = e.titleFor(f).title;
+    sim.failTitle = t;
+    await e.tick(f.arr + 5 * 60000, atMrs, 1000);
+    assert(!(e.badTitles && e.badTitles.has(t)), 'pas écarté après un seul refus');
   });
 
   await test('moteur : vol en cours créé en l’air à la bonne position', async () => {

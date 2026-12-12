@@ -181,10 +181,17 @@ class Engine {
       st.noRetryUntil = rt + 10 * 60000;
       // modèle absent du simulateur : on l'écarte et on réessaie vite avec un autre modèle (3 essais au plus)
       // (un modèle déjà créé avec succès n'est jamais écarté : l'échec vient alors d'autre chose)
+      // Le simulateur répond la même chose quand il refuse pour une autre raison (en croisière, loin, en plein chargement) :
+      // un modèle n'est écarté qu'après 3 échecs, et jamais s'il a déjà été créé une fois.
       if (/introuvable/.test(st.error) && !(this.goodTitles && this.goodTitles.has(m.title))) {
-        (this.badTitles = this.badTitles || new Set()).add(m.title);
-        st.tries = (st.tries || 0) + 1;
-        if (st.tries < 3) { st.noRetryUntil = rt + 5000; this.log('échec ' + f.callsign + ' : ' + m.title + ' absent du simulateur, essai avec un autre modèle'); return false; }
+        this.failTitles = this.failTitles || new Map();
+        const n = (this.failTitles.get(m.title) || 0) + 1;
+        this.failTitles.set(m.title, n);
+        if (n >= 3) {
+          (this.badTitles = this.badTitles || new Set()).add(m.title);
+          st.tries = (st.tries || 0) + 1;
+          if (st.tries < 3) { st.noRetryUntil = rt + 5000; this.log('échec ' + f.callsign + ' : ' + m.title + ' absent du simulateur, essai avec un autre modèle'); return false; }
+        }
       }
       this.log('échec ' + f.callsign + ' : ' + st.error);
       return false;
