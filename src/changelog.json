@@ -21,6 +21,9 @@
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"
     ],
-    "removed": []
+    "removed": [],
+    "fixed": [
+      "Nouveau plan après un vol : le premier contact est bien le prévol de l'aéroport de départ (et plus celui de l'arrivée du vol précédent)"
+    ]
   }
 ]

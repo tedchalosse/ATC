@@ -44,7 +44,8 @@ class Controller extends EventEmitter {
 
   reset() {
     this.plan = null; this.dep = null; this.arr = null;
-    this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null;
+    this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
+    clearTimeout(this.copilotTimer);
     this.depRwy = null; this.arrRwy = null; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
     this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];

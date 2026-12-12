@@ -285,6 +285,18 @@ const OFP = {
     assert(/^Tricolore 1204, information [A-Z][a-z-]+ en vigueur, QNH 1013, autorisé Marseille/.test(o2[o2.length - 1].text), o2[o2.length - 1].text);
   });
 
+  await test('nouveau plan après un vol : on repart du prévol de l\'aéroport de départ', async () => {
+    const c = new Controller({ delay: 0 });
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    c.phase = 'taxi_in'; c.station = 'ground'; c.stationAptKey = 'arr'; // fin du vol précédent, au sol à l'arrivée
+    const OFP2 = JSON.parse(JSON.stringify(OFP)); OFP2.general.flight_number = '1063'; OFP2.atc.callsign = 'LAT1063';
+    OFP2.origin = OFP.destination; OFP2.destination = OFP.origin;
+    c.setPlan(simbrief.parse(OFP2)); c.setAirports(LFML, LFPG);
+    const st = c.current();
+    assert.strictEqual(c.station, 'clearance');
+    assert.strictEqual(st.apt, 'LFML', 'prévol de l\'aéroport de départ, pas de l\'arrivée : ' + st.name);
+  });
+
   await test('mode copilote : collationnements, présentations et palier automatiques', async () => {
     let t = Date.UTC(2026, 11, 11, 16, 0);
     const c = new Controller({ delay: 0, copilotDelay: 0, speechMsPerChar: 0, now: () => t, settings: { copilotMode: true } });
