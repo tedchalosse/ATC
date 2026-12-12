@@ -350,7 +350,20 @@ class Controller extends EventEmitter {
     if (!this.phaseIs('cleared')) return undefined;
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     this.phase = 'push';
-    return this.say('ground', 'dep', [fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved'], ['']);
+    const dir = this.pushDirection(lang);
+    return this.say('ground', 'dep', [fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved'].concat(dir ? [',', dir] : []), ['']);
+  }
+
+  // Sens du repoussage : à la fin du push l'avion est à peu près en travers de sa porte (cap ± 90°).
+  // On choisit le côté qui met le nez vers la piste de départ (son seuil), comme le ferait le sol.
+  pushDirection(lang) {
+    const u = this.lastUser, e = this.depRwy;
+    if (!u || u.hdg == null || !e || !e.threshold) return null;
+    const to = geo.bearing(u, e.threshold);
+    const diff = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+    const nose = [(u.hdg + 90) % 360, (u.hdg + 270) % 360].sort((a, b) => diff(a, to) - diff(b, to))[0];
+    const i = Math.round(nose / 90) % 4;
+    return lang === 'fr' ? ['face au nord', 'face à l’est', 'face au sud', 'face à l’ouest'][i] : ['facing north', 'facing east', 'facing south', 'facing west'][i];
   }
 
   nearbyGroundTraffic() {

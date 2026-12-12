@@ -28,6 +28,7 @@
       "Mode copilote : réponse plus rapide après la fin du message du contrôleur (environ 1 à 2 secondes, comme en vrai)",
       "Trafic : les avions apparaissent à la porte 1 h 30 avant leur départ (au lieu de 45 min), comme une vraie escale",
       "Trafic : les vols déjà arrivés sont garés à la porte pendant environ 40 min, même si vous n'étiez pas là pendant leur vol",
+      "Repoussage : le contrôleur donne le sens (face au nord, à l'est, au sud ou à l'ouest), choisi pour mettre le nez vers la piste de départ",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"

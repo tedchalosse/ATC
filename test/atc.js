@@ -360,6 +360,22 @@ const OFP = {
     } finally { L.stop(); }
   });
 
+  await test('repoussage : sens donné vers la piste de départ', async () => {
+    const c = new Controller({ delay: 0 });
+    const out = []; c.on('tx', (m) => out.push(m));
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    c.phase = 'cleared';
+    // piste au nord-est de l'avion, avion garé nez au sud : poussé pour finir face à l'est
+    c.depRwy = { name: '09L', hdg: 90, threshold: { lat: 49.03, lon: 2.6 } };
+    c.lastUser = { lat: 49.0, lon: 2.55, hdg: 180, onGround: true, gs: 0 };
+    c.givePushback();
+    assert(/repoussage et mise en route approuvés, face à l’est/.test(out[out.length - 1].text), out[out.length - 1].text);
+    c.lastUser.hdg = 90; // nez à l'est, piste au nord : face au nord
+    assert.strictEqual(c.pushDirection('fr'), 'face au nord');
+    assert.strictEqual(c.pushDirection('en'), 'facing north');
+    c.lastUser.hdg = null; assert.strictEqual(c.pushDirection('fr'), null, 'sans cap : pas de sens');
+  });
+
   await test('annuler le vol : plus de plan ni de réponse en attente', async () => {
     const c = new Controller({ delay: 50 });
     const out = []; c.on('tx', (m) => out.push(m));
