@@ -42,6 +42,7 @@ class Liaison {
       phase: v.phase, station: v.station ? { name: v.station.name, freq: v.station.freq } : null,
       squawk: v.squawk, clearedFt: v.clearedFt, clearedLevel: v.clearedLevel, expect: v.expect,
       stepOffer: v.stepOffer, depRwy: v.depRwy, arrRwy: v.arrRwy,
+      depQnh: (ctl.weather('dep') || {}).qnh || null, arrQnh: (ctl.weather('arr') || {}).qnh || null,
       lastAtc: last ? { at: last.at, station: last.station, text: last.text } : null,
     };
   }

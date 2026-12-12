@@ -297,3 +297,5 @@ window.api.onState(render);
 window.api.onUpdate(() => { $('update').hidden = false; });
 $('updBtn').addEventListener('click', () => window.api.installUpdate());
 window.api.state().then(render);
+
+$('openLog').addEventListener('click', () => window.api.openLog());

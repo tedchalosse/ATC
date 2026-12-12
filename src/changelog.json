@@ -16,7 +16,9 @@
       "Liaison avec le logiciel Copilote : il suit les niveaux autorisés et demande les paliers à votre place",
       "Mode copilote (Réglages) : une fois la clearance demandée, le copilote collationne, se présente à chaque contrôleur et demande les paliers, avec sa propre voix",
       "Le copilote attend que le contrôleur ait fini de parler avant de répondre",
-      "Carte « en route » en vol : votre avion au centre, route SimBrief, trafic autour avec son niveau"
+      "Carte « en route » en vol : votre avion au centre, route SimBrief, trafic autour avec son niveau",
+      "Journal enregistré dans un fichier, avec un bouton « Ouvrir le journal » dans les Réglages",
+      "Le QNH de l'arrivée est transmis au logiciel Copilote"
     ],
     "removed": []
   }

@@ -48,7 +48,12 @@ let othersErr = '';
 let planErr = '';
 let lastTraffic = [];
 const logLines = [];
-const log = (s) => { logLines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (logLines.length > 200) logLines.shift(); };
+// Journal : 200 dernières lignes à l'écran, et tout dans un fichier par jour (Réglages › Ouvrir le journal)
+const logFile = () => path.join(dataDir(), 'journaux', `atc-${new Date().toISOString().slice(0, 10)}.log`);
+const log = (s) => {
+  logLines.push(new Date().toISOString().slice(11, 19) + ' ' + s); if (logLines.length > 200) logLines.shift();
+  try { fs.mkdirSync(path.dirname(logFile()), { recursive: true }); fs.appendFileSync(logFile(), new Date().toISOString() + ' ' + s + '\n'); } catch (e) { /* journal impossible */ }
+};
 const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
 
 // ---------- trafic (repris de Trafic LAT) ----------
@@ -109,6 +114,7 @@ function allFlights(simNow) {
 let voiceChain = Promise.resolve();
 const FR_AIRLINES = new Set(['LAT', 'AFR', 'HOP', 'TVF', 'CRL', 'FBU', 'FWI', 'CCM']);
 function onTx(m) {
+  if (m.kind === 'atc' || m.kind === 'me') log(`[radio] ${m.kind === 'atc' ? m.station + ' → vous' : (m.byCopilot ? 'Copilote' : 'Vous') + ' → ' + m.station} : ${m.text}`);
   const lang = m.lang;
   let key, country;
   if (m.kind === 'ai') { key = m.voiceKey || 'pilot'; country = FR_AIRLINES.has(String(m.from || '').slice(0, 3)) ? 'fr' : ''; }
@@ -252,6 +258,7 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('resync', () => { if (sim.user) ctl.resync(sim.user); push(); return state(); });
   ipcMain.handle('models', () => ({ found: fsltlInfo.found, count: models.count, community: settings.community }));
+  ipcMain.handle('open-log', () => { log('--- journal ouvert ---'); shell.showItemInFolder(logFile()); });
   ipcMain.handle('browse', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Dossier Community de MSFS 2024', properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;

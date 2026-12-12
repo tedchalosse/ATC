@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('api', {
   atis: (which) => ipcRenderer.invoke('atis', which),
   models: () => ipcRenderer.invoke('models'),
   browse: () => ipcRenderer.invoke('browse'),
+  openLog: () => ipcRenderer.invoke('open-log'),
   save: (s) => ipcRenderer.invoke('save', s),
   voiceTest: () => ipcRenderer.invoke('voice-test'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
