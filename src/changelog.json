@@ -20,6 +20,8 @@
       "Journal enregistré dans un fichier, avec un bouton « Ouvrir le journal » dans les Réglages",
       "Bouton « Annuler le vol » (deux clics) : le contrôle s'arrête, le plan est retiré et la fréquence est vidée ; « Charger le plan SimBrief » relance un nouveau vol",
       "Liaison copilote : le code transpondeur n'est transmis au copilote qu'une fois la clearance donnée",
+      "Carte : zoom (molette, double-clic, boutons + et −), déplacement à la souris, bouton « Suivre l'avion », « Toute la route » et « Auto »",
+      "Carte : route SimBrief avec ses points dès le chargement du plan, au sol comme en vol, et point de début de descente (T/D) avec la distance restante",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"

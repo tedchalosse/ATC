@@ -196,6 +196,14 @@ async function refreshMetars() {
   for (const icao of [ctl.plan.origin.icao, ctl.plan.dest.icao]) ctl.setMetar(icao, await metar.get(icao));
 }
 
+// point de début de descente (T/D) du plan SimBrief : le point « TOD » de la navlog,
+// sinon le premier point de la descente
+function topOfDescent(plan) {
+  const f = plan.fixes || [];
+  const t = f.find((x) => x.ident === 'TOD') || f.find((x) => x.stage === 'DES' && !/^(TOC|TOD)$/.test(x.ident));
+  return t ? { lat: t.lat, lon: t.lon, alt: t.alt, ident: t.ident, estimated: t.ident !== 'TOD' } : null;
+}
+
 function state() {
   const u = sim && sim.user;
   const ai = lastTraffic.filter((f) => f.kind === 'ai');
@@ -203,7 +211,9 @@ function state() {
     version: app.getVersion(),
     sim: { connected: !!(sim && sim.connected), user: u ? { lat: u.lat, lon: u.lon, ialt: u.ialt, gs: u.gs, onGround: u.onGround, wind: u.wind, simTime: u.simTime, hdg: u.hdg } : null },
     atc: ctl ? ctl.view() : null, planErr, copilote: !!(liaison && liaison.connected),
-    route: ctl && ctl.plan ? (ctl.plan.fixes || []).map((f) => ({ ident: f.ident, lat: f.lat, lon: f.lon })) : [],
+    route: ctl && ctl.plan ? (ctl.plan.fixes || []).map((f) => ({ ident: f.ident, lat: f.lat, lon: f.lon, stage: f.stage })) : [],
+    tod: ctl && ctl.plan ? topOfDescent(ctl.plan) : null,
+    planApts: ctl && ctl.plan ? { dep: ctl.plan.origin, arr: ctl.plan.dest } : null,
     airports: ctl ? { dep: ctl.dep && { icao: ctl.dep.icao, name: ctl.dep.name, lat: ctl.dep.lat, lon: ctl.dep.lon, runways: ctl.dep.runways }, arr: ctl.arr && { icao: ctl.arr.icao, name: ctl.arr.name, lat: ctl.arr.lat, lon: ctl.arr.lon, runways: ctl.arr.runways } } : {},
     voice: { ready: voice && voice.ready, error: voice ? voice.error : '' },
     traffic: {

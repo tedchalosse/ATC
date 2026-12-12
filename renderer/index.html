@@ -89,8 +89,14 @@
     <div class="main">
       <div class="card dark">
         <div class="head"><h1 id="gTitle">Vue du sol</h1>
-          <div class="legend"><span><i class="d red"></i>Les Ailes Tricolores</span><span><i class="d blue"></i>Autres compagnies</span><span><i class="d" style="background:#FFC24D"></i>Vous</span></div></div>
-        <canvas id="ground"></canvas>
+          <div class="legend"><span><i class="d red"></i>Les Ailes Tricolores</span><span><i class="d blue"></i>Autres compagnies</span><span><i class="d" style="background:#FFC24D"></i>Vous</span><span><i class="d" style="background:#E94B8A;border-radius:2px"></i>Route</span><span><i class="d" style="background:#FFC24D;transform:rotate(45deg);border-radius:1px"></i>T/D</span></div></div>
+        <div class="mapwrap"><canvas id="ground"></canvas>
+          <div class="mapbtns">
+            <button type="button" id="mIn" title="Zoomer (ou molette)">+</button><button type="button" id="mOut" title="Dézoomer (ou molette)">−</button>
+            <button type="button" id="mFollow" class="wide" title="La carte suit votre avion">Suivre l’avion</button>
+            <button type="button" id="mAll" class="wide" title="Toute la route du plan SimBrief">Toute la route</button>
+            <button type="button" id="mAuto" class="wide" title="Vue du sol près d’un aéroport, en route ailleurs">Auto</button>
+          </div></div>
       </div>
       <div class="card">
         <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip red" id="cLat">0 avion LAT</span><span class="chip blue" id="cOth">0 autre compagnie</span></div></div>
