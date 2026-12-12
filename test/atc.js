@@ -283,5 +283,15 @@ const OFP = {
     assert(/^Tricolore 1204, information [A-Z][a-z-]+ en vigueur, QNH 1013, autorisé Marseille/.test(o2[o2.length - 1].text), o2[o2.length - 1].text);
   });
 
+  await test('repoussage : direction donnée, le nez vers la piste de départ', async () => {
+    const c = new Controller({ delay: 0 });
+    c.depRwy = { name: '26R', threshold: { lat: 49.0255, lon: 2.60 } }; // seuil à l'est de l'avion
+    c.lastUser = { lat: 49.0097, lon: 2.5479, hdg: 0 };                 // garé nez au nord
+    assert.strictEqual(c.pushFacing(), 'E');
+    c.lastUser.hdg = 180; assert.strictEqual(c.pushFacing(), 'E');
+    c.depRwy.threshold = { lat: 48.95, lon: 2.5479 }; c.lastUser.hdg = 90; assert.strictEqual(c.pushFacing(), 'S');
+    c.lastUser = null; assert.strictEqual(c.pushFacing(), null);
+  });
+
   console.log('\n' + n + ' tests réussis');
 })().catch((e) => { console.error(e); process.exit(1); });

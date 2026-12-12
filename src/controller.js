@@ -321,7 +321,22 @@ class Controller extends EventEmitter {
     if (!this.phaseIs('cleared')) return undefined;
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     this.phase = 'push';
-    return this.say('ground', 'dep', [fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved'], ['']);
+    this.runways();
+    const face = this.pushFacing();
+    const faceTxt = face ? (fr ? ', face ' + { N: 'au nord', E: 'à l’est', S: 'au sud', W: 'à l’ouest' }[face] : ', face ' + { N: 'north', E: 'east', S: 'south', W: 'west' }[face]) : '';
+    return this.say('ground', 'dep', [(fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved') + faceTxt], ['']);
+  }
+
+  // Direction du repoussage (comme en vrai : « face à l'est ») : après le recul et le virage, le nez finit à 90° de
+  // l'axe de la porte ; on choisit le côté qui regarde le plus vers la piste de départ. → 'N' | 'E' | 'S' | 'W' | null
+  pushFacing() {
+    const u = this.lastUser, r = this.depRwy;
+    if (!u || u.lat == null || !Number.isFinite(u.hdg) || !r || !r.threshold) return null;
+    const brg = geo.bearing(u, r.threshold);
+    const diff = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+    const a1 = (u.hdg + 90) % 360, a2 = (u.hdg + 270) % 360;
+    const nose = diff(a1, brg) <= diff(a2, brg) ? a1 : a2;
+    return ['N', 'E', 'S', 'W'][Math.round(nose / 90) % 4];
   }
 
   nearbyGroundTraffic() {
