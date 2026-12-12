@@ -1,0 +1,143 @@
+'use strict';
+// Liaison avec GSX Pro par son « Remote Control Server » (WebSocket local, port 8744 par défaut,
+// à activer dans GSX : Settings > Network). Sert à préparer à GSX le poste donné par le contrôleur.
+// Protocole : { type: 'subscribe', channels } ; { type: 'command', id, verb, args } → { type: 'result', id, ok, error } ;
+// l'état arrive en { type: 'snapshot', ... } puis { type: 'patch', path, value }.
+
+const fs = require('fs');
+const path = require('path');
+const EventEmitter = require('events');
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// « B12 » → reconnaît « Gate B 12 », « B12 (Medium) », « Stand B-12 » mais pas « B120 » ni « AB12 »
+function standRegex(stand) {
+  const m = /^([A-Z]*)(\d+)([A-Z]?)$/.exec(String(stand).toUpperCase());
+  if (!m) return new RegExp(`\\b${String(stand).replace(/[^A-Z0-9]/gi, '')}\\b`, 'i');
+  const [, letters, num, suf] = m;
+  return new RegExp(`(^|[^A-Z0-9])${letters ? letters + '\\s*-?\\s*' : ''}0*${num}${suf ? '\\s*' + suf : ''}(?![0-9])`, 'i');
+}
+
+class GsxRemote extends EventEmitter {
+  constructor(log, opts) {
+    super();
+    this.log = log || (() => {});
+    this.o = opts || {};
+    this.state = {};
+    this.pending = new Map();
+    this.n = 0;
+    this.connected = false;
+  }
+
+  port() {
+    try {
+      const ini = fs.readFileSync(path.join(process.env.APPDATA || '', 'Virtuali', 'CouatlAddons.ini'), 'utf8');
+      const m = /remote_server_port\s*=\s*(\d+)/.exec(ini);
+      if (m) return Number(m[1]);
+    } catch (e) { /* GSX absent ou réglage par défaut */ }
+    return 8744;
+  }
+
+  start() {
+    this.stopped = false;
+    this._connect();
+  }
+  stop() {
+    this.stopped = true;
+    clearTimeout(this._retry);
+    try { if (this.ws) this.ws.close(); } catch (e) { /* déjà fermé */ }
+  }
+
+  _connect() {
+    if (this.stopped) return;
+    const WS = this.o.WebSocket || globalThis.WebSocket;
+    if (!WS) return;
+    let ws;
+    try { ws = new WS(`ws://127.0.0.1:${this.port()}/`); } catch (e) { return this._later(); }
+    this.ws = ws;
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: 'subscribe', channels: ['state', 'prompts', 'toasts'] }));
+      if (!this.connected) { this.connected = true; this.log('GSX relié (serveur de contrôle à distance)'); this.emit('status', true); }
+    };
+    ws.onmessage = (ev) => { try { this._msg(JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data))); } catch (e) { /* message illisible */ } };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (this.connected) { this.connected = false; this.log('GSX non relié'); this.emit('status', false); }
+      for (const [, p] of this.pending) p(null);
+      this.pending.clear();
+      this._later();
+    };
+    ws.onerror = () => { try { ws.close(); } catch (e) { /* rien */ } };
+  }
+  _later() { clearTimeout(this._retry); if (!this.stopped) this._retry = setTimeout(() => this._connect(), 10000); }
+
+  _msg(m) {
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'snapshot') { const s = Object.assign({}, m); delete s.type; this.state = s; return; }
+    if (m.type === 'patch' && typeof m.path === 'string') {
+      const k = m.path.replace(/^\//, '');
+      if (m.value === null) delete this.state[k]; else this.state[k] = m.value;
+      return;
+    }
+    if (m.type === 'result' && m.id && this.pending.has(m.id)) { const p = this.pending.get(m.id); this.pending.delete(m.id); p(m); }
+  }
+
+  cmd(verb, args, ms = 4000) {
+    if (!this.ws || !this.connected) return Promise.resolve(null);
+    const id = `${verb}.${++this.n}`;
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { this.pending.delete(id); resolve(null); }, ms);
+      this.pending.set(id, (r) => { clearTimeout(t); resolve(r); });
+      try { this.ws.send(JSON.stringify(args === undefined ? { type: 'command', id, verb } : { type: 'command', id, verb, args })); } catch (e) { clearTimeout(t); this.pending.delete(id); resolve(null); }
+    });
+  }
+
+  menu() {
+    const m = this.state.menu && typeof this.state.menu === 'object' ? this.state.menu : {};
+    return { shown: this.state.menuShown === true, title: String(m.title || ''), header: String(m.header || ''), entries: Array.isArray(m.entries) ? m.entries.map(String) : [] };
+  }
+  async _waitMenu(pred, ms = 3000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) { const m = this.menu(); if (pred(m)) return m; await wait(150); }
+    return null;
+  }
+  async _pick(i) { const r = await this.cmd('menu.pick', { index: i }, 1500); return !r || r.ok !== false; }
+
+  // Prépare le poste à GSX. Retour : { ok, how } ou { ok: false, why }
+  async selectStand(stand) {
+    if (!this.connected) return { ok: false, why: 'GSX non relié (active le serveur de contrôle à distance : GSX, Settings > Network)' };
+    const re = standRegex(stand);
+    // 1) commande directe de GSX
+    const r = await this.cmd('gate.select', { gate: stand, force: false });
+    if (r && r.ok) return { ok: true, how: 'commande directe' };
+    this.log(`GSX : gate.select « ${stand} » refusé (${r ? JSON.stringify(r.error || r) : 'pas de réponse'}), essai par le menu`);
+    // 2) par le menu : liste des postes, ou « recherche » d'un poste
+    if (!this.menu().shown) { await this.cmd('menu.open'); await this._waitMenu((m) => m.shown && m.entries.length > 0); }
+    const seen = [];
+    for (let step = 0; step < 4; step++) {
+      const m = this.menu();
+      seen.push(`${m.title} [${m.entries.slice(0, 8).join(' | ')}]`);
+      const hit = m.entries.findIndex((e) => re.test(e));
+      if (hit >= 0) { await this._pick(hit); return { ok: true, how: 'menu (' + m.entries[hit] + ')' }; }
+      const search = m.entries.findIndex((e) => /search/i.test(e) && /park|gate|position|stand/i.test(e));
+      if (search >= 0) {
+        await this._pick(search);
+        await this._waitMenu((x) => this.state.search && this.state.search.active === true, 2000);
+        await this.cmd('menu.search', { text: stand });
+        const found = await this._waitMenu((x) => x.entries.some((e) => re.test(e)), 3000);
+        if (found) { const i = found.entries.findIndex((e) => re.test(e)); await this._pick(i); return { ok: true, how: 'recherche (' + found.entries[i] + ')' }; }
+        break;
+      }
+      const go = m.entries.findIndex((e) => /select (position|parking)|change parking|parking/i.test(e));
+      if (go < 0) break;
+      const before = m.title + m.entries.join('|');
+      await this._pick(go);
+      await this._waitMenu((x) => x.title + x.entries.join('|') !== before, 2500);
+    }
+    this.log('GSX : menus vus — ' + seen.join(' / '));
+    return { ok: false, why: `poste ${stand} introuvable dans le menu de GSX` };
+  }
+}
+
+module.exports = { GsxRemote, standRegex };

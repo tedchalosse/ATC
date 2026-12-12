@@ -516,6 +516,7 @@ class Controller extends EventEmitter {
       }
       if (r && r.stand) {
         this.taxiRoute = { points: [{ lat: this.lastUser.lat, lon: this.lastUser.lon }].concat(r.points), via: r.via, to: 'poste ' + r.stand };
+        this.emit('stand', { icao: this.arr && this.arr.icao, stand: r.stand }); // pour préparer le poste dans GSX
         const via = viaPhrase(r.via, lang);
         return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand]);
       }

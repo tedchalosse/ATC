@@ -386,13 +386,13 @@ const OFP = {
     const ref = { lat: 43.6, lon: 1.36 };
     const rwy = { lat: ref.lat, lon: ref.lon, hdg: 0, lengthM: 3000, widthM: 45, primary: '36', secondary: '18' };
     const pts = [[200, 1500], [200, 500], [200, -500], [200, -1500], [80, -1500, 2], [0, -1500], [0, 1500], [400, 1000]];
-    const raw = (swap) => ({ lat: ref.lat, lon: ref.lon,
+    const raw = (swap, linked = true) => ({ lat: ref.lat, lon: ref.lon,
       points: pts.map(([x, z, t]) => (swap ? { type: t || 1, x: z, z: x } : { type: t || 1, x, z })),
       parkings: [{ type: 9, name: 13, number: 12, hdg: 90, radius: 20, ...(swap ? { x: 1000, z: 450 } : { x: 450, z: 1000 }) }],
-      paths: [{ type: 1, start: 0, end: 1, nameIndex: 0 }, { type: 1, start: 1, end: 2, nameIndex: 0 }, { type: 1, start: 2, end: 3, nameIndex: 0 },
-        { type: 1, start: 3, end: 4, nameIndex: 1 }, { type: 1, start: 4, end: 5, nameIndex: 1 }, { type: 2, start: 5, end: 6, nameIndex: 0, rwyName: '36' },
-        { type: 1, start: 1, end: 7, nameIndex: 2 }, { type: 3, start: 7, end: 0, nameIndex: 0 }],
-      names: ['T', 'S4', 'K'] });
+      paths: [{ type: 1, start: 0, end: 1, nameIndex: 1 }, { type: 1, start: 1, end: 2, nameIndex: 1 }, { type: 1, start: 2, end: 3, nameIndex: 1 },
+        { type: 1, start: 3, end: 4, nameIndex: 2 }, { type: 1, start: 4, end: 5, nameIndex: 2 }, { type: 2, start: 5, end: 6, nameIndex: 0, rwyName: '36' },
+        { type: 1, start: 1, end: 7, nameIndex: 3 }, ...(linked ? [{ type: 3, start: 7, end: 0, nameIndex: 0 }] : [])],
+      names: ['', 'T', 'S4', 'K'] });
     const end36 = RWm.ends([rwy]).find((e) => e.name === '36');
     for (const swap of [false, true]) {
       const net = new TaxiNet(raw(swap), [rwy]);
@@ -403,6 +403,9 @@ const OFP = {
       const s = net.toStand({ lat: ref.lat - 1500 / 110540, lon: ref.lon }, () => false, 18);
       assert.strictEqual(s.stand, 'B12');
     }
+    // poste sans chemin « parking » (certaines scènes) : rejoint par le point de roulage le plus proche
+    const s2 = new TaxiNet(raw(false, false), [rwy]).toStand({ lat: ref.lat - 1500 / 110540, lon: ref.lon }, () => false, 18);
+    assert.strictEqual(s2.stand, 'B12');
     // dans la clearance du sol
     const c = new Controller({ delay: 0 });
     const out = []; c.on('tx', (m) => out.push(m));
@@ -437,6 +440,35 @@ const OFP = {
     c.centerCur = 'London';
     const lon = c.stationInfo('center', null, null);
     assert.strictEqual(lon.name, 'London Control'); assert.strictEqual(lon.lang, 'en');
+  });
+
+  await test('GSX : préparer le poste donné par le sol', async () => {
+    const { GsxRemote, standRegex } = require('../src/gsx');
+    assert(standRegex('B12').test('Gate B 12 (Medium)') && standRegex('B12').test('Stand B-12') && !standRegex('B12').test('Gate B 120') && !standRegex('B12').test('AB12'));
+    assert(standRegex('79').test('Gate 79') && !standRegex('79').test('Gate 179'));
+    const picks = [];
+    const mk = (gateOk) => class FakeWS {
+      constructor() { setTimeout(() => this.onopen && this.onopen(), 5); }
+      reply(o) { setTimeout(() => this.onmessage({ data: JSON.stringify(o) }), 5); }
+      send(raw) {
+        const m = JSON.parse(raw);
+        if (m.type === 'subscribe') return this.reply({ type: 'snapshot', menuShown: false });
+        if (m.verb === 'gate.select') return this.reply({ type: 'result', id: m.id, ok: gateOk, error: gateOk ? null : { code: 'unknown_gate' } });
+        if (m.verb === 'menu.open') { this.reply({ type: 'patch', path: '/menu', value: { title: 'Select Position at LFPG', entries: ['Gate A 1', 'Gate B 12 (Medium)', 'Gate B 120'] } }); return this.reply({ type: 'patch', path: '/menuShown', value: true }); }
+        if (m.verb === 'menu.pick') { picks.push(m.args.index); return this.reply({ type: 'result', id: m.id, ok: true }); }
+      }
+      close() {}
+    };
+    const g = new GsxRemote(() => {}, { WebSocket: mk(false) });
+    assert.strictEqual((await g.selectStand('B12')).ok, false, 'pas encore relié');
+    g.start(); await new Promise((r) => setTimeout(r, 30));
+    const r = await g.selectStand('B12');
+    assert(r.ok && /Gate B 12/.test(r.how), JSON.stringify(r));
+    assert.deepStrictEqual(picks, [1]);
+    g.stop();
+    const g2 = new GsxRemote(() => {}, { WebSocket: mk(true) }); g2.start(); await new Promise((r) => setTimeout(r, 30));
+    assert.deepStrictEqual(await g2.selectStand('B12'), { ok: true, how: 'commande directe' });
+    g2.stop();
   });
 
   await test('annuler le vol : plus de plan ni de réponse en attente', async () => {

@@ -36,6 +36,8 @@
       "Trafic : un avion Les Ailes Tricolores ou Air France ne prend plus jamais la livrée d'une autre compagnie ; un modèle n'est écarté qu'après 3 refus du simulateur",
       "En route : passage d'un centre de contrôle au suivant (Bordeaux, Paris, Brest, Reims, Marseille, puis le centre étranger), avec la fréquence, et présentation au nouveau contrôleur",
       "Centres étrangers : nom et langue de leur pays (« London Control » en anglais au lieu de « London Contrôle »)",
+      "GSX : à l'arrivée, le poste donné par le sol est préparé directement dans GSX (réglage activé par défaut ; dans GSX, activer le serveur de contrôle à distance : Settings > Network)",
+      "Roulage : postes atteints même quand la scène ne les relie pas au réseau de taxiways, et lecture corrigée des points d'arrêt et des noms de taxiways",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"

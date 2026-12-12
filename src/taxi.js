@@ -8,8 +8,7 @@ const P = require('./phrases');
 
 // types de chemins (BGL) : 1 taxiway, 2 piste, 3 vers un parking, 4 chemin ; 5 fermé, 6 véhicules… : ignorés
 const PATH_TAXI = 1, PATH_RUNWAY = 2, PATH_PARKING = 3, PATH_PATH = 4;
-// types de points : 2 à 5 = point d'arrêt (hold short)
-const HOLD_TYPES = new Set([2, 3, 4, 5]);
+const HOLD_TYPES = new Set([2, 4, 5, 6]); // 2 HOLD_SHORT, 4 ILS_HOLD_SHORT, 5 et 6 : les mêmes sans marquage
 // types de parkings « porte » (petite, moyenne, grande) et grandes aires
 const GATE_TYPES = new Set([8, 9, 10, 4, 15]);
 
@@ -64,7 +63,8 @@ class TaxiNet {
       if (!a || !b) continue;
       const d = geo.nm(a, b) * geo.M_PER_NM;
       const w = d * (p.type === PATH_RUNWAY ? 8 : 1); // on évite de rouler sur les pistes (on peut les traverser)
-      const e = { type: p.type, name: p.type === PATH_RUNWAY ? (p.rwyName || '') : (this.names[p.nameIndex] || '').trim(), rwy: p.rwyName || '' };
+      // NAME_INDEX 0 = chemin sans nom
+      const e = { type: p.type, name: p.type === PATH_RUNWAY ? (p.rwyName || '') : p.nameIndex ? (this.names[p.nameIndex] || '').trim() : '', rwy: p.rwyName || '' };
       add(a.id, b.id, w, e); add(b.id, a.id, w, e);
     }
     this.node = new Map([...this.points, ...this.parkings].map((n) => [n.id, n]));
@@ -137,14 +137,22 @@ class TaxiNet {
     const start = this.nearest(pos);
     if (!start || start.m > 300) return null;
     const sp = this.dijkstra(start.n.id);
-    const fits = (k) => (k.radius || 0) >= (minRadius || 16) && !occupied(k);
-    let cands = this.parkings.filter((k) => GATE_TYPES.has(k.type) && fits(k) && sp.dist.has(k.id));
-    if (!cands.length) cands = this.parkings.filter((k) => fits(k) && sp.dist.has(k.id));
+    const fits = (k) => ((k.radius || 0) >= (minRadius || 16) || !k.radius) && !occupied(k);
+    // un poste relié au réseau par un chemin « parking », sinon par le point de roulage le plus proche (150 m au plus)
+    const cost = (k) => {
+      if (sp.dist.has(k.id)) return { via: k.id, d: sp.dist.get(k.id) };
+      const near = this.nearest(k, (n) => n.id[0] === 'p' && sp.dist.has(n.id));
+      return near && near.m < 150 ? { via: near.n.id, d: sp.dist.get(near.n.id) + near.m } : null;
+    };
+    const pool = (list) => list.map((k) => ({ k, c: cost(k) })).filter((x) => x.c);
+    let cands = pool(this.parkings.filter((k) => GATE_TYPES.has(k.type) && fits(k)));
+    if (!cands.length) cands = pool(this.parkings.filter(fits));
     if (!cands.length) return null;
-    const best = cands.sort((a, b) => sp.dist.get(a.id) - sp.dist.get(b.id))[0];
-    const path = this.pathTo(sp, best.id);
+    const best = cands.sort((a, b) => a.c.d - b.c.d)[0];
+    const path = this.pathTo(sp, best.c.via);
     if (!path) return null;
-    return Object.assign(this.describe(path), { stand: standName(best), standPos: { lat: best.lat, lon: best.lon } });
+    if (best.c.via !== best.k.id) path.nodes.push(best.k);
+    return Object.assign(this.describe(path), { stand: standName(best.k), standPos: { lat: best.k.lat, lon: best.k.lon } });
   }
 
   // noms des taxiways dans l'ordre (sans répétition), et pistes traversées
