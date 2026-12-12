@@ -432,7 +432,11 @@ const OFP = {
     assert(/Marseille/.test(c.current(u).name));
     // pas de va-et-vient : trop tôt pour un nouveau changement
     c.flags.needCheckin = false;
-    assert.strictEqual(c.centerHandoff({ lat: 48.9, lon: 2.4 }), false);
+    assert.strictEqual(c.centerHandoff({ lat: 48.9, lon: 2.4 }), false);    // centre étranger : nom et langue de son pays
+    assert.strictEqual(c.stationInfo('center', null, null).lang, 'fr');
+    c.centerCur = 'London';
+    const lon = c.stationInfo('center', null, null);
+    assert.strictEqual(lon.name, 'London Control'); assert.strictEqual(lon.lang, 'en');
   });
 
   await test('annuler le vol : plus de plan ni de réponse en attente', async () => {

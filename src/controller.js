@@ -105,6 +105,14 @@ class Controller extends EventEmitter {
     }
     return ACC[icao.slice(0, 2)] || '';
   }
+  // un aéroport du pays d'un centre (pour savoir quelle langue il parle)
+  centerIcao(name) {
+    if (ACC_FR.some(([n]) => n === name)) return 'LFFF';
+    const p = this.plan;
+    for (const icao of p ? [p.dest.icao, p.origin.icao] : []) if (ACC[String(icao).slice(0, 2)] === name) return icao;
+    const pre = Object.keys(ACC).find((k) => ACC[k] === name);
+    return pre ? pre + 'XX' : undefined;
+  }
   // fréquence d'un centre de contrôle (fixe pour un nom donné)
   centerFreq(name) {
     const F = [125.855, 127.3, 128.105, 130.18, 132.23, 133.33, 134.58, 135.505, 126.605, 124.85, 131.155, 129.355];
@@ -116,6 +124,8 @@ class Controller extends EventEmitter {
     const lang = this.lang(apt ? apt.icao : undefined);
     if (role === 'center') {
       const n = pos ? this.centerName(pos) : this.centerCur || this.centerName(this.lastUser);
+      // langue du centre : celle de son pays (London Control en anglais, Paris Contrôle en français)
+      const lang = this.lang(this.centerIcao(n));
       return { role, apt: null, base: n, name: n ? P.station(n, 'center', lang) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq: n ? this.centerFreq(n) : null, lang };
     }
     const f = this.freqOf(apt, role);

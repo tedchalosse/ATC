@@ -35,6 +35,7 @@
       "Liaison copilote : l'ATIS de l'arrivée (lettre, piste, QNH, température, vent) est transmise au copilote pour contrôler votre PERF APPR",
       "Trafic : un avion Les Ailes Tricolores ou Air France ne prend plus jamais la livrée d'une autre compagnie ; un modèle n'est écarté qu'après 3 refus du simulateur",
       "En route : passage d'un centre de contrôle au suivant (Bordeaux, Paris, Brest, Reims, Marseille, puis le centre étranger), avec la fréquence, et présentation au nouveau contrôleur",
+      "Centres étrangers : nom et langue de leur pays (« London Control » en anglais au lieu de « London Contrôle »)",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"
