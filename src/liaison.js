@@ -40,7 +40,8 @@ class Liaison {
       app: 'ATC', version: this.version,
       plan: v.plan ? { callsign: v.plan.callsign, origin: v.plan.origin && v.plan.origin.icao, dest: v.plan.dest && v.plan.dest.icao } : null,
       phase: v.phase, station: v.station ? { name: v.station.name, freq: v.station.freq } : null,
-      squawk: v.squawk, clearedFt: v.clearedFt, clearedLevel: v.clearedLevel, expect: v.expect,
+      // le code transpondeur n'est donné qu'avec la clearance (avant, l'équipage ne le connaît pas)
+      squawk: v.phase === 'noplan' || v.phase === 'gate' ? null : v.squawk, clearedFt: v.clearedFt, clearedLevel: v.clearedLevel, expect: v.expect,
       stepOffer: v.stepOffer, depRwy: v.depRwy, arrRwy: v.arrRwy,
       depQnh: (ctl.weather('dep') || {}).qnh || null, arrQnh: (ctl.weather('arr') || {}).qnh || null,
       lastAtc: last ? { at: last.at, station: last.station, text: last.text } : null,
