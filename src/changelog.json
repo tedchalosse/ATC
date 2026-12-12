@@ -32,6 +32,7 @@
       "Roulage : le sol donne l'itinéraire par les taxiways comme au vrai (« roulez point d'arrêt piste 32R, via T, S4 »), d'après le réseau de l'aéroport lu dans le simulateur",
       "Roulage à l'arrivée : le sol donne un poste libre et l'itinéraire pour y aller (« roulez poste B12, via … »)",
       "Carte : itinéraire de roulage tracé en jaune avec sa destination",
+      "Liaison copilote : l'ATIS de l'arrivée (lettre, piste, QNH, température, vent) est transmise au copilote pour contrôler votre PERF APPR",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"

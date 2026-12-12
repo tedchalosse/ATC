@@ -32,6 +32,21 @@ class Liaison {
     res.end(JSON.stringify(obj));
   }
 
+  // ATIS de l'arrivée (pour que le copilote contrôle la page PERF APPR) : recalculé toutes les 10 s au plus
+  arrAtis() {
+    const ctl = this.ctl;
+    if (!ctl.plan) return null;
+    if (this._arrAt && Date.now() - this._arrAt < 10000) return this._arr;
+    let out = null;
+    try {
+      const a = ctl.atis('arr'), w = ctl.weather('arr');
+      if (a && w) out = { letter: a.letter, rwy: ctl.arrRwy ? ctl.arrRwy.name : null, qnh: w.qnh || null, temp: w.temp != null ? Math.round(w.temp) : null,
+        wind: w.wind && w.wind.dir != null ? { dir: Math.round(w.wind.dir), kt: Math.round(w.wind.kt || 0) } : null };
+    } catch (e) { out = null; }
+    this._arr = out; this._arrAt = Date.now();
+    return out;
+  }
+
   etat() {
     const ctl = this.ctl;
     const v = ctl.view();
@@ -45,6 +60,7 @@ class Liaison {
       stepOffer: v.stepOffer, depRwy: v.depRwy, arrRwy: v.arrRwy,
       depQnh: (ctl.weather('dep') || {}).qnh || null, arrQnh: (ctl.weather('arr') || {}).qnh || null,
       lastAtc: last ? { at: last.at, station: last.station, text: last.text } : null,
+      arrAtis: this.arrAtis(),
     };
   }
 
