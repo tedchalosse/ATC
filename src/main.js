@@ -144,7 +144,9 @@ function onTx(m) {
 }
 
 // ---------- plan SimBrief et aéroports ----------
+let planCancelled = false; // vol annulé : on ne recharge pas le plan tout seul
 async function loadPlan() {
+  planCancelled = false;
   try {
     // ATC_DEMO_OFP : fichier OFP SimBrief local, pour les essais sans compte
     const p = process.env.ATC_DEMO_OFP ? simbrief.parse(JSON.parse(fs.readFileSync(process.env.ATC_DEMO_OFP, 'utf8'))) : await simbrief.fetchPlan(settings.simbriefUser);
@@ -263,6 +265,7 @@ app.whenReady().then(async () => {
     }
     return { atis: a, audio };
   });
+  ipcMain.handle('cancel-flight', () => { const cs = ctl.cancel(); planCancelled = true; planErr = ''; log('Vol annulé' + (cs ? ' : ' + cs : '')); push(); return state(); });
   ipcMain.handle('resync', () => { if (sim.user) ctl.resync(sim.user); push(); return state(); });
   ipcMain.handle('models', () => ({ found: fsltlInfo.found, count: models.count, community: settings.community }));
   ipcMain.handle('open-log', () => { log('--- journal ouvert ---'); shell.showItemInFolder(logFile()); });
@@ -308,7 +311,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); if (s.connected && settings.simbriefUser && !ctl.plan) loadPlan(); push(); });
+  sim.on('status', (s) => { log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.start();
   company.watchPilots().catch(() => {});
   refreshProgram().catch(() => {});

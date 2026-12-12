@@ -43,6 +43,7 @@ class Controller extends EventEmitter {
   }
 
   reset() {
+    for (const t of this.timers || []) clearTimeout(t); // réponses en attente du vol précédent : annulées
     this.plan = null; this.dep = null; this.arr = null;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
     clearTimeout(this.copilotTimer);
@@ -52,6 +53,8 @@ class Controller extends EventEmitter {
     this.holds = new Map(); this.log = [];
     this.metars = this.metars || {}; this.letters = this.letters || new ATIS.Letters(); this.atisAck = {};
   }
+  // annulation du vol par le pilote : plus de plan, plus de contrôle, plus de réponses en attente
+  cancel() { const cs = this.plan && this.plan.callsign; this.reset(); return cs; }
   setSettings(s) { Object.assign(this.settings, s || {}); }
 
   // ---------- plan et aéroports ----------

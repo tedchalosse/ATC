@@ -134,6 +134,7 @@ window.Radio = (() => {
     atisStart, atisStop, duck, get atisOn() { return !!atisSrc; },
     setEffect: (on) => { effect = !!on; },
     play: (item) => { queue.push(item); pump(); },
+    clear: () => { queue.length = 0; },
     onStart: (cb) => { onStart = cb; },
     playRaw: (b64) => playOne({ audio: b64, kind: 'atc' }),
     unlock: () => ac(),

@@ -360,5 +360,19 @@ const OFP = {
     } finally { L.stop(); }
   });
 
+  await test('annuler le vol : plus de plan ni de réponse en attente', async () => {
+    const c = new Controller({ delay: 50 });
+    const out = []; c.on('tx', (m) => out.push(m));
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    c.pilotSays('demandons clearance');
+    const n0 = out.length;
+    assert.strictEqual(c.cancel(), simbrief.parse(OFP).callsign);
+    assert.strictEqual(c.plan, null); assert.strictEqual(c.phase, 'noplan');
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(out.filter((m) => m.kind === 'atc').length, out.slice(0, n0).filter((m) => m.kind === 'atc').length, 'réponse annulée');
+    c.setPlan(simbrief.parse(OFP));
+    assert.strictEqual(c.phase, 'gate'); assert.strictEqual(c.stationAptKey, 'dep');
+  });
+
   console.log('\n' + n + ' tests réussis');
 })().catch((e) => { console.error(e); process.exit(1); });

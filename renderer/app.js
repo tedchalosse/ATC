@@ -118,6 +118,7 @@ function render(s) {
   const p = a.plan;
   $('planPill').textContent = p ? `Plan SimBrief · ${p.callsign} ${p.origin.icao} → ${p.dest.icao}` : 'Pas de plan SimBrief';
   $('planErr').textContent = s.planErr || '';
+  $('cancelFlight').hidden = !p;
   $('atisDep').textContent = p ? 'Départ ' + p.origin.icao : 'Départ';
   $('atisArr').textContent = p ? 'Arrivée ' + p.dest.icao : 'Arrivée';
   $('planBox').innerHTML = p ? `<b>${esc(p.callsign)}</b> · ${esc(p.origin.icao)} → ${esc(p.dest.icao)}<br>${p.sid ? 'SID ' + esc(p.sid) + ' · ' : ''}${p.star ? 'STAR ' + esc(p.star) + ' · ' : ''}croisière FL${esc(p.initialFl)}` : 'Aucun plan chargé.';
@@ -291,6 +292,19 @@ $('atisArr').addEventListener('click', () => playAtis('arr'));
 $('atisStop').addEventListener('click', () => { Radio.atisStop(); $('atisStop').hidden = true; });
 
 $('loadPlan').addEventListener('click', async () => { $('planErr').textContent = 'Chargement…'; render(await window.api.loadPlan()); });
+// annuler le vol : deux clics (le premier demande confirmation pendant 4 s)
+let cancelArmed = null;
+$('cancelFlight').addEventListener('click', async () => {
+  const b = $('cancelFlight');
+  if (!cancelArmed) {
+    b.textContent = 'Confirmer l’annulation ?'; b.classList.add('danger');
+    cancelArmed = setTimeout(() => { cancelArmed = null; b.textContent = 'Annuler le vol'; b.classList.remove('danger'); }, 4000);
+    return;
+  }
+  clearTimeout(cancelArmed); cancelArmed = null; b.textContent = 'Annuler le vol'; b.classList.remove('danger');
+  Radio.clear(); Radio.atisStop(); $('atisStop').hidden = true; pendingBubbles.length = 0; $('chat').innerHTML = '';
+  render(await window.api.cancelFlight());
+});
 $('resync').addEventListener('click', async () => render(await window.api.resync()));
 
 window.api.onState(render);

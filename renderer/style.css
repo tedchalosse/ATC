@@ -48,6 +48,7 @@ input[type=number] { width: 90px; }
 .btn { font: inherit; font-weight: 600; border-radius: 8px; padding: 11px 16px; cursor: pointer; border: 0; }
 .btn.red { background: var(--red); color: #fff; } .btn.navy { background: var(--navy); color: #fff; } .btn.green { background: #17663A; color: #fff; }
 .btn.ghost { background: #fff; color: var(--navy); border: 1px solid var(--navy); }
+.btn.ghost.danger, .btn.danger { background: #c8102e; color: #fff; border-color: #c8102e; }
 .ok { display: inline-flex; align-items: center; gap: 8px; } .ok::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #9AA6BA; } .ok.yes::before { background: #22A35A; } .ok.no::before { background: var(--red); }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--mut); } .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .d { width: 10px; height: 10px; border-radius: 50%; display: inline-block; } .d.red { background: var(--red); } .d.blue { background: var(--blue); } .d.me { background: #fff; border: 2px solid var(--navy); }
