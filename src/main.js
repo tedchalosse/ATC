@@ -23,13 +23,20 @@ const AIRLINES = require('./data/compagnies.json');
 
 const dataDir = () => app.getPath('userData');
 const DEFAULTS = {
-  simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false,
+  simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false,
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
   community: '', openskyId: '', openskySecret: '', extraAirports: '', latTitles: { A320: '', B77W: '' }
 };
 let settings = JSON.parse(JSON.stringify(DEFAULTS));
 const settingsFile = () => path.join(dataDir(), 'reglages.json');
+
+// Économie de mémoire : sans accélération graphique, Windows n'a pas de processus « GPU » en plus.
+// Lu au tout début (avant l'ouverture de la fenêtre) ; un changement s'applique au prochain lancement.
+try {
+  const early = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+  if (early.lowMemory === true) app.disableHardwareAcceleration();
+} catch (e) { /* pas encore de réglages */ }
 function loadSettings() {
   try { settings = Object.assign(JSON.parse(JSON.stringify(DEFAULTS)), JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))); } catch (e) { /* valeurs par défaut */ }
   settings.latTitles = Object.assign({ A320: '', B77W: '' }, settings.latTitles || {});
@@ -281,7 +288,7 @@ app.whenReady().then(async () => {
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
-    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
