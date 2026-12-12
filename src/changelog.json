@@ -29,6 +29,9 @@
       "Trafic : les avions apparaissent à la porte 1 h 30 avant leur départ (au lieu de 45 min), comme une vraie escale",
       "Trafic : les vols déjà arrivés sont garés à la porte pendant environ 40 min, même si vous n'étiez pas là pendant leur vol",
       "Repoussage : le contrôleur donne le sens (face au nord, à l'est, au sud ou à l'ouest), choisi pour mettre le nez vers la piste de départ",
+      "Roulage : le sol donne l'itinéraire par les taxiways comme au vrai (« roulez point d'arrêt piste 32R, via T, S4 »), d'après le réseau de l'aéroport lu dans le simulateur",
+      "Roulage à l'arrivée : le sol donne un poste libre et l'itinéraire pour y aller (« roulez poste B12, via … »)",
+      "Carte : itinéraire de roulage tracé en jaune avec sa destination",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"

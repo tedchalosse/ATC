@@ -10,6 +10,7 @@ const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstant
 const DEF_USER = 1, REQ_USER = 1;
 const DEF_AI = 2;
 const DEF_FAC = 3;
+const DEF_TAXI = 4; // réseau de roulage (points, parkings, chemins, noms)
 let nextReq = 100;
 const f64 = (b) => { try { return b.readFloat64(); } catch (e) { return NaN; } };
 const newReq = () => { nextReq = nextReq >= 1e6 ? 100 : nextReq + 1; return nextReq; };
@@ -73,6 +74,12 @@ class Sim extends EventEmitter {
       'OPEN RUNWAY', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'HEADING', 'LENGTH', 'WIDTH', 'PRIMARY_NUMBER', 'PRIMARY_DESIGNATOR', 'SECONDARY_NUMBER', 'SECONDARY_DESIGNATOR', 'CLOSE RUNWAY',
       'OPEN FREQUENCY', 'TYPE', 'FREQUENCY', 'NAME', 'CLOSE FREQUENCY',
       'CLOSE AIRPORT']) h.addToFacilityDefinition(DEF_FAC, f);
+    for (const f of ['OPEN AIRPORT', 'LATITUDE', 'LONGITUDE',
+      'OPEN TAXI_POINT', 'TYPE', 'BIAS_X', 'BIAS_Z', 'CLOSE TAXI_POINT',
+      'OPEN TAXI_PARKING', 'TYPE', 'NAME', 'NUMBER', 'HEADING', 'RADIUS', 'BIAS_X', 'BIAS_Z', 'CLOSE TAXI_PARKING',
+      'OPEN TAXI_PATH', 'TYPE', 'RUNWAY_NUMBER', 'RUNWAY_DESIGNATOR', 'START', 'END', 'NAME_INDEX', 'CLOSE TAXI_PATH',
+      'OPEN TAXI_NAME', 'NAME', 'CLOSE TAXI_NAME',
+      'CLOSE AIRPORT']) h.addToFacilityDefinition(DEF_TAXI, f);
 
     h.on('simObjectData', (d) => {
       const b = d.data;
@@ -100,6 +107,15 @@ class Sim extends EventEmitter {
       if (!p) return;
       try {
         const b = d.data;
+        if (p.taxi) {
+          const t = p.data, i = d.itemIndex;
+          if (d.type === 0) { t.lat = f64(b); t.lon = f64(b); }
+          else if (d.type === 14) t.points[i] = { type: b.readInt32(), x: b.readFloat32(), z: b.readFloat32() };
+          else if (d.type === 15) t.parkings[i] = { type: b.readInt32(), name: b.readInt32(), number: b.readUint32(), hdg: b.readFloat32(), radius: b.readFloat32(), x: b.readFloat32(), z: b.readFloat32() };
+          else if (d.type === 16) { const type = b.readInt32(), rn = b.readInt32(), rd = b.readInt32(); t.paths.push({ type, rwyName: rwyName(rn, rd), start: b.readInt32(), end: b.readInt32(), nameIndex: b.readUint32() }); }
+          else if (d.type === 17) t.names[i] = String(b.readString32() || '').trim();
+          return;
+        }
         if (d.type === 0) {
           p.data.lat = f64(b); p.data.lon = f64(b); p.data.altM = f64(b); p.data.name = String(b.readString64() || '').trim();
         } else if (d.type === 1) {
@@ -197,6 +213,18 @@ class Sim extends EventEmitter {
     });
   }
   airport(icao) { return this.airportFull(icao); }
+
+  // réseau de roulage d'un aéroport (peut être gros : 60 s au plus)
+  airportTaxi(icao) {
+    if (!this.handle) return Promise.resolve(null);
+    const req = newReq();
+    return new Promise((resolve) => {
+      const data = { icao, lat: NaN, lon: NaN, points: [], parkings: [], paths: [], names: [] };
+      const timer = setTimeout(() => { this.facReq.delete(req); resolve(null); }, 60000);
+      this.facReq.set(req, { taxi: true, data, timer, resolve: (d) => resolve(d && Number.isFinite(d.lat) && d.paths.length ? d : null) });
+      try { this.sends.set(this.handle.requestFacilityData(DEF_TAXI, req, icao), req); } catch (e) { clearTimeout(timer); this.facReq.delete(req); resolve(null); }
+    });
+  }
 }
 
 function explain(name) {

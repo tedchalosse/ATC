@@ -170,6 +170,22 @@ async function loadAirports() {
   const [d, a] = await Promise.all([ctl.dep ? null : sim.airportFull(ctl.plan.origin.icao), ctl.arr ? null : sim.airportFull(ctl.plan.dest.icao)]);
   ctl.setAirports(d, a);
   for (const x of [d, a]) if (x) { engine.airports[x.icao] = x; log(x.icao + ' : ' + x.runways.length + ' pistes, ' + x.freqs.length + ' fréquences'); }
+  loadTaxi();
+}
+// réseau des taxiways (départ et arrivée), pour donner l'itinéraire de roulage « via … »
+const taxiLoading = new Set(), taxiFailed = new Map();
+function loadTaxi() {
+  if (!ctl.plan || !sim.connected) return;
+  for (const icao of [ctl.plan.origin.icao, ctl.plan.dest.icao]) {
+    if (ctl.taxiNets.has(icao) || taxiLoading.has(icao) || Date.now() - (taxiFailed.get(icao) || 0) < 5 * 60000) continue;
+    taxiLoading.add(icao);
+    sim.airportTaxi(icao).then((raw) => {
+      if (raw) ctl.setTaxi(icao, raw);
+      if (!ctl.taxiNets.has(icao)) taxiFailed.set(icao, Date.now());
+      if (raw) { log(`${icao} : taxiways ${ctl.taxiNets.has(icao) ? 'chargés' : 'illisibles'} (${raw.points.length} points, ${raw.paths.length} chemins, ${raw.names.filter(Boolean).length} noms, ${raw.parkings.length} postes)`); }
+      else log(icao + ' : taxiways indisponibles (roulage sans itinéraire)');
+    }).finally(() => taxiLoading.delete(icao));
+  }
 }
 
 // ---------- boucles ----------
@@ -190,6 +206,7 @@ async function trafficLoop() {
 function atcLoop() {
   try {
     if (sim.connected && ctl.plan && (!ctl.dep || !ctl.arr)) loadAirports().catch(() => {});
+    else if (sim.connected && ctl.plan) loadTaxi();
     if (sim.user) ctl.tick(sim.user, engine.aircraft());
   } catch (e) { log('contrôle : ' + (e.message || e)); }
   push();

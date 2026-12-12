@@ -1,0 +1,192 @@
+'use strict';
+// Roulage : réseau de taxiways de l'aéroport (lu dans le simulateur) et itinéraire « via » comme au vrai.
+// Données brutes du simulateur : points (BIAS_X / BIAS_Z en mètres depuis le point de référence),
+// places de parking, chemins (début, fin, nom) et noms de taxiways.
+
+const geo = require('./geo');
+const P = require('./phrases');
+
+// types de chemins (BGL) : 1 taxiway, 2 piste, 3 vers un parking, 4 chemin ; 5 fermé, 6 véhicules… : ignorés
+const PATH_TAXI = 1, PATH_RUNWAY = 2, PATH_PARKING = 3, PATH_PATH = 4;
+// types de points : 2 à 5 = point d'arrêt (hold short)
+const HOLD_TYPES = new Set([2, 3, 4, 5]);
+// types de parkings « porte » (petite, moyenne, grande) et grandes aires
+const GATE_TYPES = new Set([8, 9, 10, 4, 15]);
+
+const ALPHA = { A: ['Alpha', 'Alpha'], B: ['Bravo', 'Bravo'], C: ['Charlie', 'Charlie'], D: ['Delta', 'Delta'], E: ['Écho', 'Echo'], F: ['Fox-trot', 'Foxtrot'],
+  G: ['Golf', 'Golf'], H: ['Hôtel', 'Hotel'], I: ['India', 'India'], J: ['Juliett', 'Juliett'], K: ['Kilo', 'Kilo'], L: ['Lima', 'Lima'], M: ['Mike', 'Mike'],
+  N: ['Novembre', 'November'], O: ['Oscar', 'Oscar'], P: ['Papa', 'Papa'], Q: ['Québec', 'Quebec'], R: ['Roméo', 'Romeo'], S: ['Sierra', 'Sierra'],
+  T: ['Tango', 'Tango'], U: ['Uniform', 'Uniform'], V: ['Victor', 'Victor'], W: ['Whisky', 'Whiskey'], X: ['X-ray', 'X-ray'], Y: ['Yankee', 'Yankee'], Z: ['Zoulou', 'Zulu'] };
+const EN_DIG = ['zero', 'one', 'two', 'tree', 'four', 'fife', 'six', 'seven', 'eight', 'niner'];
+
+// « S4 » → « Sierra 4 » (fr) / « Sierra four » (en)
+function sayName(name, lang) {
+  const fr = lang === 'fr';
+  return String(name).toUpperCase().replace(/[A-Z]|\d+/g, (m) => (/\d/.test(m) ? (fr ? ` ${+m} ` : ' ' + m.split('').map((d) => EN_DIG[+d]).join(' ') + ' ') : ` ${ALPHA[m] ? ALPHA[m][fr ? 0 : 1] : m} `)).replace(/\s+/g, ' ').trim();
+}
+
+// nom affiché d'une place de parking : « B12 », « 12 »
+function standName(p) {
+  const letter = p.name >= 12 && p.name <= 37 ? String.fromCharCode(65 + p.name - 12) : '';
+  return letter + (p.number || '');
+}
+
+class TaxiNet {
+  // raw : { lat, lon, points: [{type,x,z}], parkings: [{type,name,number,hdg,radius,x,z}], paths: [{type,start,end,nameIndex,rwy}], names: [] }
+  // runways : pistes de l'aéroport (pour vérifier le sens des axes X / Z)
+  constructor(raw, runways) {
+    this.raw = raw;
+    this.names = raw.names || [];
+    const toLL = (swap) => (o) => {
+      const east = swap ? o.z : o.x, north = swap ? o.x : o.z;
+      return { lat: raw.lat + north / 110540, lon: raw.lon + east / (111320 * Math.cos(raw.lat * Math.PI / 180)) };
+    };
+    // X = est et Z = nord d'après la documentation ; on vérifie avec les chemins de piste (ils doivent tomber sur une piste)
+    let conv = toLL(false);
+    const rwyPaths = (raw.paths || []).filter((p) => p.type === PATH_RUNWAY).slice(0, 40);
+    if (rwyPaths.length && runways && runways.length) {
+      const score = (f) => {
+        let s = 0;
+        for (const p of rwyPaths) { const a = raw.points[p.start]; if (!a) continue; const ll = f(a); s += Math.min(...runways.map((r) => offAxis(r, ll))); }
+        return s;
+      };
+      const swapped = toLL(true);
+      if (score(swapped) < score(conv)) conv = swapped;
+    }
+    this.points = (raw.points || []).map((p, i) => Object.assign({ id: 'p' + i, type: p.type }, conv(p)));
+    this.parkings = (raw.parkings || []).map((p, i) => Object.assign({ id: 'k' + i, type: p.type, name: p.name, number: p.number, hdg: p.hdg, radius: p.radius }, conv(p)));
+    this.adj = new Map();
+    const add = (a, b, w, e) => { if (!this.adj.has(a)) this.adj.set(a, []); this.adj.get(a).push({ to: b, w, e }); };
+    for (const p of raw.paths || []) {
+      if (![PATH_TAXI, PATH_RUNWAY, PATH_PARKING, PATH_PATH].includes(p.type)) continue;
+      const a = this.points[p.start];
+      const b = p.type === PATH_PARKING ? this.parkings[p.end] : this.points[p.end];
+      if (!a || !b) continue;
+      const d = geo.nm(a, b) * geo.M_PER_NM;
+      const w = d * (p.type === PATH_RUNWAY ? 8 : 1); // on évite de rouler sur les pistes (on peut les traverser)
+      const e = { type: p.type, name: p.type === PATH_RUNWAY ? (p.rwyName || '') : (this.names[p.nameIndex] || '').trim(), rwy: p.rwyName || '' };
+      add(a.id, b.id, w, e); add(b.id, a.id, w, e);
+    }
+    this.node = new Map([...this.points, ...this.parkings].map((n) => [n.id, n]));
+  }
+
+  get ok() { return this.adj.size > 10; }
+
+  nearest(pos, filter) {
+    let best = null, bd = Infinity;
+    for (const n of this.node.values()) {
+      if (!this.adj.has(n.id) || (filter && !filter(n))) continue;
+      const d = geo.nm(pos, n);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best ? { n: best, m: bd * geo.M_PER_NM } : null;
+  }
+
+  // plus courts chemins depuis un nœud (Dijkstra)
+  dijkstra(fromId) {
+    const dist = new Map([[fromId, 0]]), prev = new Map(), done = new Set();
+    const queue = [[0, fromId]];
+    while (queue.length) {
+      let bi = 0; for (let i = 1; i < queue.length; i++) if (queue[i][0] < queue[bi][0]) bi = i;
+      const [d, u] = queue.splice(bi, 1)[0];
+      if (done.has(u)) continue; done.add(u);
+      for (const { to, w, e } of this.adj.get(u) || []) {
+        const nd = d + w;
+        if (nd < (dist.get(to) ?? Infinity)) { dist.set(to, nd); prev.set(to, { from: u, e }); queue.push([nd, to]); }
+      }
+    }
+    return { dist, prev };
+  }
+
+  pathTo(sp, toId) {
+    if (!sp.dist.has(toId)) return null;
+    const nodes = [toId], edges = [];
+    let cur = toId;
+    while (sp.prev.has(cur)) { const p = sp.prev.get(cur); edges.unshift(p.e); cur = p.from; nodes.unshift(cur); }
+    return { nodes: nodes.map((id) => this.node.get(id)), edges };
+  }
+
+  // points d'arrêt de la piste de départ (près du seuil, à côté de l'axe)
+  holdingPoints(rwyEnd) {
+    const out = [];
+    for (const p of this.points) {
+      if (!this.adj.has(p.id)) continue;
+      const { along, cross } = project(rwyEnd, p);
+      if (along < -250 || along > Math.max(600, rwyEnd.lengthM * 0.3) || Math.abs(cross) < 40 || Math.abs(cross) > 260) continue;
+      out.push({ p, along, hold: HOLD_TYPES.has(p.type) });
+    }
+    const holds = out.filter((x) => x.hold);
+    return (holds.length ? holds : out).sort((a, b) => a.along - b.along);
+  }
+
+  // itinéraire de l'avion (pos) jusqu'au point d'arrêt de la piste rwyEnd
+  toRunway(pos, rwyEnd) {
+    const start = this.nearest(pos);
+    if (!start || start.m > 300) return null;
+    const sp = this.dijkstra(start.n.id);
+    const cands = this.holdingPoints(rwyEnd).filter((c) => sp.dist.has(c.p.id));
+    if (!cands.length) return null;
+    // le point le plus près du seuil (piste entière), sauf s'il impose un détour énorme
+    const best = cands.reduce((b, c) => (c.along < b.along - 50 && sp.dist.get(c.p.id) < sp.dist.get(b.p.id) * 1.6 + 400 ? c : b), cands.sort((a, b) => sp.dist.get(a.p.id) - sp.dist.get(b.p.id))[0]);
+    const path = this.pathTo(sp, best.p.id);
+    return path ? this.describe(path) : null;
+  }
+
+  // itinéraire jusqu'à une porte libre (occupied(n) : vrai si un avion y est déjà)
+  toStand(pos, occupied, minRadius) {
+    const start = this.nearest(pos);
+    if (!start || start.m > 300) return null;
+    const sp = this.dijkstra(start.n.id);
+    const fits = (k) => (k.radius || 0) >= (minRadius || 16) && !occupied(k);
+    let cands = this.parkings.filter((k) => GATE_TYPES.has(k.type) && fits(k) && sp.dist.has(k.id));
+    if (!cands.length) cands = this.parkings.filter((k) => fits(k) && sp.dist.has(k.id));
+    if (!cands.length) return null;
+    const best = cands.sort((a, b) => sp.dist.get(a.id) - sp.dist.get(b.id))[0];
+    const path = this.pathTo(sp, best.id);
+    if (!path) return null;
+    return Object.assign(this.describe(path), { stand: standName(best), standPos: { lat: best.lat, lon: best.lon } });
+  }
+
+  // noms des taxiways dans l'ordre (sans répétition), et pistes traversées
+  describe(path) {
+    const via = [];
+    for (const e of path.edges) {
+      if (e.type === PATH_PARKING) continue;
+      const item = e.type === PATH_RUNWAY ? (e.rwy ? { rwy: e.rwy } : null) : (e.name ? { twy: e.name.toUpperCase() } : null);
+      if (!item) continue;
+      const last = via[via.length - 1];
+      if (last && (last.twy === item.twy && last.rwy === item.rwy)) continue;
+      via.push(item);
+    }
+    // on garde 6 éléments au plus
+    return { via: via.slice(0, 6), points: path.nodes.map((n) => ({ lat: n.lat, lon: n.lon })), end: path.nodes[path.nodes.length - 1] };
+  }
+}
+
+// distance (m) d'un point à l'axe d'une piste {lat, lon, hdg, lengthM}
+function offAxis(r, p) {
+  const d = geo.nm(r, p) * geo.M_PER_NM;
+  const a = (geo.bearing(r, p) - r.hdg) * Math.PI / 180;
+  const along = d * Math.cos(a), cross = Math.abs(d * Math.sin(a));
+  return cross + Math.max(0, Math.abs(along) - (r.lengthM || 0) / 2);
+}
+function project(e, p) {
+  const d = geo.nm(e.threshold, p) * geo.M_PER_NM;
+  if (d < 1) return { along: 0, cross: 0 };
+  const a = (geo.bearing(e.threshold, p) - e.hdg) * Math.PI / 180;
+  return { along: d * Math.cos(a), cross: d * Math.sin(a) };
+}
+
+// texte de la clearance : { text, say } pour « via T, S4, traversez piste 14L »
+function viaPhrase(via, lang) {
+  if (!via || !via.length) return null;
+  const fr = lang === 'fr';
+  const text = [], say = [];
+  for (const v of via) {
+    if (v.twy) { text.push(v.twy); say.push(sayName(v.twy, lang)); }
+    else if (v.rwy) { const r = P.runway(v.rwy, lang); text.push((fr ? 'traversez piste ' : 'cross runway ') + r.text); say.push((fr ? 'traversez piste ' : 'cross runway ') + r.say); }
+  }
+  return { text: 'via ' + text.join(', '), say: 'via ' + say.join(', ') };
+}
+
+module.exports = { TaxiNet, viaPhrase, sayName, standName };

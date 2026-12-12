@@ -376,6 +376,43 @@ const OFP = {
     c.lastUser.hdg = null; assert.strictEqual(c.pushDirection('fr'), null, 'sans cap : pas de sens');
   });
 
+  await test('roulage : itinéraire par les taxiways (via) et poste libre à l’arrivée', async () => {
+    const { TaxiNet } = require('../src/taxi');
+    const RWm = require('../src/runways');
+    const ref = { lat: 43.6, lon: 1.36 };
+    const rwy = { lat: ref.lat, lon: ref.lon, hdg: 0, lengthM: 3000, widthM: 45, primary: '36', secondary: '18' };
+    const pts = [[200, 1500], [200, 500], [200, -500], [200, -1500], [80, -1500, 2], [0, -1500], [0, 1500], [400, 1000]];
+    const raw = (swap) => ({ lat: ref.lat, lon: ref.lon,
+      points: pts.map(([x, z, t]) => (swap ? { type: t || 1, x: z, z: x } : { type: t || 1, x, z })),
+      parkings: [{ type: 9, name: 13, number: 12, hdg: 90, radius: 20, ...(swap ? { x: 1000, z: 450 } : { x: 450, z: 1000 }) }],
+      paths: [{ type: 1, start: 0, end: 1, nameIndex: 0 }, { type: 1, start: 1, end: 2, nameIndex: 0 }, { type: 1, start: 2, end: 3, nameIndex: 0 },
+        { type: 1, start: 3, end: 4, nameIndex: 1 }, { type: 1, start: 4, end: 5, nameIndex: 1 }, { type: 2, start: 5, end: 6, nameIndex: 0, rwyName: '36' },
+        { type: 1, start: 1, end: 7, nameIndex: 2 }, { type: 3, start: 7, end: 0, nameIndex: 0 }],
+      names: ['T', 'S4', 'K'] });
+    const end36 = RWm.ends([rwy]).find((e) => e.name === '36');
+    for (const swap of [false, true]) {
+      const net = new TaxiNet(raw(swap), [rwy]);
+      const atGate = { lat: ref.lat + 1000 / 110540, lon: ref.lon + 400 / (111320 * Math.cos(ref.lat * Math.PI / 180)) };
+      const r = net.toRunway(atGate, end36);
+      assert(r, 'itinéraire trouvé (axes ' + (swap ? 'inversés' : 'normaux') + ')');
+      assert.deepStrictEqual(r.via.map((v) => v.twy || v.rwy), ['K', 'T', 'S4']);
+      const s = net.toStand({ lat: ref.lat - 1500 / 110540, lon: ref.lon }, () => false, 18);
+      assert.strictEqual(s.stand, 'B12');
+    }
+    // dans la clearance du sol
+    const c = new Controller({ delay: 0 });
+    const out = []; c.on('tx', (m) => out.push(m));
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    c.taxiNets.set(LFPG.icao, new TaxiNet(raw(false), [rwy]));
+    c.phase = 'push'; c.depRwy = end36; c.runways = () => {};
+    c.lastUser = { lat: ref.lat + 1000 / 110540, lon: ref.lon + 400 / (111320 * Math.cos(ref.lat * Math.PI / 180)), onGround: true, gs: 0, hdg: 90 };
+    c.giveTaxi();
+    const m = out[out.length - 1];
+    assert(/roulez point d’arrêt piste 36, via K, T, S4/.test(m.text), m.text);
+    assert(/via Kilo, Tango, Sierra 4/.test(m.say), m.say);
+    assert(c.view().taxi && c.view().taxi.points.length > 3, 'itinéraire pour la carte');
+  });
+
   await test('annuler le vol : plus de plan ni de réponse en attente', async () => {
     const c = new Controller({ delay: 50 });
     const out = []; c.on('tx', (m) => out.push(m));

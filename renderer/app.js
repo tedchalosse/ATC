@@ -260,6 +260,20 @@ function drawGround() {
     }
   }
 
+  // itinéraire de roulage donné par le sol
+  const tx = S.atc && S.atc.taxi;
+  if (tx && tx.points && tx.points.length > 1) {
+    c.strokeStyle = '#FFE08A'; c.lineWidth = 3; c.lineJoin = 'round'; c.beginPath();
+    tx.points.forEach((p, i) => { const [x, y] = toPx(p); if (i) c.lineTo(x, y); else c.moveTo(x, y); }); c.stroke();
+    const [ex, ey] = toPx(tx.points[tx.points.length - 1]);
+    if (inView(ex, ey, 20)) {
+      c.fillStyle = '#FFE08A'; c.beginPath(); c.arc(ex, ey, 5, 0, Math.PI * 2); c.fill();
+      const lab = (tx.to || '') + (tx.via && tx.via.length ? ' · via ' + tx.via.map((v) => v.twy || ('piste ' + v.rwy)).join(', ') : '');
+      c.font = '700 12px Segoe UI'; c.textAlign = 'left'; const tw = c.measureText(lab).width;
+      c.fillStyle = 'rgba(15,37,71,.92)'; c.fillRect(ex + 8, ey - 9, tw + 10, 18); c.fillStyle = '#FFE08A'; c.fillText(lab, ex + 13, ey + 4);
+    }
+  }
+
   // cercles de distance autour de l'avion en vol
   if (u && !u.onGround) {
     const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500];
