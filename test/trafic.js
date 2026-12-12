@@ -59,12 +59,12 @@ const T0 = Date.UTC(2026, 11, 11, 0, 0); // vendredi 11 déc. 2026, 00:00 UTC
     assert(l.find((f) => f.callsign === 'LAT027'), 'vol de nuit parti la veille toujours affiché');
     assert(!l.find((f) => f.callsign === 'LAT9'), 'pas le vendredi');
     const f = l.find((x) => x.callsign === 'LAT1204');
-    assert.strictEqual(schedule.phase(f, f.dep - 50 * 60000), 'programme');
+    assert.strictEqual(schedule.phase(f, f.dep - 100 * 60000), 'programme');
     assert.strictEqual(schedule.phase(f, f.dep - 30 * 60000), 'parking');
     assert.strictEqual(schedule.phase(f, f.dep - 5 * 60000), 'embarquement');
     assert.strictEqual(schedule.phase(f, f.dep + 30 * 60000), 'vol');
     assert.strictEqual(schedule.phase(f, f.arr + 10 * 60000), 'arrive');
-    assert.strictEqual(schedule.phase(f, f.arr + 60 * 60000), 'termine');
+    assert.strictEqual(schedule.phase(f, f.arr + 50 * 60000), 'termine');
     assert.strictEqual(schedule.splitCallsign('AFR1534').airline, 'AFR');
     assert.strictEqual(schedule.splitCallsign('FHLAT'), null);
   });
@@ -166,10 +166,10 @@ const T0 = Date.UTC(2026, 11, 11, 0, 0); // vendredi 11 déc. 2026, 00:00 UTC
   const flight = (cs, depMin, opts) => Object.assign({ id: cs + '-x', callsign: cs, airline: cs.slice(0, 3), num: 1, from: 'LFPG', to: 'LFML', dep: T0 + depMin * 60000, arr: T0 + (depMin + 80) * 60000, type: 'A320', lat: cs.startsWith('LAT') }, opts || {});
   const user = { lat: LFPG.lat + 0.05, lon: LFPG.lon };
 
-  await test('moteur : avion au parking 45 min avant, plan de vol 8 min avant', async () => {
+  await test('moteur : avion au parking 1 h 30 avant, plan de vol 8 min avant', async () => {
     const sim = fakeSim(); const e = mkEngine(sim);
     e.setFlights([flight('LAT1204', 600)]);
-    await e.tick(T0 + 540 * 60000, user, 1000);           // 60 min avant : rien
+    await e.tick(T0 + 500 * 60000, user, 1000);           // 1 h 40 avant : rien
     assert.strictEqual(sim.created.length, 0);
     await e.tick(T0 + 560 * 60000, user, 2000);           // 40 min avant : au parking
     assert.strictEqual(sim.created.length, 1); assert.strictEqual(sim.created[0].kind, 'parked'); assert.strictEqual(sim.created[0].icao, 'LFPG');
@@ -178,6 +178,25 @@ const T0 = Date.UTC(2026, 11, 11, 0, 0); // vendredi 11 déc. 2026, 00:00 UTC
     const v = await e.tick(T0 + 594 * 60000, user, 3000); // 6 min avant : plan de vol
     assert.strictEqual(sim.plans.length, 1);
     assert.strictEqual(v[0].kind, 'ai');
+  });
+
+  await test('moteur : vol déjà arrivé garé à la porte, modèle absent remplacé', async () => {
+    const sim = fakeSim(); const e = mkEngine(sim);
+    e.setFlights([flight('AFR20', 0)]);
+    // vol LFPG → LFML arrivé : le pilote est à Marseille
+    const atMrs = { lat: LFML.lat + 0.02, lon: LFML.lon };
+    const f = e.flights[0];
+    sim.failTitle = e.titleFor(f).title;
+    await e.tick(f.arr + 5 * 60000, atMrs, 1000);
+    assert.strictEqual(sim.created.length, 0, 'premier modèle refusé');
+    await e.tick(f.arr + 6 * 60000, atMrs, 7000);
+    assert.strictEqual(sim.created.length, 1, 'autre modèle essayé');
+    assert.notStrictEqual(sim.created[0].title, sim.failTitle);
+    assert.strictEqual(sim.created[0].icao, 'LFML'); assert.strictEqual(sim.created[0].kind, 'parked');
+    await e.tick(f.arr + 20 * 60000, atMrs, 8 * 60000 + 7000);
+    assert.strictEqual(sim.removed.length, 0, 'reste garé pendant l’escale');
+    await e.tick(f.arr + 45 * 60000, atMrs, 40 * 60000);
+    assert.strictEqual(sim.removed.length, 1, 'retiré à la fin de l’escale');
   });
 
   await test('moteur : vol en cours créé en l’air à la bonne position', async () => {

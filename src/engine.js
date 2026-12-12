@@ -118,7 +118,7 @@ class Engine {
       if (r.ph === 'termine' || r.ph === 'programme') why = 'terminé';
       else if (r.dist != null && r.dist > R * 1.5) why = 'trop loin';
       else if (this.booked.has(r.f.callsign) && this.settings.skipBooked) why = 'pris par un pilote';
-      else if (r.ph === 'arrive' && o.onGround && o.gs < 1 && rt - (st.lastMoveAt ?? rt) > ARRIVED_PARKED) why = 'arrivé et garé';
+      else if (r.ph === 'arrive' && !st.parkedArrival && o.onGround && o.gs < 1 && rt - (st.lastMoveAt ?? rt) > ARRIVED_PARKED) why = 'arrivé et garé';
       else if (st.planned && o.onGround && rt - st.planAt > PLAN_GRACE && rt - (st.lastMoveAt ?? st.planAt) > this.settings.stuckMin * 60000 && r.ph !== 'arrive') why = 'bloqué';
       if (why) { await this.remove(r.f, st, why); continue; }
       if (!st.planned && (r.ph === 'embarquement' || r.ph === 'vol') && !this.held(r.f.from, rt)) {
@@ -133,7 +133,7 @@ class Engine {
     const active = rows.filter((r) => r.st && r.st.objectId != null).length;
     let room = Math.max(0, this.settings.maxAi - active);
     const want = rows.filter((r) => (!r.st || r.st.objectId == null) && !(r.st && r.st.noRetryUntil > rt)
-      && (r.ph === 'parking' || r.ph === 'embarquement' || r.ph === 'vol') && r.dist != null && r.dist <= R
+      && (r.ph === 'parking' || r.ph === 'embarquement' || r.ph === 'vol' || r.ph === 'arrive') && r.dist != null && r.dist <= R
       && !(this.settings.skipBooked && this.booked.has(r.f.callsign)))
       .sort((a, b) => (b.f.lat - a.f.lat) || (a.dist - b.dist));
     let created = 0;
@@ -164,18 +164,24 @@ class Engine {
         const frac = Math.min(0.97, Math.max(0.03, progress(f, now)));
         st.objectId = await this.sim.createEnroute(m.title, f.callsign, f.num || 0, p.path, frac);
         st.planned = true; st.planAt = rt; st.cruise = p.cruise;
+      } else if (ph === 'arrive') {
+        // vol déjà arrivé : l'avion est à la porte de l'aéroport d'arrivée (il reste garé jusqu'à la fin de l'escale)
+        st.objectId = await this.sim.createParked(m.title, f.callsign, f.to);
+        st.planned = true; st.planAt = rt; st.parkedArrival = true;
       } else {
         st.objectId = await this.sim.createParked(m.title, f.callsign, f.from);
         st.planned = false;
       }
       st.createdAt = rt; st.seenAt = rt; st.lastMoveAt = rt; st.status = 'ai';
+      (this.goodTitles = this.goodTitles || new Set()).add(m.title);
       this.log('créé ' + f.callsign + ' (' + m.title + ')');
       return true;
     } catch (e) {
       st.objectId = null; st.status = 'error'; st.error = String((e && e.message) || e);
       st.noRetryUntil = rt + 10 * 60000;
       // modèle absent du simulateur : on l'écarte et on réessaie vite avec un autre modèle (3 essais au plus)
-      if (/introuvable/.test(st.error)) {
+      // (un modèle déjà créé avec succès n'est jamais écarté : l'échec vient alors d'autre chose)
+      if (/introuvable/.test(st.error) && !(this.goodTitles && this.goodTitles.has(m.title))) {
         (this.badTitles = this.badTitles || new Set()).add(m.title);
         st.tries = (st.tries || 0) + 1;
         if (st.tries < 3) { st.noRetryUntil = rt + 5000; this.log('échec ' + f.callsign + ' : ' + m.title + ' absent du simulateur, essai avec un autre modèle'); return false; }

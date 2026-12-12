@@ -49,9 +49,9 @@ function latFlights(program, now) {
 }
 
 // Statut d'un vol à l'instant « now » selon ses horaires (avant que l'IA du simulateur prenne le relais)
-const PARK_BEFORE = 45 * 60000;   // l'avion apparaît à la porte 45 min avant le départ
+const PARK_BEFORE = 90 * 60000;   // l'avion apparaît à la porte 1 h 30 avant le départ (temps d'escale réel)
 const PUSH_BEFORE = 8 * 60000;    // le plan de vol est donné 8 min avant : repoussage puis roulage
-const STAY_AFTER = 25 * 60000;    // retiré environ 25 min après l'heure d'arrivée (une fois garé)
+const STAY_AFTER = 40 * 60000;    // reste à la porte environ 40 min après l'heure d'arrivée
 function phase(f, now) {
   if (now < f.dep - PARK_BEFORE) return 'programme';
   if (now < f.dep - PUSH_BEFORE) return 'parking';
