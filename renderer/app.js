@@ -35,7 +35,7 @@ window.api.onTx(({ msg, audio }) => {
   // la bulle apparaît quand le message commence à passer (on l'inscrit avant de lancer la lecture)
   const slot = { msg, el: null };
   pendingBubbles.push(slot);
-  Radio.play({ audio, kind: msg.kind, done: () => slot.el && slot.el.classList.remove('playing') });
+  Radio.play({ audio, kind: msg.kind, from: msg.from, done: () => slot.el && slot.el.classList.remove('playing') });
 });
 const pendingBubbles = [];
 Radio.onStart(() => {

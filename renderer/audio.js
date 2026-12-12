@@ -8,6 +8,15 @@ window.Radio = (() => {
   const queue = [];
   let playing = false;
   let onStart = null;
+  // pause entre deux messages, comme en vrai : celui qui répond prend une seconde ou deux avant d'appuyer sur l'alternat
+  let lastEnd = 0, lastWho = null;
+  const who = (item) => (item.kind === 'atc' || item.kind === 'atc-ai') ? 'ctl' : (item.kind === 'me' ? 'me' : 'ai:' + (item.from || ''));
+  function gapFor(prev, next) {
+    if (!prev) return 0;
+    if (prev === next) return 300 + Math.random() * 300;            // même personne qui enchaîne
+    if (next === 'ctl') return 900 + Math.random() * 900;            // le contrôleur répond à un pilote
+    return 1100 + Math.random() * 1300;                              // un pilote répond au contrôleur
+  }
 
   function noiseBuffer(c, sec) {
     const b = c.createBuffer(1, Math.ceil(c.sampleRate * sec), c.sampleRate);
@@ -54,10 +63,15 @@ window.Radio = (() => {
     playing = true;
     while (queue.length) {
       const item = queue.shift();
+      const w = who(item);
+      // on n'attend que si le message arrive juste après le précédent (s'il arrive plus tard, la pause a déjà eu lieu)
+      const wait = gapFor(lastWho, w) - (Date.now() - lastEnd);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       if (onStart) onStart(item);
       duck(true);
       try { if (item.audio) await playOne(item); else await new Promise((r) => setTimeout(r, 400)); } catch (e) { console.log('[radio]', e.message); }
       if (item.done) item.done();
+      lastEnd = Date.now(); lastWho = w;
     }
     duck(false);
     playing = false;
