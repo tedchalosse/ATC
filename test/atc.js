@@ -188,6 +188,10 @@ const OFP = {
     // descente, approche, tour
     t += 600000; const tod = Object.assign({ onGround: false, gs: 450, ialt: 37000, agl: 36800 }, geo.dest(LFML, 340, 110));
     c.tick(tod, []);
+    // en arrivant dans le secteur de Marseille : passage au centre suivant, puis la descente
+    assert(/contactez Marseille Contrôle \d+/.test(last().text), last().text);
+    c.pilotSays(c.checkinText(), 'checkin'); await flush();
+    t += 100000; c.tick(tod, []); await flush();
     assert(/descendez à votre discrétion niveau 100, attendez l’arrivée ARLES1M, piste 31R/.test(last().text), last().text);
     c.pilotSays('descendons niveau 100, piste 31 droite, Tricolore 1204'); await flush();
     t += 600000; const des = Object.assign({ onGround: false, gs: 300, ialt: 15000, agl: 14900 }, geo.dest(LFML, 340, 40));
@@ -411,6 +415,24 @@ const OFP = {
     assert(/roulez point d’arrêt piste 36, via K, T, S4/.test(m.text), m.text);
     assert(/via Kilo, Tango, Sierra 4/.test(m.say), m.say);
     assert(c.view().taxi && c.view().taxi.points.length > 3, 'itinéraire pour la carte');
+  });
+
+  await test('en route : passage d’un centre de contrôle au suivant', async () => {
+    const c = new Controller({ delay: 0 });
+    const out = []; c.on('tx', (m) => out.push(m));
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, LFML);
+    c.phase = 'cruise'; c.station = 'center'; c.stationAptKey = null; c.centerCur = 'Paris'; c.centerAt = 0; c.flags.needCheckin = false;
+    const u = { lat: 44.5, lon: 4.8, ialt: 36000, onGround: false, gs: 450 };
+    c.lastUser = u;
+    assert.strictEqual(c.centerHandoff(u), true);
+    const m = out[out.length - 1];
+    assert(/contactez Marseille Contrôle 1\d\d[.,]\d+/.test(m.text), m.text);
+    assert(/Paris/.test(m.station), 'dit par le centre actuel : ' + m.station);
+    assert.strictEqual(c.centerCur, 'Marseille'); assert(c.flags.needCheckin, 'le pilote doit se présenter');
+    assert(/Marseille/.test(c.current(u).name));
+    // pas de va-et-vient : trop tôt pour un nouveau changement
+    c.flags.needCheckin = false;
+    assert.strictEqual(c.centerHandoff({ lat: 48.9, lon: 2.4 }), false);
   });
 
   await test('annuler le vol : plus de plan ni de réponse en attente', async () => {

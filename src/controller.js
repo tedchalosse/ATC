@@ -46,6 +46,7 @@ class Controller extends EventEmitter {
   reset() {
     for (const t of this.timers || []) clearTimeout(t); // réponses en attente du vol précédent : annulées
     this.plan = null; this.dep = null; this.arr = null;
+    this.centerCur = null; this.centerAt = 0;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
     clearTimeout(this.copilotTimer);
     this.depRwy = null; this.arrRwy = null; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
@@ -95,17 +96,32 @@ class Controller extends EventEmitter {
   }
   centerName(pos) {
     const icao = (this.plan && (pos && this.arr && geo.nm(pos, this.arr) < geo.nm(pos, this.dep || this.arr) ? this.plan.dest.icao : this.plan.origin.icao)) || '';
-    if (/^LF/.test(icao) && pos) return ACC_FR.map(([n, la, lo]) => ({ n, d: geo.nm(pos, { lat: la, lon: lo }) })).sort((a, b) => a.d - b.d)[0].n;
+    if (/^LF/.test(icao) && pos) {
+      const list = ACC_FR.map(([n, la, lo]) => ({ n, d: geo.nm(pos, { lat: la, lon: lo }) })).sort((a, b) => a.d - b.d);
+      // on garde le centre actuel tant qu'un autre n'est pas nettement plus proche (pas de va-et-vient à la frontière)
+      const cur = this.centerCur && list.find((x) => x.n === this.centerCur);
+      if (cur && cur.d - list[0].d < 20) return cur.n;
+      return list[0].n;
+    }
     return ACC[icao.slice(0, 2)] || '';
+  }
+  // fréquence d'un centre de contrôle (fixe pour un nom donné)
+  centerFreq(name) {
+    const F = [125.855, 127.3, 128.105, 130.18, 132.23, 133.33, 134.58, 135.505, 126.605, 124.85, 131.155, 129.355];
+    let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return F[h % F.length];
   }
   stationInfo(role, aptKey, pos) {
     const apt = this.aptFor(aptKey);
     const lang = this.lang(apt ? apt.icao : undefined);
-    if (role === 'center') { const n = this.centerName(pos); return { role, apt: null, name: n ? P.station(n, 'center', lang) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq: null, lang }; }
+    if (role === 'center') {
+      const n = pos ? this.centerName(pos) : this.centerCur || this.centerName(this.lastUser);
+      return { role, apt: null, base: n, name: n ? P.station(n, 'center', lang) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq: n ? this.centerFreq(n) : null, lang };
+    }
     const f = this.freqOf(apt, role);
     return { role, apt: apt && apt.icao, name: P.station(this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
   }
-  current(pos) { return this.stationInfo(this.station, this.stationAptKey || 'dep', pos); }
+  current(pos) { return this.stationInfo(this.station, this.stationAptKey || 'dep', this.station === 'center' && this.centerCur ? null : pos); }
 
   // pistes en service : celle du départ est figée dès le roulage, celle de l'arrivée dès l'approche
   // météo d'un aéroport : celle du simu si vous y êtes (au sol ou très près et bas), sinon le METAR réel
@@ -159,6 +175,19 @@ class Controller extends EventEmitter {
     return out;
   }
   handoff(role, aptKey) { this.station = role; this.stationAptKey = aptKey; this.flags.needCheckin = true; }
+  // passage d'un centre de contrôle au suivant en route (Bordeaux → Paris → London…)
+  centerHandoff(user) {
+    if (this.station !== 'center' || !this.centerCur || this.expect || this.flags.needCheckin) return false;
+    if (this.now() - (this.centerAt || 0) < 90000) return false;
+    const next = this.stationInfo('center', null, user);
+    if (!next.base || next.base === this.centerCur) return false;
+    const cur = this.current();
+    const fr = cur.lang === 'fr';
+    this.say('center', null, [fr ? `contactez ${next.name}` : `contact ${next.name}`, next.freq ? P.freq(next.freq, next.lang) : '', ',', fr ? 'au revoir' : 'good day']);
+    this.centerCur = next.base; this.centerAt = this.now();
+    this.handoff('center', null);
+    return true;
+  }
   // « MARSEILLE PROVENCE » → « Marseille » (nom de ville dit à la radio)
   city(which) {
     const p = this.plan && (which === 'dest' ? this.plan.dest : this.plan.origin);
@@ -206,7 +235,7 @@ class Controller extends EventEmitter {
 
   // le contrôleur parle au pilote, et attend éventuellement un collationnement
   say(stationRole, aptKey, parts, required, then) {
-    const st = this.stationInfo(stationRole, aptKey, this.lastUser);
+    const st = this.stationInfo(stationRole, aptKey, stationRole === 'center' && this.centerCur ? null : this.lastUser);
     const cs = P.callsign(this.plan.callsign, st.lang);
     const msg = P.join([cs, ','].concat(parts));
     this.station = stationRole; this.stationAptKey = aptKey;
@@ -590,11 +619,14 @@ class Controller extends EventEmitter {
       case 'climb':
         if (!this.expect && (user.ialt > 10500 || dDep > 35) && this.station !== 'center') {
           const c = this.stationInfo('center', null, user);
-          this.say(this.station, 'dep', [fr ? `contactez ${c.name}` : `contact ${c.name}`, ',', fr ? 'au revoir' : 'good day']);
+          this.say(this.station, 'dep', [fr ? `contactez ${c.name}` : `contact ${c.name}`, c.freq ? P.freq(c.freq, c.lang) : '', ',', fr ? 'au revoir' : 'good day']);
           this.handoff('center', null);
+          this.centerCur = c.base; this.centerAt = this.now();
         }
+        this.centerHandoff(user);
         break;
       case 'cruise': {
+        if (this.centerHandoff(user)) break;
         const s = this.plan.steps[this.stepIdx];
         const fix = s && this.plan.fixes.find((f) => f.ident === s.fix);
         if (s && fix && !this.flags['step' + this.stepIdx] && geo.nm(user, fix) < 25 && !this.expect) {
@@ -663,7 +695,7 @@ class Controller extends EventEmitter {
     this.expect = null; this.flags.needCheckin = true;
     if (dArr < 40) { this.phase = 'descent'; this.flags.descentGiven = true; this.station = 'approach'; this.stationAptKey = 'arr'; }
     else if (dDep < 30 && user.ialt < 10000) { this.phase = 'departure'; this.station = 'departure'; this.stationAptKey = 'dep'; }
-    else { this.phase = 'climb'; this.station = 'center'; this.stationAptKey = null; }
+    else { this.phase = 'climb'; this.station = 'center'; this.stationAptKey = null; this.centerCur = this.centerName(user); this.centerAt = this.now(); }
   }
 
   // ---------- les autres avions sur la fréquence ----------
