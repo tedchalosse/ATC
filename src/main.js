@@ -177,7 +177,20 @@ async function trafficLoop() {
     engine.setFlights(allFlights(now));
     engine.setBooked(company.flying);
     lastTraffic = u && settings.traffic ? await engine.tick(now, u, Date.now()) : engine.view(now, u || null);
+    shareTraffic();
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
+}
+// Avions Les Ailes Tricolores du trafic : leur position est écrite pour le tracker LAT, qui les montre sur sa carte
+const SHARED_TRAFFIC = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-traffic.json');
+function shareTraffic() {
+  try {
+    const list = engine.aircraft().filter((a) => a.isLat && Number.isFinite(a.lat) && Number.isFinite(a.lon))
+      .map((a) => ({ callsign: a.callsign, lat: +a.lat.toFixed(5), lon: +a.lon.toFixed(5), alt: Math.round(a.alt || 0), gs: Math.round(a.gs || 0), hdg: Math.round(a.hdg || 0), onGround: !!a.onGround, from: a.from || '', to: a.to || '' }));
+    fs.mkdirSync(path.dirname(SHARED_TRAFFIC), { recursive: true });
+    const tmp = SHARED_TRAFFIC + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ at: Date.now(), aircraft: list }));
+    fs.renameSync(tmp, SHARED_TRAFFIC); // écrit d'un coup : le tracker ne lit jamais un fichier à moitié écrit
+  } catch (e) { /* le tracker n'est pas indispensable */ }
 }
 function atcLoop() {
   try {
