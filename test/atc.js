@@ -471,6 +471,16 @@ const OFP = {
     g2.stop();
   });
 
+  await test('langue : celle du poste actuel (approche de Heathrow en anglais après Paris)', async () => {
+    const c = new Controller({ delay: 0 });
+    c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG, { icao: 'EGLL', name: 'LONDON HEATHROW', lat: 51.47, lon: -0.46, alt: 83, runways: [], freqs: [] });
+    c.station = 'center'; c.centerCur = 'Paris'; assert.strictEqual(c.lang(), 'fr');
+    c.centerCur = 'London'; assert.strictEqual(c.lang(), 'en');
+    c.station = 'approach'; c.stationAptKey = 'arr'; c.stationApt = 'LFPG';
+    assert.strictEqual(c.lang(), 'en');
+    assert(/, hello, /.test(c.checkinText()), c.checkinText());
+  });
+
   await test('annuler le vol : plus de plan ni de réponse en attente', async () => {
     const c = new Controller({ delay: 50 });
     const out = []; c.on('tx', (m) => out.push(m));

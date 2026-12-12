@@ -77,7 +77,13 @@ class Controller extends EventEmitter {
   lang(where) {
     const l = this.settings.lang;
     if (l === 'fr' || l === 'en') return l;
-    const apt = where || this.stationApt || (this.plan && this.plan.origin.icao) || '';
+    // sans lieu précisé : la langue du poste qu'on a en ce moment (approche de Heathrow = anglais, même venant de Paris)
+    let apt = where;
+    if (!apt) {
+      if (this.station === 'center') apt = this.centerIcao(this.centerCur || this.centerName(this.lastUser));
+      else { const a = this.aptFor(this.stationAptKey || 'dep'); apt = a && a.icao; }
+    }
+    apt = apt || this.stationApt || (this.plan && this.plan.origin.icao) || '';
     return /^LF/.test(apt) ? 'fr' : 'en';
   }
 

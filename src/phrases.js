@@ -81,7 +81,7 @@ const ROLE = {
 };
 // « DE GAULLE TOWER » / « Paris Charles de Gaulle Airport » → « De Gaulle »
 function stationBase(name) {
-  const s = String(name || '').replace(/\b(TOWER|TWR|GROUND|GND|SOL|TOUR|APPROACH|APP|APPROCHE|DELIVERY|DEL|CLEARANCE|CLR|PREVOL|PRÉVOL|DEPARTURE|DEP|DEPART|ATIS|INFO|RADIO|CONTROL|CONTRÔLE|AIRPORT|AÉROPORT|AEROPORT|INTERNATIONAL|INTL|INT'L|REGIONAL)\b/gi, ' ')
+  const s = String(name || '').replace(/\b(TOWER|TWR|GROUND|GND|SOL|TOUR|APPROACH|APP|APPROCHE|DELIVERY|DEL|CLEARANCE|CLR|PREVOL|PRÉVOL|DEPARTURE|DEP|DEPART|ATIS|INFO|RADIO|DIRECTOR|RADAR|CENTRE|CENTER|CONTROL|CONTRÔLE|AIRPORT|AÉROPORT|AEROPORT|INTERNATIONAL|INTL|INT'L|REGIONAL)\b/gi, ' ')
     .replace(/[-–/()]/g, ' ').replace(/\s+/g, ' ').trim();
   const words = s.split(' ').filter(Boolean);
   const keep = words.length > 2 ? words.slice(-2) : words;
