@@ -676,7 +676,7 @@ class Controller extends EventEmitter {
       for (const a of st.final) queue.push({ callsign: a.callsign, what: `finale ${a.distNm} NM` });
     }
     return {
-      plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
+      plan: this.plan ? { fixes: (this.plan.fixes || []).map((f) => ({ ident: f.ident, lat: f.lat, lon: f.lon, alt: f.alt, stage: f.stage, type: f.type })), callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
       phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
       depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel,
       stepIdx: this.stepIdx, expect: !!this.expect, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),

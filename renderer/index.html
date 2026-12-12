@@ -87,9 +87,10 @@
   <div class="cols">
     <div class="main">
       <div class="card dark">
-        <div class="head"><h1 id="gTitle">Vue du sol</h1>
-          <div class="legend"><span><i class="d red"></i>Les Ailes Tricolores</span><span><i class="d blue"></i>Autres compagnies</span><span><i class="d" style="background:#FFC24D"></i>Vous</span></div></div>
-        <canvas id="ground"></canvas>
+        <div class="head"><h1 id="gTitle">Carte</h1>
+          <div class="legend"><span><i class="d red"></i>Les Ailes Tricolores</span><span><i class="d blue"></i>Autres compagnies</span><span><i class="d" style="background:#FFC24D"></i>Vous</span><span><i class="d" style="background:#FF8FA0;border-radius:2px"></i>Route</span><span><i class="d" style="background:#FFD45C;border-radius:2px"></i>TOD</span></div>
+          <div class="mapbar"><button type="button" id="mFollow" class="on" aria-pressed="true" title="La carte reste centrée sur votre avion">Suivre l’avion</button><button type="button" id="mRoute" title="Voir toute la route du plan de vol">Toute la route</button><button type="button" id="mIn" title="Zoomer" aria-label="Zoomer">+</button><button type="button" id="mOut" title="Dézoomer" aria-label="Dézoomer">−</button></div></div>
+        <canvas id="ground" title="Molette : zoom · glisser : déplacer la carte"></canvas>
       </div>
       <div class="card">
         <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip red" id="cLat">0 avion LAT</span><span class="chip blue" id="cOth">0 autre compagnie</span></div></div>

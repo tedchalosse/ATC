@@ -16,7 +16,8 @@
       "Lien avec le tracker Les Ailes Tricolores : quand le contrôle donne le roulage (vers la piste ou vers votre poste), le tracker affiche la carte de roulage avec le chemin",
       "Lien avec le tracker Les Ailes Tricolores : les avions LAT du trafic apparaissent sur la carte du tracker",
       "Repoussage : le contrôle donne la direction (« repoussage et mise en route approuvés, face à l’est »), choisie pour que le nez regarde vers la piste de départ",
-      "Lien avec le tracker Les Ailes Tricolores : dès que le repoussage est approuvé, le tracker affiche la carte de roulage"
+      "Lien avec le tracker Les Ailes Tricolores : dès que le repoussage est approuvé, le tracker affiche la carte de roulage",
+      "Carte (onglet Trafic) : zoom à la molette ou avec + / −, carte déplaçable à la souris, bouton « Suivre l’avion », bouton « Toute la route », route du plan de vol avec ses points et le TOD, échelle en NM"
     ],
     "removed": []
   }

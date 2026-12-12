@@ -79,6 +79,9 @@ input[type=number] { width: 90px; }
 .ptt.rec { background: #8E1222 !important; box-shadow: 0 0 0 4px #F6C3CA; }
 .mono { font-family: Consolas, "JetBrains Mono", monospace; font-size: 13px; line-height: 1.6; background: var(--navy); color: #E3ECFA; border-radius: 8px; padding: 11px; }
 .q div { display: flex; justify-content: space-between; gap: 8px; } .q .me { background: #FFF4E5; border-radius: 6px; padding: 5px 8px; margin: 0 -8px; }
-#ground { width: 100%; height: 420px; display: block; background: #132E57; border-radius: 0 0 10px 10px; }
+#ground { width: 100%; height: 480px; display: block; background: #132E57; border-radius: 0 0 10px 10px; cursor: grab; touch-action: none; }
+#ground:active { cursor: grabbing; }
+.mapbar { display: flex; gap: 6px; } .mapbar button { height: 30px; min-width: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid #3A5A8C; background: #1B3A6B; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.mapbar button:hover { background: #26467A; } .mapbar button.on { background: #E30613; border-color: #E30613; }
 .dark { background: var(--navy); } .dark .head { border-bottom-color: #26467A; } .dark h1 { color: #fff; } .dark .legend { color: #C9D6EE; }
 .warn { background: #FFF4D6; color: #6B4A00; border-radius: 8px; padding: 10px 12px; font-size: 13px; }
