@@ -323,6 +323,7 @@ class Controller extends EventEmitter {
     this.phase = 'push';
     this.runways();
     const face = this.pushFacing();
+    this.emit('push', { callsign: this.plan.callsign, face }); // le tracker LAT affiche la carte de roulage
     const faceTxt = face ? (fr ? ', face ' + { N: 'au nord', E: 'à l’est', S: 'au sud', W: 'à l’ouest' }[face] : ', face ' + { N: 'north', E: 'east', S: 'south', W: 'west' }[face]) : '';
     return this.say('ground', 'dep', [(fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved') + faceTxt], ['']);
   }

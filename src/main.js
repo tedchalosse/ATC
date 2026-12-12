@@ -107,14 +107,16 @@ function allFlights(simNow) {
 // ---------- voix ----------
 let voiceChain = Promise.resolve();
 const FR_AIRLINES = new Set(['LAT', 'AFR', 'HOP', 'TVF', 'CRL', 'FBU', 'FWI', 'CCM']);
-// Roulage donné par le contrôle : écrit pour le tracker Les Ailes Tricolores, qui affiche la carte de roulage.
+// Repoussage approuvé et roulage donné par le contrôle : écrits pour le tracker Les Ailes Tricolores, qui affiche la carte de roulage.
 // Même forme que le journal de BeyondATC (« [Instruction] CALLSIGN, taxi to … »), toujours en anglais.
 const SHARED_TAXI = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-instructions.log');
 function shareTaxi(t) {
   try {
     const cs = String((t && t.callsign) || '').replace(/[^A-Z0-9 ]/gi, '').trim() || 'LAT';
     const rwy = String((t && t.rwy) || '').replace(/[^0-9LRC]/gi, '').toUpperCase();
-    const line = t && t.kind === 'arr' ? '[Instruction] ' + cs + ', taxi to your stand' : rwy ? '[Instruction] ' + cs + ', taxi to holding point runway ' + rwy : '';
+    const face = { N: 'north', E: 'east', S: 'south', W: 'west' }[t && t.face] || '';
+    const line = t && t.kind === 'push' ? '[Instruction] ' + cs + ', pushback and engine start approved' + (face ? ', face ' + face : '')
+      : t && t.kind === 'arr' ? '[Instruction] ' + cs + ', taxi to your stand' : rwy ? '[Instruction] ' + cs + ', taxi to holding point runway ' + rwy : '';
     if (!line) return;
     fs.mkdirSync(path.dirname(SHARED_TAXI), { recursive: true });
     let size = 0; try { size = fs.statSync(SHARED_TAXI).size; } catch (e) { /* pas encore de fichier */ }
@@ -252,6 +254,7 @@ app.whenReady().then(async () => {
   ctl = new Controller({ settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers } });
   ctl.on('tx', onTx);
   ctl.on('taxi', shareTaxi);
+  ctl.on('push', (p) => shareTaxi(Object.assign({ kind: 'push' }, p)));
   ctl.on('hold', (h) => engine.hold(h.icao, h.ms));
 
   ipcMain.handle('state', () => state());
