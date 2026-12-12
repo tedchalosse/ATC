@@ -144,9 +144,15 @@ function onTx(m) {
 }
 
 // ---------- plan SimBrief et aéroports ----------
+let lastSimConnected = null; // on n'écrit « En attente de MSFS » qu'au changement (pas toutes les 5 s)
+let planLoading = null; // un seul chargement du plan à la fois
 let planCancelled = false; // vol annulé : on ne recharge pas le plan tout seul
-async function loadPlan() {
+function loadPlan() {
   planCancelled = false;
+  if (!planLoading) planLoading = loadPlanNow().finally(() => { planLoading = null; });
+  return planLoading;
+}
+async function loadPlanNow() {
   try {
     // ATC_DEMO_OFP : fichier OFP SimBrief local, pour les essais sans compte
     const p = process.env.ATC_DEMO_OFP ? simbrief.parse(JSON.parse(fs.readFileSync(process.env.ATC_DEMO_OFP, 'utf8'))) : await simbrief.fetchPlan(settings.simbriefUser);
@@ -237,7 +243,21 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
 }
 
+// un seul ATC à la fois (deux ATC se disputeraient le port de la liaison copilote et le trafic)
+// Un autre fichier ATC (nouvelle version) lancé : l'ancien se ferme et laisse la place. Le même : on le remet devant.
+const BUILD_ID = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+let gotLock = app.requestSingleInstanceLock({ build: BUILD_ID });
+app.on('second-instance', (_e, _argv, _cwd, data) => {
+  if (data && data.build && data.build !== BUILD_ID) { app.quit(); setTimeout(() => app.exit(0), 3000); return; }
+  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+});
+async function waitForLock() {
+  for (let i = 0; i < 20 && !gotLock; i++) { await new Promise((r) => setTimeout(r, 300)); gotLock = app.requestSingleInstanceLock({ build: BUILD_ID }); }
+  return gotLock;
+}
+
 app.whenReady().then(async () => {
+  if (!(await waitForLock())) { app.quit(); return; } // le même ATC tourne déjà : il est remis devant
   loadSettings();
   // micro autorisé pour le bouton « Parler »
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
@@ -321,7 +341,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.start();
   company.watchPilots().catch(() => {});
   refreshProgram().catch(() => {});

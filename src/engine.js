@@ -77,10 +77,12 @@ class Engine {
   }
 
   titleFor(f) {
-    if (f.lat && this.settings.latTitles && this.settings.latTitles[f.type]) return { title: this.settings.latTitles[f.type], livery: true, exact: true, type: f.type };
+    this.badTitles = this.badTitles || new Set();
+    const own = f.lat && this.settings.latTitles && this.settings.latTitles[f.type];
+    if (own && !this.badTitles.has(own)) return { title: own, livery: true, exact: true, type: f.type };
     if (!this.models) return null;
     const type = f.type || this.models.usualType(f.airline) || 'A320';
-    return this.models.pick(f.lat ? '' : f.airline, type, f.callsign);
+    return this.models.pick(f.lat ? '' : f.airline, type, f.callsign, this.badTitles);
   }
 
   // Un tour de décision. simNow : heure UTC du simu (ms) ; user : { lat, lon } ; realNow : heure du PC (ms)
@@ -172,6 +174,12 @@ class Engine {
     } catch (e) {
       st.objectId = null; st.status = 'error'; st.error = String((e && e.message) || e);
       st.noRetryUntil = rt + 10 * 60000;
+      // modèle absent du simulateur : on l'écarte et on réessaie vite avec un autre modèle (3 essais au plus)
+      if (/introuvable/.test(st.error)) {
+        (this.badTitles = this.badTitles || new Set()).add(m.title);
+        st.tries = (st.tries || 0) + 1;
+        if (st.tries < 3) { st.noRetryUntil = rt + 5000; this.log('échec ' + f.callsign + ' : ' + m.title + ' absent du simulateur, essai avec un autre modèle'); return false; }
+      }
       this.log('échec ' + f.callsign + ' : ' + st.error);
       return false;
     }

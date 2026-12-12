@@ -22,6 +22,10 @@
       "Liaison copilote : le code transpondeur n'est transmis au copilote qu'une fois la clearance donnée",
       "Carte : zoom (molette, double-clic, boutons + et −), déplacement à la souris, bouton « Suivre l'avion », « Toute la route » et « Auto »",
       "Carte : route SimBrief avec ses points dès le chargement du plan, au sol comme en vol, et point de début de descente (T/D) avec la distance restante",
+      "Trafic : quand un modèle FSLTL n'est pas installé dans le simulateur, un autre modèle du même type (ou proche) est essayé aussitôt",
+      "Un seul ATC ouvert à la fois : lancer une nouvelle version ferme l'ancienne, relancer la même remet la fenêtre devant",
+      "Journal plus lisible : « En attente de MSFS 2024 » n'est plus répété toutes les 5 secondes, le plan n'est plus chargé deux fois au démarrage",
+      "Mode copilote : réponse plus rapide après la fin du message du contrôleur (environ 1 à 2 secondes, comme en vrai)",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"

@@ -53,13 +53,15 @@ class Models {
   get count() { return { rules: this.rules.length, types: this.byType.size, liveries: new Set(this.rules.flatMap((r) => r.models)).size }; }
 
   // → { title, exact: true si la vraie livrée de la compagnie existe, type utilisé } ou null
-  pick(airline, type, seed) {
+  // bad : titres refusés par le simulateur (modèle listé par FSLTL mais pas installé) → on en prend un autre
+  pick(airline, type, seed, bad) {
     const T = String(type || '').toUpperCase(), A = String(airline || '').toUpperCase();
     const types = [T].concat(SIMILAR[T] || []);
+    const ok = (l) => (l || []).filter((x) => !bad || !bad.has(x));
     const choose = (list) => list[hash(seed || A + T) % list.length];
-    for (const t of types) { const l = this.byKey.get(A + '|' + t); if (l && l.length) return { title: choose(l), exact: t === T, livery: true, type: t }; }
-    for (const t of types) { const l = this.generic.get(t); if (l && l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
-    for (const t of types) { const l = this.byType.get(t); if (l && l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
+    for (const t of types) { const l = ok(this.byKey.get(A + '|' + t)); if (l.length) return { title: choose(l), exact: t === T, livery: true, type: t }; }
+    for (const t of types) { const l = ok(this.generic.get(t)); if (l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
+    for (const t of types) { const l = ok(this.byType.get(t)); if (l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
     return null;
   }
   // type d'avion le plus courant chez une compagnie (quand le vrai type est inconnu)
