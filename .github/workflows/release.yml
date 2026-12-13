@@ -1,8 +1,8 @@
-# Préversion limitée à la branche de test des centres en route.
+# Préversion limitée à la branche de test de l’approche.
 name: Publier une version
 on:
   push:
-    branches: ['test-fir-0.1.0-test.8']
+    branches: ['test-approche-0.1.0-test.9']
 permissions:
   contents: write
 jobs:
@@ -13,11 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Vérifier la préversion des centres en route sur cette branche
-        if: github.ref == 'refs/heads/test-fir-0.1.0-test.8'
+      - name: Vérifier la préversion approche sur cette branche
+        if: github.ref == 'refs/heads/test-approche-0.1.0-test.9'
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = '0.1.0-test.8'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.9'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests

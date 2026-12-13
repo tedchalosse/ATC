@@ -43,3 +43,19 @@ assert.equal(centerAt({lat:36,lon:-30}), "Santa Maria");
 assert(centerAt({lat:53,lon:178}));
 assert(centerAt({lat:53,lon:-178}));
 console.log('OK Glasgow–Tenerife, T9, transfert et fréquences de secteur');
+
+c.plan.fixes = [
+  {lat:45,lon:-9}, {lat:42.2831,lon:-10.8161}, {lat:39.4031,lon:-12.2036},
+  {lat:31.4069,lon:-16.5569}, {lat:29.5914,lon:-16.3729}
+];
+c.phase = 'cruise';
+c.centerCur = 'Madrid';
+c.lastUser = {lat:44.8,lon:-9.15,ialt:34000};
+assert.equal(c.view().next.base, 'Lisboa');
+c.centerCur = 'Lisboa';
+c.lastUser = {lat:39.4031,lon:-12.2036,ialt:34000};
+assert.equal(c.view().next.base, 'Canarias');
+c.centerCur = 'Canarias';
+c.phase = 'descent';
+c.lastUser = {lat:28.2,lon:-16.57,ialt:7000};
+assert.equal(c.view().next.role, 'approach');

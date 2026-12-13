@@ -64,20 +64,23 @@ function exchange(c, user, traffic, now) {
         sent = transfer(c.stationInfo('center', null, a));
       if (role === 'center' && nearArrival && a.alt < 16000)
         sent = transfer(c.stationInfo('approach', 'arr', a));
-      if (!sent && (nearArrival || role === 'approach') && a.alt > 7000 && prev.count % 2 === 0) {
+      if (!sent && (nearArrival || role === 'approach') && a.alt > 7000 && !prev.descent) {
+        prev.descent = true;
         request(fr ? 'prêts pour la descente' : 'ready for descent');
         control(fr ? 'reçu, prévoyez la descente dans deux minutes' : 'roger, expect descent in two minutes');
-      } else if (!sent && climbing && prev.count % 2 === 0) {
+      } else if (!sent && climbing && !prev.climb) {
+        prev.climb = true;
         const target = P.level(Math.round(a.cruise / 100), lang);
         request(fr ? 'demandons montée' : 'request climb', target);
         control(fr ? 'montée approuvée' : 'climb', target);
         pilot(fr ? 'montons' : 'climbing', target, ',', cs);
       } else if (!sent) {
+        if (prev.count) continue;
         request(fr ? 'bonjour' : 'good day', alt);
         control(fr ? 'identifié' : 'radar contact');
       }
     }
-    c.aiState.set(key(a), { at: now, count: prev.count + 1, transfer: sent });
+    c.aiState.set(key(a), { ...prev, at: now, count: prev.count + 1, transfer: sent });
     return true;
   }
   return false;

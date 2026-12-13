@@ -65,3 +65,11 @@ for(const kind of ['ai','atc-ai','me','atc']) win.Radio.play({kind});
   assert.deepEqual(played,['ai','me','atc']);
   console.log('OK radio IA FR/EN, voix, transferts, cadence, priorité audio et filtrage');
 })().catch(err=>{console.error(err); process.exitCode=1;});
+
+const sameChannel = setup('center', { alt: 35000 });
+sameChannel.centerCur = 'Lisboa';
+assert(speak(sameChannel).length);
+t += 180000;
+assert.equal(speak(sameChannel).length, 0, 'pas de deuxième présentation sur le même canal');
+sameChannel.centerCur = 'Canarias';
+assert(speak(sameChannel).length, 'nouvelle présentation après transfert');

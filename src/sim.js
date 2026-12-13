@@ -76,6 +76,7 @@ class Sim extends EventEmitter {
     for (const f of ['OPEN AIRPORT', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'NAME64',
       'OPEN RUNWAY', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'HEADING', 'LENGTH', 'WIDTH', 'PRIMARY_NUMBER', 'PRIMARY_DESIGNATOR', 'SECONDARY_NUMBER', 'SECONDARY_DESIGNATOR', 'CLOSE RUNWAY',
       'OPEN FREQUENCY', 'TYPE', 'FREQUENCY', 'NAME', 'CLOSE FREQUENCY',
+      'OPEN APPROACH', 'TYPE', 'RUNWAY_NUMBER', 'RUNWAY_DESIGNATOR', 'CLOSE APPROACH',
       'CLOSE AIRPORT']) h.addToFacilityDefinition(DEF_FAC, f);
     for (const f of ['OPEN AIRPORT', 'LATITUDE', 'LONGITUDE',
       'OPEN TAXI_POINT', 'TYPE', 'BIAS_X', 'BIAS_Z', 'CLOSE TAXI_POINT',
@@ -131,6 +132,9 @@ class Sim extends EventEmitter {
           const hdg = b.readFloat32(), len = b.readFloat32(), wid = b.readFloat32();
           const pn = b.readInt32(), pd = b.readInt32(), sn = b.readInt32(), sd = b.readInt32();
           p.data.runways.push({ lat, lon, altM, hdg, lengthM: len, widthM: wid, primary: rwyName(pn, pd), secondary: rwyName(sn, sd) });
+        } else if (d.type === 5) {
+          const type = b.readInt32(), rwy = rwyName(b.readInt32(), b.readInt32());
+          if (type === 4 && rwy && !p.data.ilsRunways.includes(rwy)) p.data.ilsRunways.push(rwy);
         } else if (d.type === 3) {
           const type = b.readInt32(), hz = b.readInt32(), name = String(b.readString64() || '').trim();
           if (FREQ_TYPES[type] && hz > 0) p.data.freqs.push({ type: FREQ_TYPES[type], mhz: Math.round(hz / 1000) / 1000, name });
@@ -227,11 +231,11 @@ class Sim extends EventEmitter {
     if (!this.handle) return Promise.resolve(null);
     const req = newReq();
     return new Promise((resolve) => {
-      const data = { icao, name: icao, runways: [], freqs: [] };
+      const data = { icao, name: icao, runways: [], freqs: [], ilsRunways: [] };
       const timer = setTimeout(() => { this.facReq.delete(req); resolve(null); }, 15000);
       this.facReq.set(req, { data, timer, resolve: (d) => {
         if (!d || !Number.isFinite(d.lat) || (!d.lat && !d.lon)) return resolve(null);
-        resolve({ icao, name: d.name || icao, lat: d.lat, lon: d.lon, alt: Math.round((d.altM || 0) * 3.28084), runways: d.runways, freqs: d.freqs });
+        resolve({ icao, name: d.name || icao, lat: d.lat, lon: d.lon, alt: Math.round((d.altM || 0) * 3.28084), runways: d.runways, freqs: d.freqs, ilsRunways: d.ilsRunways });
       } });
       try { this.sends.set(this.handle.requestFacilityData(DEF_FAC, req, icao), req); } catch (e) { clearTimeout(timer); this.facReq.delete(req); resolve(null); }
     });

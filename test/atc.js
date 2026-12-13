@@ -20,7 +20,7 @@ const LFPG = { icao: 'LFPG', name: 'Paris Charles de Gaulle Airport', lat: 49.00
   ],
   freqs: [{ type: 'clearance', mhz: 126.655, name: 'DE GAULLE DELIVERY' }, { type: 'ground', mhz: 121.805, name: 'DE GAULLE SOL' },
     { type: 'tower', mhz: 119.25, name: 'DE GAULLE TOUR' }, { type: 'departure', mhz: 133.375, name: 'DE GAULLE DEPART' }] };
-const LFML = { icao: 'LFML', name: 'Marseille Provence Airport', lat: 43.4393, lon: 5.2214, alt: 74,
+const LFML = { icao: 'LFML', ilsRunways: ['31R'], name: 'Marseille Provence Airport', lat: 43.4393, lon: 5.2214, alt: 74,
   runways: [{ lat: 43.4400, lon: 5.2150, hdg: 134, lengthM: 3500, widthM: 45, primary: '13L', secondary: '31R' }],
   freqs: [{ type: 'approach', mhz: 120.2, name: 'MARSEILLE APPROCHE' }, { type: 'tower', mhz: 118.1, name: 'PROVENCE TOUR' }, { type: 'ground', mhz: 121.6, name: 'PROVENCE SOL' }] };
 
@@ -202,7 +202,14 @@ const OFP = {
     c.pilotSays('ILS 31 droite Tricolore 1204'); await flush();
     const a = c.arrRwy;
     t += 400000; const app = Object.assign({ onGround: false, gs: 170, ialt: 3000, agl: 2900 }, geo.dest(a.threshold, (a.hdg + 180) % 360, 9));
+    c.tick({...app,hdg:(a.hdg+180)%360}, []);
+    assert(!c.flags.ilsPending,'pas de clairance ILS sur un cap opposé');
     c.tick(app, []);
+    assert(/autorisé approche ILS piste 31R/.test(last().text), last().text);
+    c.pilotSays('autorisé approche ILS 31 gauche Tricolore 1204'); await flush();
+    assert(c.flags.ilsPending && c.expect);
+    c.pilotSays(c.readbackText(), 'readback'); await flush();
+    t += 5000; c.tick(app, []);
     assert(/contactez la Tour 118\.1/.test(last().text), last().text);
     // la piste est occupée : continuez, puis remise de gaz
     const onRwy = Object.assign({ callsign: 'RYR9', onGround: true, gs: 5, alt: 74 }, a.center);
@@ -212,8 +219,15 @@ const OFP = {
     c.tick(short, [onRwy]);
     assert(/remettez les gaz/.test(last().text), last().text);
     assert.strictEqual(c.phase, 'approach');
-    // deuxième approche : piste libre, autorisé atterrissage
+    // Nouvelle présentation à l’approche et clairance ILS après la remise de gaz.
     t += 120000; c.tick(app, []);
+    assert.equal(c.station,'approach');
+    c.pilotSays(c.checkinText(), 'checkin'); await flush();
+    c.pilotSays(c.readbackText(), 'readback'); await flush();
+    t += 5000; c.tick(app, []);
+    assert(/autorisé approche ILS piste 31R/.test(last().text), last().text);
+    c.pilotSays(c.readbackText(), 'readback'); await flush();
+    t += 5000; c.tick(app, []);
     c.pilotSays(c.checkinText(), 'checkin'); await flush();
     assert(/piste 31R, autorisé atterrissage/.test(last().text), last().text);
     c.pilotSays('autorisé atterrissage 31 droite Tricolore 1204'); await flush();
