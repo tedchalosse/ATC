@@ -40,6 +40,7 @@
       "Roulage : postes atteints même quand la scène ne les relie pas au réseau de taxiways, et lecture corrigée des points d'arrêt et des noms de taxiways",
       "Langue : chaque contrôleur parle la langue de son poste (l'approche de Heathrow en anglais même après un départ de Paris), le copilote se présente dans la même langue",
       "Noms des postes à l'étranger : « Heathrow Approach » au lieu de « Heathrow Director Approach »",
+      "Pistes comme au vrai : une piste pour décoller et une pour atterrir sur les aéroports à pistes parallèles ; règles réelles pour Heathrow (échange des pistes à 15 h), Charles de Gaulle, Francfort et Madrid ; la piste SimBrief est gardée quand elle respecte ces règles",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"

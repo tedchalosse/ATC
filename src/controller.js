@@ -156,11 +156,11 @@ class Controller extends EventEmitter {
     const closed = this.settings.closed;
     if (this.dep && this.dep.runways && (!this.depRwy || this.phaseIs('gate', 'cleared', 'push'))) {
       const w = this.weather('dep');
-      this.depRwy = RW.choose(this.dep.runways, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.origin.runway }) || this.depRwy;
+      this.depRwy = RW.chooseFor('dep', this.dep, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
     }
     if (this.arr && this.arr.runways && (!this.arrRwy || !this.phaseIs('approach', 'final', 'landed', 'parking', 'done'))) {
       const w = this.weather('arr');
-      this.arrRwy = RW.choose(this.arr.runways, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.dest.runway }) || this.arrRwy;
+      this.arrRwy = RW.chooseFor('arr', this.arr, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.arrRwy;
     }
   }
 

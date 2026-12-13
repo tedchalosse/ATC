@@ -481,6 +481,27 @@ const OFP = {
     assert(/, hello, /.test(c.checkinText()), c.checkinText());
   });
 
+  await test('pistes comme au vrai : une pour décoller, une pour atterrir', async () => {
+    const EGLL = { icao: 'EGLL', runways: [
+      { lat: 51.4775, lon: -0.4614, hdg: 90, lengthM: 3902, widthM: 50, primary: '09L', secondary: '27R' },
+      { lat: 51.4647, lon: -0.4590, hdg: 90, lengthM: 3660, widthM: 50, primary: '09R', secondary: '27L' }] };
+    const west = { dir: 260, kt: 12 }, east = { dir: 80, kt: 10 };
+    const morning = Date.UTC(2026, 11, 14, 10), evening = Date.UTC(2026, 11, 14, 18);
+    const d1 = RW.chooseFor('dep', EGLL, west, { time: morning }).name, a1 = RW.chooseFor('arr', EGLL, west, { time: morning }).name;
+    assert.notStrictEqual(d1, a1, 'Heathrow : pas la même piste pour décoller et atterrir');
+    assert(['27L', '27R'].includes(d1) && ['27L', '27R'].includes(a1));
+    assert.strictEqual(RW.chooseFor('dep', EGLL, west, { time: evening }).name, a1, 'échange des pistes à 15 h');
+    assert.strictEqual(RW.chooseFor('dep', EGLL, east, {}).name, '09R');
+    assert.strictEqual(RW.chooseFor('arr', EGLL, east, {}).name, '09L');
+    // Charles de Gaulle : décollages sur les pistes intérieures
+    assert(['27L', '26R'].includes(RW.chooseFor('dep', LFPG, west, {}).name));
+    // aéroport inconnu à deux pistes parallèles : séparées
+    const X = { icao: 'XXXX', runways: [{ lat: 0, lon: 0, hdg: 90, lengthM: 3000, primary: '09L', secondary: '27R' }, { lat: -0.01, lon: 0, hdg: 90, lengthM: 2500, primary: '09R', secondary: '27L' }] };
+    assert.notStrictEqual(RW.chooseFor('dep', X, west, {}).name, RW.chooseFor('arr', X, west, {}).name);
+    // une seule piste : la même
+    assert.strictEqual(RW.chooseFor('dep', LFML, { dir: 310, kt: 15 }, {}).name, '31R');
+  });
+
   await test('annuler le vol : plus de plan ni de réponse en attente', async () => {
     const c = new Controller({ delay: 50 });
     const out = []; c.on('tx', (m) => out.push(m));

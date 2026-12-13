@@ -48,6 +48,74 @@ function choose(runways, wind, opts) {
   return pool.slice().sort((a, b) => (calm ? 0 : headwind(b, wind) - headwind(a, wind)) || b.lengthM - a.lengthM)[0];
 }
 
+// ---------- pistes « comme au vrai » : une pour les départs, une pour les arrivées ----------
+// Règles réelles des grands aéroports (sens ouest / est, ou nord / sud). Ailleurs : deux pistes parallèles →
+// départs sur l'une, arrivées sur l'autre ; une seule piste → la même pour tout.
+const RULES = {
+  // Heathrow : par vent d'ouest, une piste pour atterrir et l'autre pour décoller, échangées chaque jour à 15 h
+  // (l'ordre s'inverse d'une semaine à l'autre) ; par vent d'est, atterrissages 09L et décollages 09R.
+  EGLL: (flow, t) => {
+    if (flow === 'east') return { arr: ['09L'], dep: ['09R'] };
+    const { hour, week } = londonTime(t);
+    const morningArr27L = week % 2 === 0;
+    const arr27L = hour < 15 ? morningArr27L : !morningArr27L;
+    return arr27L ? { arr: ['27L'], dep: ['27R'] } : { arr: ['27R'], dep: ['27L'] };
+  },
+  // Charles de Gaulle : atterrissages sur les pistes extérieures, décollages sur les pistes intérieures
+  LFPG: (flow) => (flow === 'east' ? { arr: ['09L', '08R'], dep: ['09R', '08L'] } : { arr: ['27R', '26L'], dep: ['27L', '26R'] }),
+  // Madrid : configuration nord (atterrissages 32, décollages 36) ou sud (atterrissages 18, décollages 14)
+  LEMD: (flow) => (flow === 'south' ? { arr: ['18L', '18R'], dep: ['14L', '14R'] } : { arr: ['32L', '32R'], dep: ['36L', '36R'] }),
+  // Francfort : 25R / 07L atterrissages seulement, 18 décollages seulement, 25C / 07C surtout pour décoller
+  EDDF: (flow) => (flow === 'east' ? { arr: ['07L', '07R'], dep: ['07C', '18'] } : { arr: ['25R', '25L'], dep: ['25C', '18'] }),
+};
+// sens « ouest / est » (ou « nord / sud » pour Madrid) d'après le cap de la piste face au vent
+function flowOf(icao, hdg) {
+  if (icao === 'LEMD') return hdg > 90 && hdg < 270 ? 'south' : 'north';
+  return hdg > 180 && hdg < 360 ? 'west' : 'east';
+}
+function londonTime(t) {
+  const d = new Date(t || Date.now());
+  let hour = d.getUTCHours();
+  try { hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hour12: false }).format(d)) % 24; } catch (e) { /* heure UTC */ }
+  const start = Date.UTC(d.getUTCFullYear(), 0, 1);
+  const week = Math.floor((d.getTime() - start) / 604800000);
+  return { hour, week };
+}
+
+// role : 'dep' ou 'arr' ; apt : { icao, runways } ; opts : { closed, planned, pos (avion), time }
+function chooseFor(role, apt, wind, opts) {
+  const o = opts || {};
+  if (!apt || !apt.runways) return null;
+  const all = ends(apt.runways);
+  const closed = closedSet(o.closed, all);
+  const open = all.filter((e) => !closed.has(e.name) && e.lengthM >= (o.minLengthM || 1500));
+  if (!open.length) return choose(apt.runways, wind, o);
+  // sens d'utilisation : face au vent ; vent faible : celui de la piste prévue, sinon l'ouest (ou le nord)
+  const calm = !wind || wind.kt < 5;
+  const planned = open.find((e) => e.name === String(o.planned || '').toUpperCase());
+  const ref = calm ? (planned || open.find((e) => e.hdg > 180) || open[0]) : open.slice().sort((a, b) => headwind(b, wind) - headwind(a, wind))[0];
+  const same = open.filter((e) => Math.abs(((e.hdg - ref.hdg + 540) % 360) - 180) < 60);
+  const near = (list) => (o.pos ? list.slice().sort((a, b) => geo.nm(o.pos, a.center) - geo.nm(o.pos, b.center))[0] : list[0]);
+  const rule = RULES[String(apt.icao || '').toUpperCase()];
+  if (rule) {
+    const r = rule(flowOf(apt.icao, ref.hdg), o.time);
+    const list = (r[role] || []).map((n) => open.find((e) => e.name === n)).filter(Boolean);
+    if (list.length) return planned && list.includes(planned) ? planned : near(list); // la piste SimBrief si elle est dans la règle
+  }
+  // pistes parallèles (même cap à 10° près, au moins 2 000 m) : une pour décoller, une pour atterrir
+  const par = same.filter((e) => Math.abs(((e.hdg - ref.hdg + 540) % 360) - 180) < 10 && e.lengthM >= 2000);
+  if (par.length >= 2) {
+    const sorted = par.slice().sort((a, b) => b.lengthM - a.lengthM);
+    if (planned && par.includes(planned)) {
+      if (role === 'dep') return planned;
+      return sorted.find((e) => e !== planned) || planned;
+    }
+    // la plus longue pour les arrivées, l'autre pour les départs
+    return role === 'arr' ? sorted[0] : sorted[1];
+  }
+  return choose(apt.runways, wind, o);
+}
+
 // position d'un point par rapport à l'axe de piste : distance le long (m, depuis le seuil) et écart latéral (m)
 function project(e, p) {
   const d = geo.nm(e.threshold, p) * geo.M_PER_NM;
@@ -80,4 +148,4 @@ function traffic(e, aircraft, opts) {
   return { on, final, free: !on.length };
 }
 
-module.exports = { ends, choose, closedSet, headwind, project, onRunway, onFinal, traffic };
+module.exports = { ends, choose, chooseFor, RULES, closedSet, headwind, project, onRunway, onFinal, traffic };
