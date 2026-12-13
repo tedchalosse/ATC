@@ -10,3 +10,6 @@ Cette adaptation sélectionne les limites principales des FIR continentales et o
 - Secteurs ouest et Madeira de Lisboa, NAV Portugal AIP ENR 2.1. https://ais.nav.pt/wp-content/uploads/AIS_Files/eAIP_Current/eAIP_Online/eAIP/html/eAIP/LP-ENR-2.1-en-PT.html
 - Délégation BOTA 1 à Brest, SIA France ENR 2.2. https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_26_NOV_2026/FRANCE/AIRAC-2026-11-26/pdf/FR-ENR-2.2-fr-FR.pdf
 - T9 LASNO–BEGAS en bordure de la BOTA, carte UK AIP ENR 6-61. https://www.aurora.nats.co.uk/htmlAIP/Publications/2023-11-02-AIRAC/graphics/344060.pdf
+- Shannon SOTA, AirNav Ireland ENR 2.2. https://www.airnav.ie/AIRAC_OCT_2026_2/2026-10-29-AIRAC/html/eAIP/EI-ENR-2.2-en-IE.html
+- Shanwick Radio en VHF à l’est de 20° O, UK AIP ENR 2.2. https://www.aurora.nats.co.uk/htmlAIP/Publications/2024-10-03-AIRAC/pdf/EG-amdt-en-GB.pdf#page=76
+- Configuration simulée RW3 et RCW, VATSIM Spain. Canaux aussi publiés dans ENAIRE AIP ENR 2.1. https://biblioteca.vatsimspain.es/books/fir-canarias-gccc/page/canarias-control-informacion-general

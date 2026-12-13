@@ -27,9 +27,9 @@ for(const lang of ['fr','en']){
  c.phase='cleared';c.givePushback();
  assert.equal(c.currentMap(),'[Instruction] LAT2009, pushback approved');
  c.dep={icao:'EGLL',freqs:[],name:'Heathrow'};c.lastUser=user;c.depRwy={name:'27L'};c.runways=()=>{};
- c.taxiNets.set('EGLL',{toRunway:()=>({points:[user],via:[{twy:'A'},{twy:'B2'},{rwy:'09R'}]})});
+ c.taxiNets.set('EGLL',{toRunway:()=>({points:[user],via:[{twy:'A'},{twy:'LINK 28'},{twy:'B2'},{rwy:'09R'}]})});
  c.giveTaxi();
- assert.equal(c.currentMap(),'[Instruction] LAT2009, taxi to holding point runway 27L, via A, B2, cross runway 09R');
+ assert.equal(c.currentMap(),'[Instruction] LAT2009, taxi to holding point runway 27L, via A, LINK 28, B2, cross runway 09R');
  c.phase='takeoff';assert.equal(c.currentMap(),null);
  c.phase='landed';assert.equal(c.currentMap(),null);
  c.sendMap('taxi to stand B12',[{twy:'D'}]);
@@ -43,7 +43,7 @@ if(process.env.TRACKER_READER){
  const reader=new BeyondAtc(file), got=[];
  reader.on('push',p=>got.push(p.approved));reader.on('taxi',p=>got.push([p.kind,p.rwy,p.via,p.crossings,p.stand]));
  for(const s of signals){fs.appendFileSync(file,s+'\n');reader.poll();}
- const expected=[true,['dep','27L',['A','B2'],['09R'],''],['arr','',['D'],[],'B12']];
+ const expected=[true,['dep','27L',['A','LINK 28','B2'],['09R'],''],['arr','',['D'],[],'B12']];
  assert.deepEqual(got,[...expected,...expected]);console.log('OK lecture croisée ATC et tracker');
 }
 (async()=>{

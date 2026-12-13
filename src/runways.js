@@ -123,6 +123,19 @@ function project(e, p) {
   const a = (geo.bearing(e.threshold, p) - e.hdg) * Math.PI / 180;
   return { along: d * Math.cos(a), cross: d * Math.sin(a) };
 }
+// Interception limitée à l'arrivée, devant la piste, sans autoriser de descente.
+function ilsIntercept(runway, user) {
+  if (user.onGround || ![user.hdg,user.magHdg,user.agl].every(Number.isFinite) ||
+      user.agl < 2500 || geo.angle(user.hdg, runway.hdg) > 95) return null;
+  const ray = project(runway,user);
+  const ahead = -ray.along / geo.M_PER_NM;
+  const offset = ray.cross / geo.M_PER_NM;
+  if (ahead < 11 || ahead > 24 || Math.abs(offset) < 1.25 || Math.abs(offset) > 5) return null;
+  const intercept = Math.atan2(Math.abs(offset), ahead - 6) * 180 / Math.PI;
+  if (intercept > 30) return null;
+  const mag = runway.hdg - Math.sign(offset) * intercept + user.magHdg - user.hdg;
+  return String(Math.round((mag + 720) % 360) % 360 || 360).padStart(3,'0');
+}
 function onRunway(e, p) {
   if (!p || !p.onGround) return false;
   const q = project(e, p);
@@ -148,4 +161,4 @@ function traffic(e, aircraft, opts) {
   return { on, final, free: !on.length };
 }
 
-module.exports = { ends, choose, chooseFor, RULES, closedSet, headwind, project, onRunway, onFinal, traffic };
+module.exports = { ilsIntercept, ends, choose, chooseFor, RULES, closedSet, headwind, project, onRunway, onFinal, traffic };

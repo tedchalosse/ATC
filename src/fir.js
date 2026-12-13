@@ -42,10 +42,13 @@ const madridNorthwest = [[[[ -13,45],[-8,45],[-7.23028,44.88361],[-9.25,43.25],[
 
 // Zone BOTA 1 publiée, déléguée à Brest au sein de l’espace de Shanwick.
 const bota1 = [[[[ -8,48.5],[-8.75,48+34/60],[-8.75,45],[-8,45],[-8,48.5]]]];
+// SOTA, AIP Irlande ENR 2.2, table 2.
+const sota = [[[[-15,51],[-8,51],[-8,48.5],[-15,49],[-15,51]]]];
 function centerAt(pos) {
   if (!pos || !Number.isFinite(pos.lat) || !Number.isFinite(pos.lon)) return null;
   const altitude = pos.ialt ?? pos.alt;
   if (altitude >= 5500 && altitude <= 66000 && contains(bota1,pos)) return 'Brest';
+  if (altitude >= 5500 && altitude <= 66000 && contains(sota,pos)) return 'Shannon';
   return centers.find(({parts}) => parts.some(({polygon,west,east,south,north}) =>
     pos.lon >= west && pos.lon <= east && pos.lat >= south && pos.lat <= north
     && contains([polygon],pos)))?.name ?? null;
@@ -54,6 +57,12 @@ function centerAt(pos) {
 function frequency(name, pos) {
   if (!pos) return null;
   const level = pos.ialt ?? pos.alt;
+  if (name === 'Shannon' && level >= 5500 && level <= 66000 && contains(sota,pos)) return 135.6;
+  if (name === 'Shanwick Oceanic' && pos.lon > -20) return 127.9;
+  if (name === 'Canarias' && Number.isFinite(level) && level >= 19500) {
+    if (contains(data['GCCC-RW3'].polygons,pos)) return 126.5;
+    if (contains(data['GCCC-RCW'].polygons,pos)) return 130.95;
+  }
   if (name === 'Madrid' && level >= 29000 && level <= 41000 && contains(madridNorthwest,pos)) return 135.7;
   if (name === 'Lisboa' && contains(data['LPPC-I'].polygons,pos)) return 132.255;
   if (name === 'Lisboa' && level > 0 && level < 33500 && contains(data['LPPC-W'].polygons,pos)) return 131.325;

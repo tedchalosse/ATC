@@ -149,7 +149,9 @@ class Controller extends EventEmitter {
       const n = pos ? this.centerName(pos) : this.centerCur || this.centerName(this.lastUser);
       // langue du centre : celle de son pays (London Control en anglais, Paris Contrôle en français)
       const lang = this.lang(this.centerIcao(n));
-      return { role, apt: null, base: n, name: n ? (/Oceanic|Radio|Radar|Control|Contrôle|OAC/i.test(n) ? n : P.station(n, 'center', lang)) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq: pos ? fir.frequency(n,pos) : this.centerChannel, lang };
+      const freq = pos ? fir.frequency(n,pos) : this.centerChannel;
+      const callSign = n === 'Shanwick Oceanic' && freq === 127.9 ? 'Shanwick Radio' : n;
+      return { role, apt: null, base: n, name: n ? (/Oceanic|Radio|Radar|Control|Contrôle|OAC/i.test(callSign) ? callSign : P.station(callSign, 'center', lang)) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq, lang };
     }
     const f = this.freqOf(apt, role);
     return { role, apt: apt && apt.icao, name: P.station(this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
@@ -263,7 +265,7 @@ class Controller extends EventEmitter {
     const pick = s.find((x) => x.intent === 'readback') || (this.flags.needCheckin && s.find((x) => x.intent === 'checkin'));
     if (pick) { this.pilotSays(pick.text, pick.intent, false, true); return; }
     const offer = this.stepOffer();
-    if (offer) { this.flags['stepReq' + this.stepIdx] = true; this.copiloteDemande('level', offer.fl, true); }
+    if (offer) this.copiloteDemande('level', offer.fl, true);
   }
   later(ms, fn) { const t = setTimeout(fn, ms); this.timers.push(t); }
   me(intentText) { return P.callsign(this.plan.callsign, this.lang()); }
@@ -664,14 +666,15 @@ class Controller extends EventEmitter {
   }
 
   onLevelRequest(fl) {
-    if (!fl || !this.phaseIs('climb', 'cruise', 'departure')) return undefined;
+    if (this.flags.pendingLevel === fl) this.flags.pendingLevel = null;
+    if (!Number.isInteger(fl) || fl < 10 || fl > 600 || !this.phaseIs('climb', 'cruise', 'departure')) return undefined;
     const lang = this.lang(); const fr = lang === 'fr';
     const u = this.lastUser || {};
     const lo = Math.min(u.ialt || 0, fl * 100) - 1000, hi = Math.max(u.ialt || 0, fl * 100) + 1000;
     const conflict = (this.aircraft || []).find((a) => !a.onGround && a.alt != null && a.alt > lo && a.alt < hi && geo.nm(u, a) < 10);
     const role = this.station === 'center' || this.phaseIs('cruise') ? 'center' : 'departure';
     if (conflict) {
-      this.flags.levelWanted = fl;
+      this.flags.levelWanted = fl; this.flags.levelAskedAt = this.now();
       return this.say(role, role === 'center' ? null : 'dep', [fr ? `maintenez, trafic ${P.callsign(conflict.callsign, lang).text}, rappel dans quelques minutes` : `maintain present level, traffic ${P.callsign(conflict.callsign, lang).text}, expect higher shortly`]);
     }
     this.flags.levelWanted = null; this.clearedLevel = fl; this.clearedFt = fl * 100;
@@ -688,6 +691,7 @@ class Controller extends EventEmitter {
     const fl = elev > 5000 ? Math.ceil((elev + 6000) / 1000) * 10 : 100;
     const rwy = this.arrRwy ? this.arrRwy.name : this.plan.dest.runway;
     const star = this.plan.star && rwy === this.plan.dest.runway ? (fr ? `, attendez l’arrivée ${this.plan.star}` : `, expect ${this.plan.star} arrival`) : '';
+    this.flags.levelWanted = null; this.flags.pendingLevel = null;
     this.flags.descentGiven = true; this.phase = 'descent'; this.clearedLevel = fl; this.clearedFt = fl * 100;
     return this.say('center', null, [asked ? (fr ? 'descendez' : 'descend') : (fr ? 'descendez à votre discrétion' : 'descend at your discretion'), P.level(fl, lang), star, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang)], [String(fl), rwy]);
   }
@@ -719,7 +723,7 @@ class Controller extends EventEmitter {
     const lang = this.lang(this.plan.dest.icao); const fr = lang === 'fr';
     const alt = Math.ceil(((this.arr && this.arr.alt) || 0) / 1000) * 1000 + 3000;
     this.flags.landingCleared = false; this.flags.waitLanding = false; this.flags.toldContinue = false; this.flags.goAroundAt = this.now();
-    this.phase = 'approach'; this.flags.ilsReady = false; this.flags.ilsPending = false; this.clearedFt = alt;
+    this.phase = 'approach'; this.flags.ilsReady = false; this.flags.ilsPending = false; delete this.flags.ilsVectorAt; this.clearedFt = alt;
     return this.say('tower', 'arr', [fr ? 'bien reçu, montez' : 'roger, climb', P.altitude(alt, lang), ',', fr ? 'suivez la procédure de remise de gaz' : 'follow published missed approach']);
   }
 
@@ -782,7 +786,7 @@ class Controller extends EventEmitter {
           this.flags['step' + this.stepIdx] = true;
           this.say('center', null, [fr ? `à l’approche de ${s.fix}, vous pouvez demander le niveau ${s.fl}` : `approaching ${s.fix}, you may request flight level ${s.fl}`]);
         }
-        if (this.flags.levelWanted && !this.expect && this.now() - (this.flags.levelAskedAt || 0) > 120000) { this.flags.levelAskedAt = this.now(); this.onLevelRequest(this.flags.levelWanted); }
+        if (this.flags.levelWanted && !this.flags.needCheckin && !this.expect && this.now() - (this.flags.levelAskedAt || 0) > 120000) { this.flags.levelAskedAt = this.now(); this.onLevelRequest(this.flags.levelWanted); }
         const tod = Math.max(0, ((user.ialt || 0) - ((this.arr && this.arr.alt) || 0)) / 1000 * 3) + 15;
         if (!this.expect && dArr < tod) this.giveDescent(false);
         break;
@@ -810,8 +814,8 @@ class Controller extends EventEmitter {
         if (ils && !this.flags.ilsReady) {
           const ray = RW.project(e, user);
           const nm = -ray.along / geo.M_PER_NM;
-          if (nm >= 3 && nm <= 25 && Math.abs(ray.cross) < geo.M_PER_NM * 4 &&
-              (!Number.isFinite(user.hdg) || geo.angle(user.hdg,e.hdg) <= 75)) {
+          if (nm >= 3 && nm <= 25 && Math.abs(ray.cross) < geo.M_PER_NM * 1.25 &&
+              (!Number.isFinite(user.hdg) || geo.angle(user.hdg,e.hdg) <= 40)) {
             const lang = this.lang();
             this.flags.ilsPending = true;
             this.say('approach', 'arr', [fr ? 'autorisé approche ILS piste' : 'cleared ILS approach runway',
@@ -819,6 +823,15 @@ class Controller extends EventEmitter {
                 if (this.phase !== 'approach') return;
                 this.flags.ilsReady = true; this.flags.ilsPending = false;
               });
+          } else {
+            const vector = RW.ilsIntercept(e, user);
+            if (vector && this.now() - (this.flags.ilsVectorAt ?? -Infinity) >= 45000) {
+              this.flags.ilsVectorAt = this.now();
+              const lang = this.lang();
+              this.say('approach', 'arr', [fr ? 'prenez le cap' : 'fly heading',
+                {text:vector, say:P.digits(vector,lang)}, ',',
+                fr ? 'interceptez le localizer, maintenez votre altitude' : 'intercept the localizer, maintain present altitude'], [vector]);
+            }
           }
           break;
         }
@@ -839,7 +852,7 @@ class Controller extends EventEmitter {
             const lang = this.lang(this.plan.dest.icao);
             this.flags.goAroundAt = this.now();
             this.say('tower', 'arr', [lang === 'fr' ? 'remettez les gaz, je répète, remettez les gaz, piste occupée' : 'go around, I say again, go around, runway occupied']);
-            this.phase = 'approach'; this.flags.ilsReady = false; this.flags.ilsPending = false; this.flags.waitLanding = false; this.flags.toldContinue = false;
+            this.phase = 'approach'; this.flags.ilsReady = false; this.flags.ilsPending = false; delete this.flags.ilsVectorAt; this.flags.waitLanding = false; this.flags.toldContinue = false;
           }
         }
         if (user.onGround && dArr < 5) { this.phase = 'landed'; this.flags.landedAt = this.now(); }
@@ -939,8 +952,17 @@ class Controller extends EventEmitter {
   // demande faite par le copilote (logiciel Copilote) : on écrit la phrase du pilote et on la traite
   copiloteDemande(kind, fl, byCopilot) {
     if (!this.plan) return { ok: false, error: 'pas de plan' };
-    if (kind === 'level' && this.flags['stepReq' + this.stepIdx] && !byCopilot) return { ok: true, already: true };
-    if (kind === 'level') this.flags['stepReq' + this.stepIdx] = true;
+    if (kind === 'level') {
+      if (!Number.isInteger(fl) || fl < 10 || fl > 600 || !this.phaseIs('cruise','climb','departure')) {
+        return {ok:false, error:'Demande de niveau indisponible dans cette phase'};
+      }
+      if ([this.clearedLevel, this.flags.pendingLevel, this.flags.levelWanted].includes(fl)) return {ok:true, already:true};
+      if (this.expect || this.flags.needCheckin || this.flags.pendingLevel || this.flags.levelWanted) {
+        return {ok:false, error:'Fréquence occupée par une autre instruction'};
+      }
+      this.flags.pendingLevel = fl;
+      if (this.plan.steps[this.stepIdx]?.fl === fl) this.flags['stepReq' + this.stepIdx] = true;
+    }
     const lang = this.lang(); const fr = lang === 'fr';
     const cs = P.callsign(this.plan.callsign, lang).text;
     const st = this.current(this.lastUser).name;

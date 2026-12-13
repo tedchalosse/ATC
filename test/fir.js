@@ -59,3 +59,8 @@ c.centerCur = 'Canarias';
 c.phase = 'descent';
 c.lastUser = {lat:28.2,lon:-16.57,ialt:7000};
 assert.equal(c.view().next.role, 'approach');
+assert.equal(centerAt({lat:49.5,lon:-10,ialt:34000}), 'Shannon');
+assert.equal(frequency('Shannon',{lat:49.5,lon:-10,ialt:34000}),135.6);
+assert.equal(frequency('Shanwick Oceanic',{lat:46,lon:-9,ialt:34000}),127.9);
+assert.equal(frequency('Shanwick Oceanic',{lat:46,lon:-21,ialt:34000}),null);
+assert.equal(frequency('Canarias',{lat:29.39,lon:-18.86,ialt:29000}),126.5);

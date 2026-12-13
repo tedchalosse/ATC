@@ -204,6 +204,11 @@ const OFP = {
     t += 400000; const app = Object.assign({ onGround: false, gs: 170, ialt: 3000, agl: 2900 }, geo.dest(a.threshold, (a.hdg + 180) % 360, 9));
     c.tick({...app,hdg:(a.hdg+180)%360}, []);
     assert(!c.flags.ilsPending,'pas de clairance ILS sur un cap opposé');
+    const intercept = {...app,...geo.dest(geo.dest(a.threshold,(a.hdg+180)%360,16),(a.hdg+90)%360,3),hdg:a.hdg,magHdg:a.hdg-2};
+    c.tick(intercept,[]);
+    assert(/prenez le cap \d{3}, interceptez le localizer, maintenez votre altitude/.test(last().text),last().text);
+    c.pilotSays(c.readbackText(),'readback'); await flush();
+    t += 5000;
     c.tick(app, []);
     assert(/autorisé approche ILS piste 31R/.test(last().text), last().text);
     c.pilotSays('autorisé approche ILS 31 gauche Tricolore 1204'); await flush();
