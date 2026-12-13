@@ -11,6 +11,8 @@ function speakSid(id, lang) {
 }
 const RW = require('./runways');
 const pilot = require('./pilot');
+const { groundConflict } = require('./engine');
+const trafficRadio = require('./traffic-radio');
 const ATIS = require('./atis');
 const { TaxiNet, viaPhrase, sayName } = require('./taxi');
 
@@ -484,6 +486,42 @@ class Controller extends EventEmitter {
     return lang === 'fr' ? ['face au nord', 'face à l’est', 'face au sud', 'face à l’ouest'][i] : ['facing north', 'facing east', 'facing south', 'facing west'][i];
   }
 
+  // Veille du Sol pendant un roulage déjà autorisé, hors piste.
+  monitorTaxi(user) {
+    const arrival = this.phase === 'parking';
+    if ((!arrival && this.phase !== 'taxi') || this.station !== 'ground' || !user.onGround) {
+      delete this.flags.taxiHold;
+      return false;
+    }
+    const runway = arrival ? this.arrRwy : this.depRwy;
+    if (user.gs > 40 || (runway?.threshold && RW.onRunway(runway, user))) {
+      delete this.flags.taxiHold;
+      return false;
+    }
+    const now = this.now(), hold = this.flags.taxiHold;
+    if (this.expect || (user.at && now - user.at > 3500)) return !!hold;
+    const side = arrival ? 'arr' : 'dep', lang = this.lang(), fr = lang === 'fr';
+    // Un arrêt ne suffit pas à libérer la voie. Projeter aussi la reprise à faible vitesse.
+    const moving = user.gs > 1;
+    const restart = { ...user, gs: 10, track: user.hdg };
+    const conflict = this.aircraft.find(a => a.callsign !== this.plan.callsign &&
+      (groundConflict(user, a, now, 14) || (hold && !moving && groundConflict(restart, a, now, 12))));
+    if (conflict) {
+      if (!hold) {
+        this.flags.taxiHold = { since: now };
+        this.say('ground', side, [fr ? 'maintenez position, trafic' : 'hold position, traffic', P.callsign(conflict.callsign, lang)]);
+      } else delete hold.clearSince;
+      return true;
+    }
+    if (!hold) return false;
+    if (!hold.clearSince) hold.clearSince = now;
+    if (now - hold.clearSince >= 6000) {
+      delete this.flags.taxiHold;
+      this.say('ground', side, [fr ? 'trafic dégagé, reprenez le roulage' : 'traffic clear, continue taxi']);
+    }
+    return true;
+  }
+
   nearbyGroundTraffic() {
     const u = this.lastUser; if (!u) return null;
     return (this.aircraft || []).filter((a) => a.onGround && a.gs > 3 && geo.nm(u, a) < 0.35).sort((a, b) => geo.nm(u, a) - geo.nm(u, b))[0] || null;
@@ -533,6 +571,7 @@ class Controller extends EventEmitter {
   }
 
   onReady() {
+    if (this.flags.taxiHold) return;
     if (this.phaseIs('taxi', 'push', 'cleared') && this.station !== 'tower') {
       const tw = this.stationInfo('tower', 'dep');
       const fr = tw.lang === 'fr';
@@ -688,7 +727,7 @@ class Controller extends EventEmitter {
       else if (dDep > 5 && this.arr && geo.nm(user, this.arr) < 5) { this.phase = 'parking'; this.station = 'ground'; this.stationAptKey = 'arr'; }
     }
     this.runways();
-    if (busy) return;
+    if (busy || this.monitorTaxi(user)) return;
     const dDep = this.dep ? geo.nm(user, this.dep) : 999;
     const dArr = this.arr ? geo.nm(user, this.arr) : 999;
 
@@ -780,7 +819,9 @@ class Controller extends EventEmitter {
         }
         break;
       case 'parking':
-        if (user.gs < 1 && (!user.engines || user.parkingBrake) && dArr < 5 && this.flags.parkedSince == null) this.flags.parkedSince = this.now();
+        if (user.gs < 1 && (!user.engines || user.parkingBrake) && dArr < 5) {
+          if (this.flags.parkedSince == null) this.flags.parkedSince = this.now();
+        } else delete this.flags.parkedSince;
         if (this.flags.parkedSince && this.now() - this.flags.parkedSince > 20000) this.phase = 'done';
         break;
       default: break;
@@ -800,17 +841,23 @@ class Controller extends EventEmitter {
 
   // ---------- les autres avions sur la fréquence ----------
   aiChatter(user) {
-    if (!this.settings.hearOthers || this.expect) return;
+    if (!this.settings.hearOthers || this.expect || (this.flags.needCheckin && this.station !== 'ground') || this.phase === 'done') return;
     const now = this.now();
-    if (now - this.lastAi < 25000 || now - this.lastUserTx < 8000) return;
+    if (now - this.lastUserTx < 10000 || (this.lastToUser && now - this.lastToUser.at < 12000)) return;
     const role = this.station;
+    const nearby = trafficRadio.nearby(this, user, now);
+    const gap = nearby.length >= 8 ? 26000 : nearby.length >= 3 ? 40000 : 55000;
+    if (!nearby.length || (this.lastAi && now - this.lastAi < gap)) return;
+    if (['clearance', 'departure', 'center', 'approach'].includes(role)) {
+      if (trafficRadio.exchange(this, user, nearby, now)) this.lastAi = now;
+      return;
+    }
     if (!['ground', 'tower'].includes(role)) return;
     const apt = this.aptFor(this.stationAptKey || 'dep');
     if (!apt) return;
     const lang = this.lang(apt.icao); const fr = lang === 'fr';
     const e = this.stationAptKey === 'arr' ? this.arrRwy : this.depRwy;
-    for (const a of this.aircraft) {
-      if (!a.callsign || geo.nm(a, apt) > 12) continue;
+    for (const a of nearby) {
       const prev = this.aiState.get(a.callsign) || {};
       const agl = a.alt != null ? a.alt - (apt.alt || 0) : null;
       const st = { moving: a.onGround && a.gs > 3, onRwy: e ? RW.onRunway(e, a) : false, final: e ? RW.onFinal(e, Object.assign({ agl }, a), 6) : false };
@@ -831,6 +878,11 @@ class Controller extends EventEmitter {
         ctl = P.join([cs, ',', fr ? 'roulez point d’arrêt piste' : 'taxi to holding point runway', rwy || '']);
         rb = P.join([fr ? 'roulons point d’arrêt piste' : 'taxi holding point runway', rwy || '', ',', cs]);
         this.aiState.get(a.callsign).saidTaxi = true;
+      }
+      if (role === 'ground' && this.stationAptKey === 'arr' && st.moving && !st.onRwy && !prev.saidArrival && a.to === apt.icao) {
+        ctl = P.join([cs, ',', fr ? 'roulez au parking' : 'taxi to parking']);
+        rb = P.join([fr ? 'roulons au parking' : 'taxi to parking', ',', cs]);
+        this.aiState.get(a.callsign).saidArrival = true;
       }
       if (ctl) {
         this.lastAi = now;

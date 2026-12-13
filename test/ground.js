@@ -58,3 +58,50 @@ if(process.env.TRACKER_READER){
  live.set(13,ai(90,160,0,0));await e.tick(now,user,now+1000);assert.deepEqual(assigned,[13]);
  console.log('OK carte FR/EN, trajectoires, filtrage des IA et reprise des départs');
 })().catch(err=>{console.error(err);process.exitCode=1;});
+
+const { groundTrack } = require('../src/ground-track');
+const behind = ai(180, 77, 0, 30);
+assert(groundConflict(user, behind, now), 'rattrapage');
+assert(groundConflict(user, ai(0, 78, 0, 0), now), 'avion immobile devant');
+assert(!groundConflict(user, ai(90, 75, 0, 15), now), 'roulage parallèle');
+assert(!groundConflict(user, ai(180, 90, 180, 10), now), 'trafic divergent');
+const back = {...ai(0, 65, 0, 7)};
+back.track = groundTrack({...ai(0, 69, 0, 7),at:now-1000}, back);
+assert(Math.abs(back.track - 180) < 1);
+assert(groundConflict({...user,gs:0}, back, now), 'repoussage vers le pilote');
+assert(!groundConflict(user, ai(0, 210, 180, 15), now));
+assert(groundConflict(user, ai(0, 210, 180, 15), now, 14));
+for (const arrival of [false,true]) {
+  let clock=now;
+  const c=new Controller({now:()=>clock, settings:{lang:arrival?'fr':'en'}});
+  c.setPlan(parse({atc:{callsign:'LAT2009'},origin:{icao_code:'EGLL'},destination:{icao_code:'LFPG'}}));
+  c.dep={icao:'EGLL',freqs:[],...user}; c.arr={icao:'LFPG',freqs:[],...user};
+  c.station='ground';c.stationAptKey=arrival?'arr':'dep';c.phase=arrival?'parking':'taxi';
+  c.runways=()=>{};
+  const object={...ai(0, 175, 180, 15),callsign:'AFR100'};
+  c.tick(user,[object]);
+  assert.match(c.log[0].text,arrival?/maintenez position/:/hold position/);
+  assert(c.flags.taxiHold);
+  c.onReady();assert.equal(c.station,'ground');
+  const stopped={...user,gs:0,parkingBrake:true};
+  clock+=2000;c.tick(stopped,[{...object,at:clock}]);
+  assert.equal(c.log.length,1);
+  clock+=2000;c.tick(stopped,[]);
+  clock+=3000;c.tick(stopped,[{...ai(0,80,0,0),callsign:'AFR100',at:clock}]);
+  clock+=4000;c.tick(stopped,[]);assert.equal(c.log.length,1);
+  clock+=6000;c.tick(stopped,[]);
+  assert.equal(c.log.length,2);
+  assert.match(c.log[1].text,arrival?/reprenez le roulage/:/continue taxi/);
+  assert(!c.flags.taxiHold);
+  c.station='tower';c.tick(user,[{...object,at:clock}]);assert(!c.flags.taxiHold);
+}
+(async()=>{
+  let attempts=0;
+  const e=new Engine({sim:{objects:()=>new Map([[10,behind]]),remove:async()=>{if(++attempts===1)throw Error('refus');}}});
+  e.state.set('test',{objectId:10});
+  e.protectGround(user,now);await Promise.resolve();
+  assert.equal(e.state.get('test').objectId,10);
+  e.protectGround(user,now+1000);await Promise.resolve();
+  assert.equal(e.state.get('test').objectId,null);
+  console.log('OK rattrapage, repoussage, véhicule arrêté, maintien et reprise FR/EN, nouvelle tentative de retrait');
+})().catch(err=>{console.error(err);process.exitCode=1;});

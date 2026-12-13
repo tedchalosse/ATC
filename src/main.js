@@ -121,8 +121,16 @@ function allFlights(simNow) {
 
 // ---------- voix ----------
 let voiceChain = Promise.resolve();
+let ambientChain = Promise.resolve(), radioEpoch = 0;
 const FR_AIRLINES = new Set(['LAT', 'AFR', 'HOP', 'TVF', 'CRL', 'FBU', 'FWI', 'CCM']);
 function onTx(m) {
+  const ambient = m.kind === 'ai' || m.kind === 'atc-ai';
+  if (!ambient) {
+    radioEpoch++;
+    ambientChain = Promise.resolve();
+  }
+  const epoch = radioEpoch;
+  const plan = ctl.plan;
   if (m.kind === 'atc' || m.kind === 'me') log(`[radio] ${m.kind === 'atc' ? m.station + ' → vous' : (m.byCopilot ? 'Copilote' : 'Vous') + ' → ' + m.station} : ${m.text}`);
   const lang = m.lang;
   let key, country;
@@ -142,6 +150,15 @@ function onTx(m) {
   }
   const v = voiceFor(key, lang, country);
   const p = voice.ready ? voice.speak(m.say || m.text, v, lang, busy ? '+15%' : '+6%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
+  if (ambient) {
+    ambientChain = ambientChain.then(() => p).then(buf => {
+      if (epoch !== radioEpoch || !settings.hearOthers || ctl.plan !== plan || ctl.station !== m.role ||
+          ctl.current(ctl.lastUser).name !== m.station || Date.now() - m.at > 20000) return;
+      log(`[radio IA] ${m.station} | ${m.from || m.to} | ${buf ? 'audio prêt' : 'texte seul'} | ${m.text}`);
+      send('tx', { msg, audio: buf ? buf.toString('base64') : null });
+    }).catch(e => log('Radio IA : ' + e.message));
+    return;
+  }
   voiceChain = voiceChain.then(() => p).then((buf) => send('tx', { msg, audio: buf ? buf.toString('base64') : null }));
 }
 

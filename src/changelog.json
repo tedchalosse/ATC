@@ -1,4 +1,5 @@
 [
+  {"version":"0.1.0-test.5","added":["Surveillance du roulage au départ et à l’arrivée avec consignes de maintien et de reprise.","Détection des obstacles à l’arrêt et du déplacement réel en repoussage.","Échanges simulés avec les avions IA suivis sur les fréquences de clairance, départ, centre, approche et sol à l’arrivée.","Cadence selon le trafic, priorité aux communications de votre vol et journal des échanges IA."],"fixed":[],"removed":[]},
   {"version":"0.1.0-test.4","added":["Renvoyer la carte au tracker depuis le panneau de clairance."],"fixed":["Transmission du repoussage et du roulage à Max.","Départs IA proches retardés et retrait des IA injectées en conflit imminent au sol."],"removed":[]},
   {"version":"0.1.0-test.3","added":["Repoussage GSX sur accord du sol, état de la connexion et option dans les réglages."],"fixed":[],"removed":[]},
   {"version":"0.1.0-test.2","added":["Clairance avec SID SimBrief ou saisie FMS par piste, phraséologie et collationnement améliorés."],"fixed":["Destination Paris Charles de Gaulle et départ SID à Heathrow sans FL70 automatique."],"removed":[]},

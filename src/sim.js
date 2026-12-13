@@ -4,6 +4,7 @@
 // - les aéroports : coordonnées, pistes et fréquences lues dans la base du simulateur ;
 // - les avions IA : création, plan de vol, retrait, et suivi de leur position.
 // Se reconnecte tout seul si le simulateur est fermé ou pas encore lancé.
+const { groundTrack } = require('./ground-track');
 const { EventEmitter } = require('events');
 const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstants } = require('node-simconnect');
 
@@ -87,13 +88,18 @@ class Sim extends EventEmitter {
         const v = USER_VARS.map(() => f64(b));
         const [lat, lon, alt, ialt, agl, gs, ias, vs, hdg, ground, eng, pbrake, wdir, wspd, temp, slp, vis, zulu, day, month, year] = v;
         const simTime = Date.UTC(year, month - 1, day) + Math.round(zulu * 1000);
-        this.user = { lat, lon, alt, ialt, agl, gs, ias, vs, hdg, onGround: ground > 0.5, engines: eng > 0.5, parkingBrake: pbrake > 0.5,
+        const at = Date.now();
+        const track = groundTrack(this.user, {lat, lon, gs, at, onGround: ground > 0.5});
+        this.user = { at, track, lat, lon, alt, ialt, agl, gs, ias, vs, hdg, onGround: ground > 0.5, engines: eng > 0.5, parkingBrake: pbrake > 0.5,
           wind: { dir: wdir, kt: wspd }, wx: { temp: Math.round(temp), qnh: Math.round(slp), visKm: Math.round(vis / 100) / 10 }, simTime: Number.isFinite(simTime) ? simTime : Date.now() };
         this.emit('user', this.user);
         return;
       }
       const [lat, lon, alt, gs, ground, hdg] = AI_VARS.map(() => f64(b));
-      this.live.set(d.objectID, { lat, lon, alt, gs, onGround: ground > 0.5, hdg, at: Date.now() });
+      if (this.objReq.get(d.objectID) !== d.requestID) return;
+      const pos = { lat, lon, alt, gs, onGround: ground > 0.5, hdg, at: Date.now() };
+      pos.track = groundTrack(this.live.get(d.objectID), pos);
+      this.live.set(d.objectID, pos);
     });
     h.on('assignedObjectID', (r) => {
       const p = this.pending.get(r.requestID);
@@ -189,12 +195,13 @@ class Sim extends EventEmitter {
     setTimeout(() => { const x = this.pending.get(req); if (x) { this.pending.delete(req); clearTimeout(x.timer); x.resolve(true); } }, 2000);
     return p;
   }
-  remove(objectId) {
+  async remove(objectId) {
     const req = this.objReq.get(objectId);
+    // En cas de refus immédiat, garder le suivi pour réessayer au prochain relevé.
+    if (this.handle) await this.handle.aIRemoveObject(objectId, newReq());
     this.live.delete(objectId); this.objReq.delete(objectId);
     if (!this.handle) return Promise.resolve();
     try { if (req != null) this.handle.requestDataOnSimObject(req, DEF_AI, objectId, SimConnectPeriod.NEVER); } catch (e) { /* rien */ }
-    try { this.handle.aIRemoveObject(objectId, newReq()); } catch (e) { /* déjà parti */ }
     return Promise.resolve();
   }
 

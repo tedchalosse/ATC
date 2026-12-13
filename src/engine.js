@@ -12,14 +12,18 @@ const ARRIVED_PARKED = 6 * 60000; // arrivé, garé et immobile depuis 6 min : o
 const PLAN_GRACE = 10 * 60000;    // après le plan de vol, on laisse 10 min avant de juger un avion bloqué
 
 // Distance minimale prévue à court terme (mètres), en mouvement relatif.
-function groundConflict(user, ai, now) {
+function groundConflict(user, ai, now, horizon = 7) {
   if (!user?.onGround || !ai?.onGround || (ai.at != null && now - ai.at > 3500)) return false;
   if (![user.lat,user.lon,ai.lat,ai.lon].every(Number.isFinite)) return false;
   const d = geo.nm(user,ai) * geo.M_PER_NM;
   if (d < 32) return true;
-  if (d > 450 || !(ai.gs > 0.5) || !Number.isFinite(ai.hdg)) return false;
+  if (d > 600) return false;
+  const parked = !(ai.gs > 0.5);
+  if (parked && !(user.gs > 0.5)) return false;
+  if (!parked && !Number.isFinite(ai.track ?? ai.hdg)) return false;
+  if (user.gs > 0.5 && !Number.isFinite(user.track ?? user.hdg)) return false;
   const velocity = a => {
-    const heading = (a.hdg || 0) * Math.PI / 180, speed = (a.gs || 0) * geo.M_PER_NM / 3600;
+    const heading = (a.track ?? a.hdg ?? 0) * Math.PI / 180, speed = (a.gs || 0) * geo.M_PER_NM / 3600;
     return [speed * Math.sin(heading),speed * Math.cos(heading)];
   };
   const b = geo.bearing(user,ai) * Math.PI / 180;
@@ -27,9 +31,9 @@ function groundConflict(user, ai, now) {
   const age = Math.max(0, now - (ai.at ?? now)) / 1000;
   const x = d * Math.sin(b) + ax * age, y = d * Math.cos(b) + ay * age;
   const dx = ax-ux, dy = ay-uy, closing = -(x*dx+y*dy);
-  if (closing <= 0) return d < 45;
-  const t = Math.min(7, closing / (dx*dx + dy*dy));
-  return Math.hypot(x+t*dx,y+t*dy) < 60;
+  if (closing <= 0) return !parked && d < 40 && dx*dx + dy*dy > 0.25;
+  const t = Math.min(horizon, closing / (dx*dx + dy*dy));
+  return Math.hypot(x+t*dx,y+t*dy) < (parked ? 36 : 60);
 }
 
 class Engine {
@@ -60,7 +64,7 @@ class Engine {
     for (const f of this.flights) {
       const st = this.state.get(f.id);
       const o = st && st.objectId != null ? live.get(st.objectId) : null;
-      if (o) out.push({ callsign: f.callsign, lat: o.lat, lon: o.lon, alt: o.alt, gs: o.gs, onGround: o.onGround, hdg: o.hdg, from: f.from, to: f.to, isLat: f.lat });
+      if (o) out.push({ callsign: f.callsign, lat: o.lat, lon: o.lon, alt: o.alt, gs: o.gs, onGround: o.onGround, hdg: o.hdg, track: o.track, at: o.at, from: f.from, to: f.to, isLat: f.lat, seenAt: o.at, cruise: st.cruise, arrived: st.parkedArrival });
     }
     return out;
   }
@@ -238,7 +242,11 @@ class Engine {
   async remove(f, st, why) {
     if (st.removing || st.objectId == null) return;
     st.removing = true;
-    try { await this.sim.remove(st.objectId); } catch (e) { /* déjà parti */ }
+    try { await this.sim.remove(st.objectId); } catch (e) {
+      st.removing = false;
+      this.log('Retrait non confirmé ' + f.callsign + ' : ' + e.message);
+      return;
+    }
     this.log('retiré ' + f.callsign + ' : ' + why);
     st.objectId = null; st.removing = false; st.status = 'removed'; st.removedWhy = why;
     st.noRetryUntil = Number.MAX_SAFE_INTEGER; // un vol retiré ne réapparaît pas

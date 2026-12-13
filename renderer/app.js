@@ -34,12 +34,11 @@ function bubble(m) {
 window.api.onTx(({ msg, audio }) => {
   // la bulle apparaît quand le message commence à passer (on l'inscrit avant de lancer la lecture)
   const slot = { msg, el: null };
-  pendingBubbles.push(slot);
-  Radio.play({ audio, kind: msg.kind, from: msg.from, done: () => slot.el && slot.el.classList.remove('playing') });
+
+  Radio.play({ slot, audio, kind: msg.kind, from: msg.from, done: () => slot.el && slot.el.classList.remove('playing') });
 });
-const pendingBubbles = [];
-Radio.onStart(() => {
-  const p = pendingBubbles.shift();
+Radio.onStart(item => {
+  const p = item.slot;
   if (!p) return;
   p.el = bubble(p.msg);
   p.el.classList.add('playing');
@@ -462,7 +461,7 @@ $('cancelFlight').addEventListener('click', async () => {
     return;
   }
   clearTimeout(cancelArmed); cancelArmed = null; b.textContent = 'Annuler le vol'; b.classList.remove('danger');
-  Radio.clear(); Radio.atisStop(); $('atisStop').hidden = true; pendingBubbles.length = 0; $('chat').innerHTML = '';
+  Radio.clear(); Radio.atisStop(); $('atisStop').hidden = true; $('chat').innerHTML = '';
   render(await window.api.cancelFlight());
 });
 $('resync').addEventListener('click', async () => render(await window.api.resync()));

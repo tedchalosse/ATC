@@ -1,11 +1,8 @@
-# Publie une version : fabrique l'installateur et crée la release GitHub (les mises à jour automatiques la récupèrent).
-# Se lance quand on pousse un tag « v1.0.0 », ou à la main (onglet Actions).
+# Préversion limitée à la branche de test radio et roulage.
 name: Publier une version
 on:
   push:
-    tags: ['v*']
-    branches: ['test-taxi-0.1.0-test.4']
-  workflow_dispatch:
+    branches: ['test-radio-0.1.0-test.5']
 permissions:
   contents: write
 jobs:
@@ -16,11 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Vérifier la préversion GSX sur cette branche
-        if: github.ref == 'refs/heads/test-taxi-0.1.0-test.4'
+      - name: Vérifier la préversion radio sur cette branche
+        if: github.ref == 'refs/heads/test-radio-0.1.0-test.5'
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = '0.1.0-test.4'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.5'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
@@ -41,15 +38,8 @@ jobs:
               [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
               # VERSION TEST (ex. 0.1.0-test.1) : publiée en « pré-version », reçue seulement par ceux qui ont coché
               # « Recevoir les versions test » ; les pilotes en version officielle ne la voient pas.
-              gh release create "v$V" --prerelease --target "$GITHUB_SHA" --title "ATC $V (test)" --notes-file notes.md \
+              gh release create "v$V" --prerelease --latest=false --target "$GITHUB_SHA" --title "ATC $V (test)" --notes-file notes.md \
                 "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/latest.yml dist/test.yml
               ;;
-            *)
-              # VERSION OFFICIELLE : nom fixe « releases/latest/download/ATC-Setup.exe » = toujours la dernière
-              cp "dist/ATC-Setup-$V.exe" dist/ATC-Setup.exe
-              cp dist/latest.yml dist/test.yml   # ceux qui suivent les versions test reçoivent aussi les officielles
-              gh release create "v$V" --draft --title "ATC $V" --notes-file notes.md \
-                "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/ATC-Setup.exe dist/latest.yml dist/test.yml
-              gh release edit "v$V" --draft=false --latest
-              ;;
+            *) exit 1 ;;
           esac

@@ -6,6 +6,8 @@ window.Radio = (() => {
   const ac = () => { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); return ctx; };
   let effect = true;
   const queue = [];
+  let generation = 0;
+  const ambient = item => item.kind === 'ai' || item.kind === 'atc-ai';
   let playing = false;
   let onStart = null;
   // pause entre deux messages, comme en vrai : celui qui répond prend une seconde ou deux avant d'appuyer sur l'alternat
@@ -67,6 +69,7 @@ window.Radio = (() => {
       // on n'attend que si le message arrive juste après le précédent (s'il arrive plus tard, la pause a déjà eu lieu)
       const wait = gapFor(lastWho, w) - (Date.now() - lastEnd);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (ambient(item) && item.generation !== generation) continue;
       if (onStart) onStart(item);
       duck(true);
       try { if (item.audio) await playOne(item); else await new Promise((r) => setTimeout(r, 400)); } catch (e) { console.log('[radio]', e.message); }
@@ -133,8 +136,17 @@ window.Radio = (() => {
   return {
     atisStart, atisStop, duck, get atisOn() { return !!atisSrc; },
     setEffect: (on) => { effect = !!on; },
-    play: (item) => { queue.push(item); pump(); },
-    clear: () => { queue.length = 0; },
+    play: (item) => {
+      // Finir la phrase en cours, puis passer directement à la communication du pilote.
+      if (!ambient(item)) {
+        generation++;
+        for (let i = queue.length - 1; i >= 0; i--) if (ambient(queue[i])) queue.splice(i, 1);
+      }
+      item.generation = generation;
+      queue.push(item);
+      pump();
+    },
+    clear: () => { generation++; queue.length = 0; },
     onStart: (cb) => { onStart = cb; },
     playRaw: (b64) => playOne({ audio: b64, kind: 'atc' }),
     unlock: () => ac(),
