@@ -1,4 +1,5 @@
 [
+  {"version":"0.1.0-test.3","added":["Repoussage GSX sur accord du sol, état de la connexion et option dans les réglages."],"fixed":[],"removed":[]},
   {"version":"0.1.0-test.2","added":["Clairance avec SID SimBrief ou saisie FMS par piste, phraséologie et collationnement améliorés."],"fixed":["Destination Paris Charles de Gaulle et départ SID à Heathrow sans FL70 automatique."],"removed":[]},
   {
     "version": "0.1.0-test.1",

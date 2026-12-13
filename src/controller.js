@@ -378,7 +378,19 @@ class Controller extends EventEmitter {
     if (p.intent !== 'readback' && p.intent !== 'checkin') this.expect = null;
     switch (p.intent) {
       case 'clearance': return this.respond(() => this.giveClearance());
-      case 'pushback': return this.respond(() => this.givePushback());
+      case 'pushback': {
+        const requested = /\b(push ?back|repouss\w*)\b/.test(p.norm) &&
+          !/\b(cancel\w*|annul\w*|stop|hold|negative|negatif|pas|no|not|sans|unable|termin\w*|complete\w*|fin|maintenez)\b/.test(p.norm);
+        if (!requested && /push ?back|repouss/.test(p.norm)) {
+          this.flags.pushRequest = null;
+          return;
+        }
+        const ticket = {};
+        this.flags.pushRequest = ticket;
+        return this.respond(() => {
+          if (this.flags.pushRequest === ticket) this.givePushback(requested);
+        });
+      }
       case 'taxi': return this.respond(() => this.giveTaxi());
       case 'ready': return this.respond(() => this.onReady());
       case 'level': return this.respond(() => this.onLevelRequest(p.level));
@@ -439,13 +451,15 @@ class Controller extends EventEmitter {
       gnd.freq ? (fr ? 'rappelez prêt au repoussage sur' : 'call ready for pushback on') : '', gnd.freq ? P.freq(gnd.freq, lang) : '']) && this.handoff('ground', 'dep'));
   }
 
-  givePushback() {
+  givePushback(requested = true) {
     if (this.phaseIs('gate')) return this.say('clearance', 'dep', [this.lang() === 'fr' ? 'demandez d’abord votre clearance' : 'request your clearance first']);
     if (!this.phaseIs('cleared')) return undefined;
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     this.phase = 'push';
     const dir = this.pushDirection(lang);
-    return this.say('ground', 'dep', [fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved'].concat(dir ? [',', dir] : []), ['']);
+    const approval = this.say('ground', 'dep', [fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved'].concat(dir ? [',', dir] : []), ['']);
+    if (requested) this.emit('pushApproved');
+    return approval;
   }
 
   // Sens du repoussage : à la fin du push l'avion est à peu près en travers de sa porte (cap ± 90°).

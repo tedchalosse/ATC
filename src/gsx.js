@@ -54,15 +54,15 @@ class GsxRemote extends EventEmitter {
     if (!WS) return;
     let ws;
     try { ws = new WS(`ws://127.0.0.1:${this.port()}/`); } catch (e) { return this._later(); }
-    this.ws = ws;
+    this.ws = ws; this.state = {};
     ws.onopen = () => {
       ws.send(JSON.stringify({ type: 'subscribe', channels: ['state', 'prompts', 'toasts'] }));
       if (!this.connected) { this.connected = true; this.log('GSX relié (serveur de contrôle à distance)'); this.emit('status', true); }
     };
-    ws.onmessage = (ev) => { try { this._msg(JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data))); } catch (e) { /* message illisible */ } };
+    ws.onmessage = (ev) => { if (this.ws !== ws) return; try { this._msg(JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data))); } catch (e) { /* message illisible */ } };
     ws.onclose = () => {
       if (this.ws !== ws) return;
-      this.ws = null;
+      this.ws = null; this.state = {};
       if (this.connected) { this.connected = false; this.log('GSX non relié'); this.emit('status', false); }
       for (const [, p] of this.pending) p(null);
       this.pending.clear();
@@ -104,6 +104,47 @@ class GsxRemote extends EventEmitter {
   }
   async _pick(i) { const r = await this.cmd('menu.pick', { index: i }, 1500); return !r || r.ok !== false; }
 
+  // L'index GSX est dynamique. Ne jamais supposer que le départ est l'option 5.
+  async requestPushback(valid) {
+    const fail = why => ({ ok: false, why });
+    if (this.pushBusy) return fail('demande déjà en cours');
+    this.pushBusy = true;
+    try {
+      if (!valid()) return fail('avion non immobilisé au sol ou autorisation expirée');
+      if (!this.connected) {
+        if (!this.ws && !this.stopped) { clearTimeout(this._retry); this._connect(); }
+        await this._waitMenu(() => this.connected || !valid(), 3000);
+      }
+      if (!this.connected) return fail('connexion indisponible. Vérifiez GSX > Settings > Network');
+      const socket = this.ws;
+      const active = () => valid() && this.connected && this.ws === socket;
+      if (!active()) return fail('autorisation expirée');
+      if (!this.menu().shown) {
+        const reply = await this.cmd('menu.open', undefined, 2500);
+        if (reply?.ok === false) return fail('ouverture du menu refusée');
+      }
+      const menu = await this._waitMenu(m => !active() || (m.shown && m.entries.length), 3000);
+      if (!active() || !menu?.shown) return fail('menu GSX indisponible');
+      const isRequest = label => {
+        const s = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+          .replace(/^\s*\d+[.): -]+/, '').replace(/[-–—]/g,' ').replace(/\s+/g,' ').trim();
+        return /^(?:(?:prepare for|request|start) push ?back(?: and (?:departure|start ?up))?|push ?back and departure|(?:preparer|demander|lancer) (?:le )?repoussage(?: et (?:le )?depart)?)[.!…]*$/.test(s);
+      };
+      const find = m => m.entries.map((s,i) => isRequest(s) ? i : -1).filter(i => i >= 0);
+      const matches = find(menu);
+      if (matches.length !== 1) return fail('choisissez le repoussage dans GSX (option absente ou ambiguë)');
+      // Les mises à jour du menu et de sa visibilité peuvent arriver séparément.
+      await wait(180);
+      const live = this.menu(), indices = find(live), i = indices[0];
+      if (!active() || !live.shown || indices.length !== 1 || live.entries[i] !== menu.entries[matches[0]] ||
+          live.title !== menu.title || this.state.menu?.disabled?.[i]) return fail('option modifiée ou indisponible');
+      const result = await this.cmd('menu.pick', { index: i }, 3500);
+      if (!result) return fail('réponse non reçue. Vérifiez GSX avant toute autre action');
+      if (result.ok !== true) return fail('demande refusée par GSX');
+      return { ok: true };
+    } finally { this.pushBusy = false; }
+  }
+
   // Prépare le poste à GSX. Retour : { ok, how } ou { ok: false, why }
   async selectStand(stand) {
     if (!this.connected) return { ok: false, why: 'GSX non relié (active le serveur de contrôle à distance : GSX, Settings > Network)' };
@@ -140,4 +181,21 @@ class GsxRemote extends EventEmitter {
   }
 }
 
-module.exports = { GsxRemote, standRegex };
+function bindPushback(ctl, sim, gsx, settings, notify) {
+  let lastData = 0;
+  sim.on('user', () => { lastData = Date.now(); });
+  sim.on('status', s => { if (!s.connected) lastData = 0; });
+  ctl.on('pushApproved', async () => {
+    if (!settings.gsxPushback) return;
+    const plan = ctl.plan;
+    const current = () => settings.gsxPushback && plan && ctl.plan === plan && ctl.phase === 'push';
+    const valid = () => current() && sim.connected && Date.now() - lastData < 5000 &&
+      sim.user?.onGround === true && Number.isFinite(sim.user.gs) && Math.abs(sim.user.gs) < 1;
+    notify('Demande de repoussage en cours…');
+    try {
+      const r = await gsx.requestPushback(valid);
+      if (current()) notify(r.ok ? 'Demande acceptée. Suivez les consignes de GSX pour la direction et le frein.' : r.why);
+    } catch (e) { if (current()) notify('Connexion interrompue. Vérifiez le menu GSX.'); }
+  });
+}
+module.exports = { GsxRemote, standRegex, bindPushback };

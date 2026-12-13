@@ -152,6 +152,9 @@ function render(s) {
     $('sugg').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { const x = sug[+b.dataset.i]; say(x.text, x.intent); }));
   }
 
+  const showGsx = s.settings.gsxPushback && ['gate','cleared','push'].includes(a.phase);
+  $('gsxStatus').hidden = !showGsx;
+  $('gsxStatus').textContent = 'GSX · ' + (s.pushStatus || (s.gsxConnected ? 'Connecté' : 'En attente du serveur local'));
   const ia = a.initialAlt;
   $('clr').textContent = a.squawk && a.phase !== 'gate' && a.phase !== 'noplan'
     ? `${p.callsign} autorisé ${p.dest.icao} · ${a.clearanceDeparture?.sid || 'départ radar'} · piste ${a.clearanceDeparture?.rwy || a.depRwy || '—'} · montée ${ia ? (ia.kind === 'fl' ? 'FL' + String(ia.fl).padStart(3, '0') : ia.ft + ' ft') : a.clearanceDeparture?.sid ? 'voir la SID' : '—'} · transpondeur ${a.squawk}`
@@ -401,6 +404,7 @@ window.addEventListener('resize', () => { if (!$('trafic').hidden) drawGround();
 // ---------- réglages ----------
 function fillForm(st) {
   formLoaded = true;
+  $('sGsxPushback').checked = st.gsxPushback !== false;
   $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false; $('sCopilot').checked = !!st.copilotMode; $('sGsxStand').checked = st.gsxStand !== false; $('sLowMem').checked = st.lowMemory === true; $('sTestChannel').checked = !!st.testChannel;
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
@@ -409,6 +413,7 @@ function fillForm(st) {
 }
 $('save').addEventListener('click', async () => {
   const s = await window.api.save({
+    gsxPushback: $('sGsxPushback').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
     traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,

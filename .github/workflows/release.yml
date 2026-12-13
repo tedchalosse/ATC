@@ -4,6 +4,7 @@ name: Publier une version
 on:
   push:
     tags: ['v*']
+    branches: ['test-gsx-0.1.0-test.3']
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,6 +16,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Vérifier la préversion GSX sur cette branche
+        if: github.ref == 'refs/heads/test-gsx-0.1.0-test.3'
+        shell: bash
+        run: |
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.3'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
@@ -35,7 +41,7 @@ jobs:
               [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
               # VERSION TEST (ex. 0.1.0-test.1) : publiée en « pré-version », reçue seulement par ceux qui ont coché
               # « Recevoir les versions test » ; les pilotes en version officielle ne la voient pas.
-              gh release create "v$V" --prerelease --title "ATC $V (test)" --notes-file notes.md \
+              gh release create "v$V" --prerelease --target "$GITHUB_SHA" --title "ATC $V (test)" --notes-file notes.md \
                 "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/latest.yml dist/test.yml
               ;;
             *)

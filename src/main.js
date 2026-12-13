@@ -19,12 +19,12 @@ const { Controller } = require('./controller');
 const { Voice, voiceFor } = require('./voice');
 const { Metar } = require('./metar');
 const { Liaison } = require('./liaison');
-const { GsxRemote } = require('./gsx');
+const { GsxRemote, bindPushback } = require('./gsx');
 const AIRLINES = require('./data/compagnies.json');
 
 const dataDir = () => app.getPath('userData');
 const DEFAULTS = {
-  simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, testChannel: /-/.test(require('../package.json').version),
+  simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
   community: '', openskyId: '', openskySecret: '', extraAirports: '', latTitles: { A320: '', B77W: '' }
@@ -46,6 +46,7 @@ function loadSettings() {
 function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); }
 
 let win = null;
+let pushStatus = '';
 let sim, engine, opensky, company, ctl, voice, liaison, gsx;
 const metar = new Metar();
 let models = new fsltl.Models([]);
@@ -233,6 +234,7 @@ function state() {
   const ai = lastTraffic.filter((f) => f.kind === 'ai');
   return {
     version: app.getVersion(),
+    gsxConnected: !!gsx?.connected, pushStatus: ctl?.phase === 'push' ? pushStatus : '',
     sim: { connected: !!(sim && sim.connected), user: u ? { lat: u.lat, lon: u.lon, ialt: u.ialt, gs: u.gs, onGround: u.onGround, wind: u.wind, simTime: u.simTime, hdg: u.hdg } : null },
     atc: ctl ? ctl.view() : null, planErr, copilote: !!(liaison && liaison.connected),
     route: ctl && ctl.plan ? (ctl.plan.fixes || []).map((f) => ({ ident: f.ident, lat: f.lat, lon: f.lon, stage: f.stage })) : [],
@@ -296,6 +298,8 @@ app.whenReady().then(async () => {
   // GSX : le poste donné par le sol à l'arrivée est préparé dans GSX
   gsx = new GsxRemote(log);
   gsx.start();
+  ctl.on('tx', () => { if (ctl.phase !== 'push') pushStatus = ''; });
+  bindPushback(ctl, sim, gsx, settings, text => { pushStatus = text; log('GSX : ' + text); push(); });
   ctl.on('stand', ({ stand }) => {
     if (!settings.gsxStand || !stand) return;
     gsx.selectStand(stand).then((r) => log(r.ok ? `GSX : poste ${stand} préparé (${r.how})` : `GSX : poste ${stand} non préparé — ${r.why}`)).catch((e) => log('GSX : ' + e.message));
@@ -347,7 +351,7 @@ app.whenReady().then(async () => {
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
-    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'testChannel']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
