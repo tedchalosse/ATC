@@ -16,6 +16,36 @@ function parseSteps(s) {
   return out;
 }
 
+function runway(value) {
+  const r = str(value).toUpperCase().replace(/^RW(?:Y)?\s*/, '');
+  return /^(?:0?[1-9]|[12]\d|3[0-6])[LRC]?$/.test(r) ? r.replace(/^(\d)(?=[LRC]?$)/, '0$1') : '';
+}
+function procedure(value) {
+  const id = str(value).toUpperCase().split('.')[0];
+  return /^(?!RWY?\d)[A-Z]{2,6}\d{1,2}[A-Z]?$/.test(id) ? id : '';
+}
+function departure(j) {
+  const g = j.general || {};
+  for (const raw of [g.sid, g.sid_ident, j.origin.sid, j.origin.sid_ident]) {
+    const id = procedure(raw);
+    if (id) return id;
+  }
+  for (const f of [].concat(j.navlog?.fix || []).filter(Boolean)) {
+    const stage = str(f.stage).toUpperCase();
+    if (/^(CRZ|DES|APP|ARR)$/.test(stage)) break;
+    if (['1','TRUE','Y'].includes(str(f.is_sid_star).toUpperCase()) && /^(CLB|DEP|CLIMB|TAKEOFF)$/.test(stage)) {
+      const id = procedure(f.via_airway);
+      if (id) return id;
+    }
+  }
+  // N’utiliser que le début de la route et un indicatif avec suffixe, jamais une voie aérienne en croisière.
+  const tokens = str(g.route).toUpperCase().split(/\s+/);
+  if (tokens[0]?.split('/')[0] === str(j.origin.icao_code).toUpperCase()) tokens.shift();
+  if (/^[NKM]\d{3,4}[FA]\d{3,4}$/.test(tokens[0])) tokens.shift();
+  const id = procedure(tokens[0]);
+  return /^[A-Z]{3,5}\d[A-Z]$/.test(id) ? id : '';
+}
+
 function parse(j) {
   if (!j || !j.origin || !j.destination) throw new Error('Plan SimBrief incomplet.');
   const g = j.general || {};
@@ -23,7 +53,6 @@ function parse(j) {
     ident: str(f.ident), type: str(f.type), stage: str(f.stage), via: str(f.via_airway), sidstar: str(f.is_sid_star) === '1',
     lat: num(f.pos_lat), lon: num(f.pos_long), alt: num(f.altitude_feet), dist: num(f.distance)
   })).filter((f) => f.ident && f.lat != null && f.lon != null);
-  const sidFix = fixes.find((f) => f.sidstar && f.stage === 'CLB');
   const starFix = [...fixes].reverse().find((f) => f.sidstar && f.stage === 'DES');
   const airline = str(g.icao_airline);
   const fltnum = str(g.flight_number);
@@ -34,10 +63,10 @@ function parse(j) {
   steps = steps.filter((s) => s.fl > initialFl);
   return {
     callsign, airline, flightNumber: fltnum,
-    origin: { icao: str(j.origin.icao_code), runway: str(j.origin.plan_rwy), name: str(j.origin.name), lat: num(j.origin.pos_lat), lon: num(j.origin.pos_long) },
+    origin: { icao: str(j.origin.icao_code), runway: runway(j.origin.plan_rwy), name: str(j.origin.name), lat: num(j.origin.pos_lat), lon: num(j.origin.pos_long) },
     dest: { icao: str(j.destination.icao_code), runway: str(j.destination.plan_rwy), name: str(j.destination.name), lat: num(j.destination.pos_lat), lon: num(j.destination.pos_long) },
     alternate: str(j.alternate && j.alternate.icao_code),
-    sid: sidFix ? sidFix.via : '', star: starFix ? starFix.via : '',
+    sid: departure(j), star: starFix ? starFix.via : '',
     initialFl, steps, route: str(g.route), aircraft: str(j.aircraft && j.aircraft.icaocode), fixes,
     cruiseKt: num(g.cruise_tas)
   };
@@ -53,4 +82,4 @@ async function fetchPlan(username, fetchFn) {
   return parse(await r.json());
 }
 
-module.exports = { parse, parseSteps, fetchPlan };
+module.exports = { parse, parseSteps, fetchPlan, runway, procedure };

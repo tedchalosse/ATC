@@ -5,6 +5,10 @@
 const { EventEmitter } = require('events');
 const geo = require('./geo');
 const P = require('./phrases');
+const { runway, procedure } = require('./simbrief');
+function speakSid(id, lang) {
+  return id.replace(/(\d+)([A-Z]?)$/, (_, n, l) => ' ' + P.digits(n, lang) + (l ? ' ' + ATIS.LETTERS[l.charCodeAt(0)-65] : ''));
+}
 const RW = require('./runways');
 const pilot = require('./pilot');
 const ATIS = require('./atis');
@@ -45,7 +49,7 @@ class Controller extends EventEmitter {
 
   reset() {
     for (const t of this.timers || []) clearTimeout(t); // réponses en attente du vol précédent : annulées
-    this.plan = null; this.dep = null; this.arr = null;
+    this.manualSid = null; this.clearanceDeparture = null; this.plan = null; this.dep = null; this.arr = null;
     this.centerCur = null; this.centerAt = 0;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
     clearTimeout(this.copilotTimer);
@@ -64,7 +68,7 @@ class Controller extends EventEmitter {
   setPlan(plan) {
     const keep = this.plan && plan && this.plan.callsign === plan.callsign && this.plan.origin.icao === plan.origin.icao && this.plan.dest.icao === plan.dest.icao;
     if (!keep) { this.reset(); this.plan = plan; this.squawk = squawkFor(plan.callsign + plan.origin.icao + plan.dest.icao); this.phase = 'gate'; }
-    else this.plan = plan;
+    else { this.manualSid = null; this.plan = plan; }
   }
   setAirports(dep, arr) { if (dep) this.dep = dep; if (arr) this.arr = arr; }
   // réseau de roulage lu dans le simulateur
@@ -208,6 +212,8 @@ class Controller extends EventEmitter {
   city(which) {
     const p = this.plan && (which === 'dest' ? this.plan.dest : this.plan.origin);
     const apt = which === 'dest' ? this.arr : this.dep;
+    const names = { LFPG: 'Paris Charles de Gaulle', LFPO: 'Paris Orly', EGLL: 'London Heathrow', EGKK: 'London Gatwick', KJFK: 'New York Kennedy', KLAX: 'Los Angeles', KSFO: 'San Francisco' };
+    if (p && names[p.icao]) return names[p.icao];
     const raw = (p && p.name) || (apt && apt.name) || (p && p.icao) || '';
     const w = String(raw).replace(/[-–/(),]/g, ' ').trim().split(/\s+/)[0] || '';
     return /^[A-Z0-9]{4}$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
@@ -280,6 +286,9 @@ class Controller extends EventEmitter {
   spoken(text, lang) {
     const cs = P.callsign(this.plan.callsign, lang);
     let t = String(text).split(cs.text).join(cs.say);
+    const id = this.clearanceDeparture?.sid;
+    if (id) t = t.split(id).join(speakSid(id, lang));
+    t = t.replace(/QNH (\d{3,4})/g, (_, q) => 'QNH ' + P.digits(q, lang));
     t = t.replace(/\b(\d{2}[LRC])\b/g, (m) => P.runway(m, lang).say);
     t = t.replace(/\b(niveau|flight level|FL) ?(\d{2,3})\b/gi, (m, w, n) => P.level(+n, lang).say);
     t = t.replace(/\b(transpondeur|squawk) (\d{4})\b/gi, (m, w, n) => w + ' ' + P.digits(n, lang));
@@ -302,7 +311,9 @@ class Controller extends EventEmitter {
         const L = this.flags.atisHeard && this.flags.atisHeard.dep;
         add('clearance', fr ? `${st}, ${cs}, à destination de ${this.plan.dest.icao}${L ? ', avec l’information ' + L : ''}, demandons la clearance` : `${st}, ${cs}, IFR to ${this.plan.dest.icao}${L ? ', with information ' + L : ''}, request clearance`); break;
       }
-      case 'cleared': add('pushback', fr ? `${st}, ${cs}, demandons repoussage et mise en route` : `${st}, ${cs}, request pushback and startup`);
+      case 'cleared':
+        if (this.station === 'clearance') add('clearance', fr ? `${cs}, demandons une nouvelle clairance` : `${cs}, request revised clearance`);
+        add('pushback', fr ? `${st}, ${cs}, demandons repoussage et mise en route` : `${st}, ${cs}, request pushback and startup`);
         add('taxi', fr ? `${st}, ${cs}, demandons le roulage` : `${st}, ${cs}, request taxi`); break;
       case 'push': add('taxi', fr ? `${st}, ${cs}, demandons le roulage` : `${st}, ${cs}, request taxi`); break;
       case 'taxi': case 'holding': add('ready', fr ? `${st}, ${cs}, point d’arrêt piste ${this.depRwy ? this.depRwy.name : ''}, prêt au départ` : `${st}, ${cs}, holding point runway ${this.depRwy ? this.depRwy.name : ''}, ready for departure`); break;
@@ -335,6 +346,7 @@ class Controller extends EventEmitter {
     const e = this.expect; if (!e) return '';
     const cs = P.callsign(this.plan.callsign, this.lang()).text;
     let t = e.msg.text.replace(new RegExp('^' + cs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ',\\s*'), '');
+    if (this.phase === 'cleared') t = t.replace(/^(?:negative, I say again:|négatif, je répète :)\s*/i, '').replace(/^information [^,]+,\s*/i, '');
     t = t.replace(/^(bonjour|hello),?\s*/i, '');
     return `${t.charAt(0).toUpperCase()}${t.slice(1).replace(/[.]$/, '')}, ${cs}`;
   }
@@ -347,8 +359,16 @@ class Controller extends EventEmitter {
     // collationnement attendu
     if (this.expect && (p.intent === 'readback' || p.intent === 'checkin' && !this.flags.needCheckin)) {
       const e = this.expect;
-      if (!pilot.readbackOk(p, e.required)) {
-        this.respond(() => this.say(this.station, this.stationAptKey || 'dep', [fr ? 'négatif, je répète :' : 'negative, I say again:', e.msg.text.split(', ').slice(1).join(', ')], e.required, e.then));
+      const issued = this.phase === 'cleared' && this.clearanceDeparture;
+      const compact = p.norm.replace(/\s/g, '');
+      const sid = issued && issued.sid;
+      const spoken = sid && pilot.wordsToDigits(pilot.norm(speakSid(sid, 'en'))).replace(/\s/g, '');
+      const wrongSid = sid && !compact.includes(sid.toLowerCase()) && !compact.includes(spoken);
+      const side = issued && issued.rwy.slice(2);
+      const variants = { L: ['l','left','gauche'], R: ['r','right','droite'], C: ['c','center','centre'] };
+      const wrongSide = side && !variants[side].some(s => compact.includes(issued.rwy.slice(0,2)+s));
+      if (wrongSid || wrongSide || !pilot.readbackOk(p, e.required)) {
+        this.respond(() => this.say(this.station, this.stationAptKey || 'dep', [fr ? 'négatif, je répète :' : 'negative, I say again:', { text: e.msg.text.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, ''), say: e.msg.say.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, '') }], e.required, e.then));
         return;
       }
       this.expect = null;
@@ -380,6 +400,22 @@ class Controller extends EventEmitter {
   }
   levelPart(c, lang) { return c.kind === 'fl' ? P.level(c.fl, lang) : P.altitude(c.ft, lang); }
 
+  departureInfo() {
+    const rwy = runway(this.depRwy?.name || this.plan?.origin.runway);
+    const manual = !!rwy && this.manualSid?.rwy === rwy;
+    const sid = manual ? this.manualSid.sid : (rwy && rwy === runway(this.plan?.origin.runway) ? procedure(this.plan?.sid) : '');
+    return { rwy, sid, manual };
+  }
+  setDepartureSid(value, expected) {
+    if (!this.plan || !this.phaseIs('gate','cleared')) return false;
+    this.runways();
+    const { rwy } = this.departureInfo();
+    const sid = procedure(value);
+    if (!rwy || rwy !== expected || typeof value !== 'string' || (value && (!sid || value.toUpperCase().trim() !== sid))) return false;
+    this.manualSid = sid ? { rwy, sid } : null;
+    return true;
+  }
+
   giveClearance() {
     if (!this.phaseIs('gate', 'cleared')) return;
     this.runways();
@@ -387,13 +423,18 @@ class Controller extends EventEmitter {
     const rwy = this.depRwy ? this.depRwy.name : this.plan.origin.runway;
     const c = this.initialClimb(); this.initialAlt = c; this.clearedFt = c.kind === 'fl' ? c.fl * 100 : c.ft;
     const dest = this.city('dest');
-    const sid = this.plan.sid && rwy === this.plan.origin.runway ? (fr ? `départ ${this.plan.sid}` : `${this.plan.sid} departure`) : (fr ? 'départ radar' : 'radar vectors departure');
+    this.clearanceDeparture = this.departureInfo();
+    const id = this.clearanceDeparture.sid;
+    const format = name => fr ? `départ ${name}` : `${name} departure`;
+    const sid = id ? { text: format(id), say: format(speakSid(id, lang)) } : (fr ? 'départ radar' : 'radar vectors departure');
+    const ukSid = !!id && this.plan.origin.icao === 'EGLL';
+    if (ukSid) { this.initialAlt = null; this.clearedFt = null; }
     const gnd = this.stationInfo('ground', 'dep');
     this.phase = 'cleared';
     const cur = this.atis('dep');
     const info = cur && this.atisAck.dep !== cur.letter ? this.atisPart('dep', lang) : [];
     this.say('clearance', 'dep', [...info, fr ? `autorisé ${dest}` : `cleared to ${dest}`, ',', sid, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang), ',',
-      fr ? 'montée initiale' : 'climb', this.levelPart(c, lang), ',', fr ? 'transpondeur' : 'squawk', P.squawk(this.squawk, lang)],
+      ...(ukSid ? [] : [fr ? 'montée initiale' : 'climb', this.levelPart(c, lang), ',']), fr ? 'transpondeur' : 'squawk', P.squawk(this.squawk, lang)],
     [rwy, this.squawk], () => this.say('clearance', 'dep', [fr ? 'collationnement correct' : 'readback correct', gnd.freq ? ',' : '',
       gnd.freq ? (fr ? 'rappelez prêt au repoussage sur' : 'call ready for pushback on') : '', gnd.freq ? P.freq(gnd.freq, lang) : '']) && this.handoff('ground', 'dep'));
   }
@@ -798,6 +839,7 @@ class Controller extends EventEmitter {
     return {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
       phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
+      departureInfo: this.departureInfo(), clearanceDeparture: this.clearanceDeparture,
       depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel, clearedFt: this.clearedFt, stepOffer: this.stepOffer(),
       taxi: this.taxiRoute && this.phaseIs('taxi', 'holding', 'push', 'landed', 'parking') ? this.taxiRoute : null,
       stepIdx: this.stepIdx, expect: !!this.expect, copilotMode: !!this.settings.copilotMode, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),

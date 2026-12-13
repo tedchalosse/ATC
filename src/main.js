@@ -303,6 +303,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('state', () => state());
   ipcMain.handle('load-plan', () => loadPlan());
+  ipcMain.handle('departure-sid', (_e, id, rwy) => { const ok = ctl.setDepartureSid(id, rwy); push(); return ok; });
   ipcMain.handle('say', (_e, text, intent, byVoice) => { const r = ctl.pilotSays(String(text || '').slice(0, 300), intent || null, !!byVoice); push(); return r; });
   ipcMain.handle('listen', async (_e, wav) => {
     try { return { text: await voice.listen(Buffer.from(wav), ctl.lang()) }; } catch (e) { return { error: String(e.message || e) }; }

@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   state: () => ipcRenderer.invoke('state'),
   loadPlan: () => ipcRenderer.invoke('load-plan'),
+  setSid: (id, rwy) => ipcRenderer.invoke('departure-sid', id, rwy),
   say: (text, intent, byVoice) => ipcRenderer.invoke('say', text, intent, !!byVoice),
   listen: (wav) => ipcRenderer.invoke('listen', wav),
   resync: () => ipcRenderer.invoke('resync'),

@@ -106,6 +106,16 @@ async function learnDone(p) {
 }
 
 // ---------- affichage ----------
+let sidKey = '';
+async function submitSid(reset) {
+  const value = reset ? '' : $('sidInput').value.trim().toUpperCase();
+  if (!reset && !value) { $('sidResult').textContent = 'Saisissez la SID ou choisissez Auto.'; return; }
+  const ok = await window.api.setSid(value, $('sidPanel').dataset.rwy);
+  $('sidResult').textContent = ok ? 'Choix enregistré. Demandez la clairance au Prévol.' : 'Vérifiez le code SID et la piste affichée.';
+  if (ok) $('sidInput').value = '';
+}
+$('sidSet').onclick = () => submitSid(false);
+$('sidReset').onclick = () => submitSid(true);
 function render(s) {
   S = s;
   const on = s.sim.connected;
@@ -123,6 +133,12 @@ function render(s) {
   $('atisArr').textContent = p ? 'Arrivée ' + p.dest.icao : 'Arrivée';
   $('planBox').innerHTML = p ? `<b>${esc(p.callsign)}</b> · ${esc(p.origin.icao)} → ${esc(p.dest.icao)}<br>${p.sid ? 'SID ' + esc(p.sid) + ' · ' : ''}${p.star ? 'STAR ' + esc(p.star) + ' · ' : ''}croisière FL${esc(p.initialFl)}` : 'Aucun plan chargé.';
 
+  const dep = a.departureInfo || {};
+  const key = [p?.callsign,p?.origin.icao,p?.dest.icao,dep.rwy].join('/');
+  if (key !== sidKey) { sidKey = key; $('sidInput').value = ''; $('sidResult').textContent = ''; }
+  $('sidPanel').hidden = !p || !dep.rwy || !['gate','cleared'].includes(a.phase);
+  $('sidPanel').dataset.rwy = dep.rwy || '';
+  $('sidInfo').textContent = 'Piste ' + dep.rwy + ' · ' + (dep.sid ? 'SID ' + dep.sid + (dep.manual ? ' (manuelle)' : ' (SimBrief)') : 'Départ radar. Saisissez la SID vérifiée dans le FMS pour cette piste.');
   const st = a.station;
   $('fMhz').textContent = st && st.freq ? Number(st.freq).toFixed(3) : '---.---';
   $('fName').textContent = st ? st.name : '—';
@@ -138,7 +154,7 @@ function render(s) {
 
   const ia = a.initialAlt;
   $('clr').textContent = a.squawk && a.phase !== 'gate' && a.phase !== 'noplan'
-    ? `${p.callsign} autorisé ${p.dest.icao} · ${p.sid || 'départ radar'} · piste ${a.depRwy || '—'} · montée ${ia ? (ia.kind === 'fl' ? 'FL' + String(ia.fl).padStart(3, '0') : ia.ft + ' ft') : '—'} · transpondeur ${a.squawk}`
+    ? `${p.callsign} autorisé ${p.dest.icao} · ${a.clearanceDeparture?.sid || 'départ radar'} · piste ${a.clearanceDeparture?.rwy || a.depRwy || '—'} · montée ${ia ? (ia.kind === 'fl' ? 'FL' + String(ia.fl).padStart(3, '0') : ia.ft + ' ft') : a.clearanceDeparture?.sid ? 'voir la SID' : '—'} · transpondeur ${a.squawk}`
     : 'Demandez votre clearance au Prévol.';
   $('kDep').textContent = a.depRwy || '—'; $('kArr').textContent = a.arrRwy || '—';
   $('kSq').textContent = a.phase !== 'gate' && a.squawk ? a.squawk : '—'; $('kLvl').textContent = a.clearedLevel ? 'FL' + a.clearedLevel : '—';
