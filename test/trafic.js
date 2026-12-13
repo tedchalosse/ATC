@@ -200,6 +200,15 @@ const T0 = Date.UTC(2026, 11, 11, 0, 0); // vendredi 11 déc. 2026, 00:00 UTC
     assert.strictEqual(sim.removed.length, 1, 'retiré à la fin de l’escale');
   });
 
+  await test('nuit : l’avion du premier vol du matin dort à la porte', () => {
+    const dep = Date.UTC(2026, 11, 13, 6, 30); // 6 h 30 à Londres
+    const f = { dep, arr: dep + 3600000 };
+    assert.strictEqual(schedule.phase(f, dep - 8 * 3600000, -0.46), 'parking', '22 h 30 la veille : déjà garé');
+    assert.strictEqual(schedule.phase(f, dep - 11 * 3600000, -0.46), 'programme');
+    const day = { dep: Date.UTC(2026, 11, 13, 14, 0), arr: Date.UTC(2026, 11, 13, 15, 0) };
+    assert.strictEqual(schedule.phase(day, day.dep - 3 * 3600000, -0.46), 'programme', 'vol de l’après-midi : seulement 1 h 30 avant');
+  });
+
   await test('modèles : jamais la livrée d’une autre compagnie pour remplacer un modèle absent', () => {
     const { Models } = require('../src/fsltl');
     const m = new Models([{ prefix: 'LAT', type: 'A320', models: ['LAT-A320'] }, { prefix: '', type: 'A320', models: ['GEN-A320'] }, { prefix: 'VLG', type: 'A320', models: ['VLG-A320'] }]);

@@ -68,7 +68,7 @@ class Engine {
 
   // Où se trouve le vol d'après son horaire ? (position estimée, utile pour savoir s'il est près du pilote)
   where(f, now) {
-    const ph = phase(f, now);
+    const ph = phase(f, now, this.airports[f.from] && this.airports[f.from].lon);
     const A = this.airport(f.from), B = this.airport(f.to);
     if (ph === 'parking' || ph === 'embarquement') return A ? { ph, pos: A } : { ph, pos: null };
     if (ph === 'vol') return A && B ? { ph, pos: geo.along(A, B, progress(f, now)) } : { ph, pos: null };
@@ -216,7 +216,7 @@ class Engine {
     const out = [];
     for (const f of this.flights) {
       if (!this.kept(f)) continue;
-      const ph = phase(f, now);
+      const ph = phase(f, now, this.airports[f.from] && this.airports[f.from].lon);
       if (ph === 'programme' && f.dep - now > 6 * 3600000) continue; // on montre les 6 prochaines heures
       if (ph === 'termine') continue;
       const st = this.state.get(f.id);

@@ -52,8 +52,16 @@ function latFlights(program, now) {
 const PARK_BEFORE = 90 * 60000;   // l'avion apparaît à la porte 1 h 30 avant le départ (temps d'escale réel)
 const PUSH_BEFORE = 8 * 60000;    // le plan de vol est donné 8 min avant : repoussage puis roulage
 const STAY_AFTER = 40 * 60000;    // reste à la porte environ 40 min après l'heure d'arrivée
-function phase(f, now) {
-  if (now < f.dep - PARK_BEFORE) return 'programme';
+// lonFrom : longitude de l'aéroport de départ (heure locale approchée) — pour les avions qui passent la nuit au parking :
+// un vol qui part le matin (4 h 30 à 10 h locales) a son avion à la porte depuis la veille au soir (10 h avant).
+function phase(f, now, lonFrom) {
+  if (now < f.dep - PARK_BEFORE) {
+    if (Number.isFinite(lonFrom)) {
+      const localMin = (((f.dep / 60000 + lonFrom * 4) % 1440) + 1440) % 1440;
+      if (localMin >= 270 && localMin < 600 && now >= f.dep - 10 * 3600000) return 'parking';
+    }
+    return 'programme';
+  }
   if (now < f.dep - PUSH_BEFORE) return 'parking';
   if (now < f.dep) return 'embarquement';
   if (now < f.arr) return 'vol';
