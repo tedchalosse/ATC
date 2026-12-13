@@ -1,6 +1,6 @@
 [
   {
-    "version": "0.1.0",
+    "version": "0.1.0-test.1",
     "added": [
       "Contrôle de la porte à la porte d'après votre plan SimBrief : Prévol, Sol, Tour, Départ, Contrôle, Approche, Tour, Sol",
       "Clearance, repoussage, roulage, décollage, montée, paliers SimBrief, descente, approche, atterrissage, remise de gaz",
@@ -42,6 +42,7 @@
       "Noms des postes à l'étranger : « Heathrow Approach » au lieu de « Heathrow Director Approach »",
       "Pistes comme au vrai : une piste pour décoller et une pour atterrir sur les aéroports à pistes parallèles ; règles réelles pour Heathrow (échange des pistes à 15 h), Charles de Gaulle, Francfort et Madrid ; la piste SimBrief est gardée quand elle respecte ces règles",
       "Trafic de nuit : les avions des premiers vols du matin passent la nuit garés à leur porte (dès 10 h avant le départ), comme dans les vrais aéroports",
+      "Mises à jour en version test : réglage « Recevoir les versions test » (les pilotes en version officielle ne les reçoivent pas)",
       "Pause réaliste sur la fréquence : un pilote laisse une à deux secondes avant de répondre au contrôleur, et le contrôleur avant de répondre au pilote",
       "Le QNH de l'arrivée est transmis au logiciel Copilote",
       "Option « Économiser la mémoire » (sans accélération graphique) dans les Réglages"

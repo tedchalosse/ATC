@@ -24,7 +24,7 @@ const AIRLINES = require('./data/compagnies.json');
 
 const dataDir = () => app.getPath('userData');
 const DEFAULTS = {
-  simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true,
+  simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, testChannel: /-/.test(require('../package.json').version),
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
   community: '', openskyId: '', openskySecret: '', extraAirports: '', latTitles: { A320: '', B77W: '' }
@@ -346,7 +346,7 @@ app.whenReady().then(async () => {
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
-    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
@@ -380,6 +380,10 @@ app.whenReady().then(async () => {
     try {
       const { autoUpdater } = require('electron-updater');
       autoUpdater.on('update-downloaded', (i) => send('update', { version: i.version }));
+      // versions test : reçues seulement si « Recevoir les versions test » est coché (les autres pilotes ne les voient pas)
+      const channel = () => { autoUpdater.allowPrerelease = !!settings.testChannel; autoUpdater.channel = settings.testChannel ? 'test' : 'latest'; autoUpdater.allowDowngrade = false; };
+      channel();
+      setInterval(channel, 60000);
       autoUpdater.checkForUpdates().catch(() => {});
       setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 4 * 3600000);
       ipcMain.handle('install-update', () => autoUpdater.quitAndInstall());
