@@ -350,6 +350,47 @@ const OFP = {
     assert.strictEqual(c.clearedFt, 37000);
   });
 
+  await test('LFBD : transfert et premier contact avec Aquitaine Approche', async () => {
+    const c = new Controller({ delay: 0, copilotDelay: 0, speechMsPerChar: 0, settings: { copilotMode: true } });
+    const lfbd = { icao: 'LFBD', name: 'Bordeaux Mérignac', lat: 44.8283, lon: -0.7156, runways: [], freqs: [
+      { type: 'tower', mhz: 118.305, name: 'MERIGNAC TOUR' },
+      { type: 'approach', mhz: 121.205, name: 'MÉRIGNAC APPROCHE' },
+      { type: 'approach', mhz: 129.880, name: 'BORDEAUX APPROACH' }
+    ] };
+    const plan = simbrief.parse(OFP);
+    plan.dest = { icao: 'LFBD', runway: '23', lat: lfbd.lat, lon: lfbd.lon };
+    c.setPlan(plan);
+    c.setAirports(LFPG, lfbd);
+    assert.strictEqual(c.stationInfo('tower', 'arr').name, 'Merignac Tour');
+    assert.strictEqual(c.stationInfo('approach', 'arr').name, 'Aquitaine Approche');
+
+    c.phase = 'descent'; c.station = 'center'; c.centerCur = 'Bordeaux';
+    const out = [];
+    c.on('tx', m => out.push(m));
+    c.tick({ lat: 45.36, lon: -0.70, ialt: 10000, agl: 9800, onGround: false, gs: 250 }, []);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.match(out[0].text, /contactez Aquitaine Approche 129\.88/);
+    const checkin = out.find(m => m.byCopilot && /bonjour/.test(m.text));
+    assert.strictEqual(checkin.station, 'Aquitaine Approche');
+    assert.strictEqual(checkin.freq, 129.880);
+    assert.strictEqual(c.phase, 'approach');
+
+    lfbd.freqs.pop();
+    for (const [mhz, name, expected] of [
+      [119.275, '', 'Aquitaine Approche'], [129.875, '', 'Aquitaine Approche'],
+      [121.200, '', 'Mérignac Approche'], [121.205, 'BORDEAUX APP', 'Mérignac Approche'],
+      [120.0, 'AQUITAINE APPROACH', 'Aquitaine Approche'], [120.0, 'APPROACH', 'Merignac Approche']
+    ]) {
+      lfbd.freqs[1] = { type: 'approach', mhz, name };
+      const station = c.stationInfo('approach', 'arr');
+      assert.strictEqual(station.name, expected);
+      assert.strictEqual(station.freq, mhz);
+    }
+    c.setSettings({ lang: 'en' });
+    lfbd.freqs[1] = { type: 'approach', mhz: 119.275, name: '' };
+    assert.strictEqual(c.stationInfo('approach', 'arr').name, 'Aquitaine Approach');
+  });
+
   await test('liaison copilote : état et demande de palier', async () => {
     const http = require('http');
     const { Liaison, PORT } = require('../src/liaison');

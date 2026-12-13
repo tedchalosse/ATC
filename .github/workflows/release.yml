@@ -1,8 +1,8 @@
-# Préversion limitée à la branche de test de la carte.
+# Préversion limitée à la branche de test Aquitaine.
 name: Publier une version
 on:
   push:
-    branches: ['test-carte-0.1.0-test.12']
+    branches: ['test-aquitaine-0.1.0-test.13']
 permissions:
   contents: write
 jobs:
@@ -13,11 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Vérifier la préversion carte sur cette branche
-        if: github.ref == 'refs/heads/test-carte-0.1.0-test.12'
+      - name: Vérifier la préversion Aquitaine sur cette branche
+        if: github.ref == 'refs/heads/test-aquitaine-0.1.0-test.13'
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = '0.1.0-test.12'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.13'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests

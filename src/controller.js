@@ -39,6 +39,12 @@ function squawkFor(seed) {
   }
 }
 
+// SIA AIP France AD 2 LFBD.18. MSFS peut fournir les anciens canaux 129.875 et 121.200.
+const LFBD_APPROACH_NAMES = new Map([
+  [119.275, 'Aquitaine'], [126.730, 'Aquitaine'], [129.875, 'Aquitaine'], [129.880, 'Aquitaine'],
+  [121.200, 'Mérignac'], [121.205, 'Mérignac']
+]);
+
 class Controller extends EventEmitter {
   constructor(opts) {
     super();
@@ -108,6 +114,13 @@ class Controller extends EventEmitter {
   aptFor(which) { return which === 'arr' ? this.arr : this.dep; }
   freqOf(apt, role) {
     if (!apt || !apt.freqs) return null;
+    // À LFBD, Aquitaine assure l’approche principale ; Mérignac intervient sur instruction.
+    if (role === 'approach' && apt.icao === 'LFBD') {
+      const primary = apt.freqs.find(f => f.type === 'approach' && (f.mhz === 119.275 || f.mhz === 129.880 || f.mhz === 129.875));
+      if (primary) return primary;
+      const aquitaine = apt.freqs.find(f => f.type === 'approach' && (LFBD_APPROACH_NAMES.get(f.mhz) === 'Aquitaine' || P.stationBase(f.name) === 'Aquitaine'));
+      if (aquitaine) return aquitaine;
+    }
     const order = { clearance: ['clearance', 'ground', 'tower'], ground: ['ground', 'tower'], tower: ['tower', 'ctaf', 'unicom'],
       departure: ['departure', 'approach'], approach: ['approach', 'departure'] }[role] || [role];
     for (const t of order) { const f = apt.freqs.find((x) => x.type === t); if (f) return f; }
@@ -154,7 +167,12 @@ class Controller extends EventEmitter {
       return { role, apt: null, base: n, name: n ? (/Oceanic|Radio|Radar|Control|Contrôle|OAC/i.test(callSign) ? callSign : P.station(callSign, 'center', lang)) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq, lang };
     }
     const f = this.freqOf(apt, role);
-    return { role, apt: apt && apt.icao, name: P.station(this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
+    let approachBase = '';
+    if (role === 'approach' && f?.type === 'approach') {
+      const published = apt.icao === 'LFBD' ? LFBD_APPROACH_NAMES.get(f.mhz) : null;
+      approachBase = published || P.stationBase(f.name);
+    }
+    return { role, apt: apt && apt.icao, name: P.station(approachBase || this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
   }
   current(pos) { return this.stationInfo(this.station, this.stationAptKey || 'dep', this.station === 'center' && this.centerCur ? null : pos); }
 
