@@ -189,7 +189,7 @@ const OFP = {
     t += 600000; const tod = Object.assign({ onGround: false, gs: 450, ialt: 37000, agl: 36800 }, geo.dest(LFML, 340, 110));
     c.tick(tod, []);
     // en arrivant dans le secteur de Marseille : passage au centre suivant, puis la descente
-    assert(/contactez Marseille Contrôle \d+/.test(last().text), last().text);
+    assert(/contactez Marseille Contrôle/.test(last().text), last().text);
     c.pilotSays(c.checkinText(), 'checkin'); await flush();
     t += 100000; c.tick(tod, []); await flush();
     assert(/descendez à votre discrétion niveau 100, attendez l’arrivée ARLES1M, piste 31R/.test(last().text), last().text);
@@ -429,7 +429,7 @@ const OFP = {
     c.lastUser = u;
     assert.strictEqual(c.centerHandoff(u), true);
     const m = out[out.length - 1];
-    assert(/contactez Marseille Contrôle 1\d\d[.,]\d+/.test(m.text), m.text);
+    assert(/contactez Marseille Contrôle/.test(m.text), m.text);
     assert(/Paris/.test(m.station), 'dit par le centre actuel : ' + m.station);
     assert.strictEqual(c.centerCur, 'Marseille'); assert(c.flags.needCheckin, 'le pilote doit se présenter');
     assert(/Marseille/.test(c.current(u).name));

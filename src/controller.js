@@ -5,6 +5,7 @@
 const { EventEmitter } = require('events');
 const geo = require('./geo');
 const P = require('./phrases');
+const fir = require('./fir');
 const { runway, procedure } = require('./simbrief');
 function speakSid(id, lang) {
   return id.replace(/(\d+)([A-Z]?)$/, (_, n, l) => ' ' + P.digits(n, lang) + (l ? ' ' + ATIS.LETTERS[l.charCodeAt(0)-65] : ''));
@@ -52,7 +53,7 @@ class Controller extends EventEmitter {
   reset() {
     for (const t of this.timers || []) clearTimeout(t); // réponses en attente du vol précédent : annulées
     this.manualSid = null; this.clearanceDeparture = null; this.plan = null; this.dep = null; this.arr = null;
-    this.centerCur = null; this.centerAt = 0;
+    this.centerCur = null; this.centerChannel = null; this.centerAt = 0;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
     clearTimeout(this.copilotTimer);
     this.depRwy = null; this.arrRwy = null; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
@@ -117,6 +118,9 @@ class Controller extends EventEmitter {
     return P.stationBase((f && f.name) || apt.name || apt.icao) || apt.icao;
   }
   centerName(pos) {
+    const known = fir.centerAt(pos);
+    if (known) return known;
+    if (this.centerCur) return this.centerCur;
     const icao = (this.plan && (pos && this.arr && geo.nm(pos, this.arr) < geo.nm(pos, this.dep || this.arr) ? this.plan.dest.icao : this.plan.origin.icao)) || '';
     if (/^LF/.test(icao) && pos) {
       const list = ACC_FR.map(([n, la, lo]) => ({ n, d: geo.nm(pos, { lat: la, lon: lo }) })).sort((a, b) => a.d - b.d);
@@ -129,17 +133,13 @@ class Controller extends EventEmitter {
   }
   // un aéroport du pays d'un centre (pour savoir quelle langue il parle)
   centerIcao(name) {
+    const id = fir.centerId(name);
+    if (id) return id;
     if (ACC_FR.some(([n]) => n === name)) return 'LFFF';
     const p = this.plan;
     for (const icao of p ? [p.dest.icao, p.origin.icao] : []) if (ACC[String(icao).slice(0, 2)] === name) return icao;
     const pre = Object.keys(ACC).find((k) => ACC[k] === name);
     return pre ? pre + 'XX' : undefined;
-  }
-  // fréquence d'un centre de contrôle (fixe pour un nom donné)
-  centerFreq(name) {
-    const F = [125.855, 127.3, 128.105, 130.18, 132.23, 133.33, 134.58, 135.505, 126.605, 124.85, 131.155, 129.355];
-    let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-    return F[h % F.length];
   }
   stationInfo(role, aptKey, pos) {
     const apt = this.aptFor(aptKey);
@@ -148,7 +148,7 @@ class Controller extends EventEmitter {
       const n = pos ? this.centerName(pos) : this.centerCur || this.centerName(this.lastUser);
       // langue du centre : celle de son pays (London Control en anglais, Paris Contrôle en français)
       const lang = this.lang(this.centerIcao(n));
-      return { role, apt: null, base: n, name: n ? P.station(n, 'center', lang) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq: n ? this.centerFreq(n) : null, lang };
+      return { role, apt: null, base: n, name: n ? (/Oceanic|Radio|Radar|Control|Contrôle|OAC/i.test(n) ? n : P.station(n, 'center', lang)) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq: pos ? fir.frequency(n,pos) : this.centerChannel, lang };
     }
     const f = this.freqOf(apt, role);
     return { role, apt: apt && apt.icao, name: P.station(this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
@@ -212,11 +212,11 @@ class Controller extends EventEmitter {
     if (this.station !== 'center' || !this.centerCur || this.expect || this.flags.needCheckin) return false;
     if (this.now() - (this.centerAt || 0) < 90000) return false;
     const next = this.stationInfo('center', null, user);
-    if (!next.base || next.base === this.centerCur) return false;
+    if (!next.base || (next.base === this.centerCur && (!next.freq || next.freq === this.centerChannel))) return false;
     const cur = this.current();
     const fr = cur.lang === 'fr';
-    this.say('center', null, [fr ? `contactez ${next.name}` : `contact ${next.name}`, next.freq ? P.freq(next.freq, next.lang) : '', ',', fr ? 'au revoir' : 'good day']);
-    this.centerCur = next.base; this.centerAt = this.now();
+    this.say('center', null, [fr ? `contactez ${next.name}` : `contact ${next.name}`, next.freq ? P.freq(next.freq, fr ? 'fr' : 'en') : '', ',', fr ? 'au revoir' : 'good day']);
+    this.centerCur = next.base; this.centerChannel = next.freq; this.centerAt = this.now();
     this.handoff('center', null);
     return true;
   }
@@ -760,7 +760,7 @@ class Controller extends EventEmitter {
           const c = this.stationInfo('center', null, user);
           this.say(this.station, 'dep', [fr ? `contactez ${c.name}` : `contact ${c.name}`, c.freq ? P.freq(c.freq, c.lang) : '', ',', fr ? 'au revoir' : 'good day']);
           this.handoff('center', null);
-          this.centerCur = c.base; this.centerAt = this.now();
+          this.centerCur = c.base; this.centerChannel = c.freq; this.centerAt = this.now();
         }
         this.centerHandoff(user);
         break;
@@ -778,6 +778,7 @@ class Controller extends EventEmitter {
         break;
       }
       case 'descent':
+        if (dArr >= 45 && user.ialt >= 11000 && this.centerHandoff(user)) break;
         if (!this.expect && (dArr < 45 || user.ialt < 11000) && this.station !== 'approach') {
           const a = this.stationInfo('approach', 'arr');
           this.say(this.station, this.stationAptKey, [a.lang === 'fr' ? 'contactez' : 'contact', a.name, a.freq ? P.freq(a.freq, a.lang) : '']);
@@ -836,7 +837,7 @@ class Controller extends EventEmitter {
     this.expect = null; this.flags.needCheckin = true;
     if (dArr < 40) { this.phase = 'descent'; this.flags.descentGiven = true; this.station = 'approach'; this.stationAptKey = 'arr'; }
     else if (dDep < 30 && user.ialt < 10000) { this.phase = 'departure'; this.station = 'departure'; this.stationAptKey = 'dep'; }
-    else { this.phase = 'climb'; this.station = 'center'; this.stationAptKey = null; this.centerCur = this.centerName(user); this.centerAt = this.now(); }
+    else { this.phase = 'climb'; this.station = 'center'; this.stationAptKey = null; this.centerCur = this.centerName(user); this.centerChannel = fir.frequency(this.centerCur,user); this.centerAt = this.now(); }
   }
 
   // ---------- les autres avions sur la fréquence ----------

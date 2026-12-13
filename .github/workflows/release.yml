@@ -1,8 +1,8 @@
-# Préversion limitée à la branche de test OpenSky.
+# Préversion limitée à la branche de test des centres en route.
 name: Publier une version
 on:
   push:
-    branches: ['test-opensky-0.1.0-test.7']
+    branches: ['test-fir-0.1.0-test.8']
 permissions:
   contents: write
 jobs:
@@ -13,11 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Vérifier la préversion OpenSky sur cette branche
-        if: github.ref == 'refs/heads/test-opensky-0.1.0-test.7'
+      - name: Vérifier la préversion des centres en route sur cette branche
+        if: github.ref == 'refs/heads/test-fir-0.1.0-test.8'
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = '0.1.0-test.7'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.8'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests

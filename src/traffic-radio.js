@@ -42,8 +42,8 @@ function exchange(c, user, traffic, now) {
     const control = (...words) => c.tx('atc-ai', station, P.join([cs, ',', ...words]), { to: a.callsign });
     const request = (...words) => pilot(station.name, ',', cs, ',', ...words);
     const transfer = next => {
-      if (!next?.freq || next.freq === station.freq || next.name === station.name) return false;
-      const freq = P.freq(next.freq, lang);
+      if (!next?.name || (next.freq === station.freq && next.name === station.name)) return false;
+      const freq = next.freq ? P.freq(next.freq, lang) : '';
       control(fr ? 'contactez' : 'contact', next.name, freq);
       pilot(next.name, freq, ',', cs);
       return true;
