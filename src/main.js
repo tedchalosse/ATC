@@ -230,12 +230,15 @@ function state() {
   return {
     version: app.getVersion(),
     gsxConnected: !!gsx?.connected, pushStatus: ctl?.phase === 'push' ? pushStatus : '',
-    sim: { connected: !!(sim && sim.connected), user: u ? { lat: u.lat, lon: u.lon, ialt: u.ialt, gs: u.gs, onGround: u.onGround, wind: u.wind, simTime: u.simTime, hdg: u.hdg } : null },
+    sim: { connected: !!(sim && sim.connected), user: u ? { lat: u.lat, lon: u.lon, ialt: u.ialt, gs: u.gs, onGround: u.onGround, wind: u.wind, simTime: u.simTime, hdg: u.hdg, magHdg: u.magHdg } : null },
     mapAvailable: !!ctl?.currentMap(), atc: ctl ? ctl.view() : null, planErr, copilote: !!(liaison && liaison.connected),
     route: ctl && ctl.plan ? (ctl.plan.fixes || []).map((f) => ({ ident: f.ident, lat: f.lat, lon: f.lon, stage: f.stage })) : [],
     tod: ctl && ctl.plan ? topOfDescent(ctl.plan) : null,
     planApts: ctl && ctl.plan ? { dep: ctl.plan.origin, arr: ctl.plan.dest } : null,
     airports: ctl ? { dep: ctl.dep && { icao: ctl.dep.icao, name: ctl.dep.name, lat: ctl.dep.lat, lon: ctl.dep.lon, runways: ctl.dep.runways }, arr: ctl.arr && { icao: ctl.arr.icao, name: ctl.arr.name, lat: ctl.arr.lat, lon: ctl.arr.lon, runways: ctl.arr.runways } } : {},
+    mapAirports: Object.fromEntries([ctl?.plan?.origin.icao, ctl?.plan?.dest.icao].filter(Boolean).map(icao => [
+      icao, ctl.taxiNets.has(icao) ? 'ready' : taxiFailed.has(icao) && !taxiLoading.has(icao) ? 'missing' : 'loading'
+    ])),
     voice: { ready: voice && voice.ready, error: voice ? voice.error : '' },
     traffic: {
       enabled: settings.traffic, program: program.source, othersOn: settings.others, schedule: {base:initialSchedules.length, imported:importedSchedules.length,
@@ -318,6 +321,10 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('state', () => state());
+  ipcMain.handle('airport-map', (_e, icao) => {
+    if (!ctl.plan || ![ctl.plan.origin.icao, ctl.plan.dest.icao].includes(icao)) return null;
+    return ctl.taxiNets.get(icao)?.mapGeometry() || null;
+  });
   ipcMain.handle('load-plan', () => loadPlan());
   ipcMain.handle('departure-sid', (_e, id, rwy) => { const ok = ctl.setDepartureSid(id, rwy); push(); return ok; });
   ipcMain.handle('say', (_e, text, intent, byVoice) => { const r = ctl.pilotSays(String(text || '').slice(0, 300), intent || null, !!byVoice); push(); return r; });

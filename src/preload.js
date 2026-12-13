@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   state: () => ipcRenderer.invoke('state'),
+  airportMap: icao => ipcRenderer.invoke('airport-map', icao),
   loadPlan: () => ipcRenderer.invoke('load-plan'),
   resendMap: () => ipcRenderer.invoke('map-resend'),
   setSid: (id, rwy) => ipcRenderer.invoke('departure-sid', id, rwy),

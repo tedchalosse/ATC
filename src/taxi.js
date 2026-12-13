@@ -72,6 +72,20 @@ class TaxiNet {
 
   get ok() { return this.adj.size > 10; }
 
+  mapGeometry() {
+    const paths = [];
+    for (const [id, links] of this.adj) {
+      for (const { to, e } of links) {
+        if (id >= to || e.type === PATH_RUNWAY) continue;
+        const a = this.node.get(id), b = this.node.get(to);
+        paths.push({ a: { lat: a.lat, lon: a.lon }, b: { lat: b.lat, lon: b.lon },
+          name: e.name, parking: e.type === PATH_PARKING });
+      }
+    }
+    const stands = this.parkings.map(p => ({ lat: p.lat, lon: p.lon, name: standName(p), radius: p.radius }));
+    return { paths, stands };
+  }
+
   nearest(pos, filter) {
     let best = null, bd = Infinity;
     for (const n of this.node.values()) {
