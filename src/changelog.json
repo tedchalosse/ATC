@@ -1,4 +1,5 @@
 [
+  {"version": "0.1.0-test.6", "date": "2026-12-13", "added": ["Volume de sortie de 0 à 100 % et bouton muet dans la barre des onglets. Le réglage est mémorisé sur ce PC."], "removed": [], "fixed": []},
   {"version":"0.1.0-test.5","added":["Surveillance du roulage au départ et à l’arrivée avec consignes de maintien et de reprise.","Détection des obstacles à l’arrêt et du déplacement réel en repoussage.","Échanges simulés avec les avions IA suivis sur les fréquences de clairance, départ, centre, approche et sol à l’arrivée.","Cadence selon le trafic, priorité aux communications de votre vol et journal des échanges IA."],"fixed":[],"removed":[]},
   {"version":"0.1.0-test.4","added":["Renvoyer la carte au tracker depuis le panneau de clairance."],"fixed":["Transmission du repoussage et du roulage à Max.","Départs IA proches retardés et retrait des IA injectées en conflit imminent au sol."],"removed":[]},
   {"version":"0.1.0-test.3","added":["Repoussage GSX sur accord du sol, état de la connexion et option dans les réglages."],"fixed":[],"removed":[]},

@@ -30,7 +30,7 @@ window.Radio = (() => {
     const src = c.createBufferSource(); src.buffer = noiseBuffer(c, 0.035);
     const g = c.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
     const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800;
-    src.connect(bp).connect(g).connect(c.destination); src.start(t);
+    src.connect(bp).connect(g).connect(window.OutputVolume.output(c)); src.start(t);
   }
   function curve(amount) {
     const n = 1024, k = amount, out = new Float32Array(n);
@@ -44,17 +44,17 @@ window.Radio = (() => {
     const buf = await c.decodeAudioData(bytes.buffer.slice(0));
     const t0 = c.currentTime + 0.05;
     const src = c.createBufferSource(); src.buffer = buf;
-    if (!effect) { src.connect(c.destination); src.start(t0); return new Promise((r) => { src.onended = r; }); }
+    if (!effect) { src.connect(window.OutputVolume.output(c)); src.start(t0); return new Promise((r) => { src.onended = r; }); }
     const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 380;
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3000;
     const sh = c.createWaveShaper(); sh.curve = curve(item.kind === 'ai' ? 14 : 8);
     const out = c.createGain(); out.gain.value = item.kind === 'ai' ? 0.55 : 0.75;
-    src.connect(hp).connect(lp).connect(sh).connect(out).connect(c.destination);
+    src.connect(hp).connect(lp).connect(sh).connect(out).connect(window.OutputVolume.output(c));
     // souffle radio pendant le message
     const n = c.createBufferSource(); n.buffer = noiseBuffer(c, buf.duration + 0.25);
     const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 2200; nf.Q.value = 0.6;
     const ng = c.createGain(); ng.gain.value = item.kind === 'ai' ? 0.05 : 0.03;
-    n.connect(nf).connect(ng).connect(c.destination);
+    n.connect(nf).connect(ng).connect(window.OutputVolume.output(c));
     click(c, t0 - 0.03, 0.25); n.start(t0); src.start(t0 + 0.08);
     click(c, t0 + 0.1 + buf.duration, 0.3);
     return new Promise((r) => { src.onended = () => { try { n.stop(); } catch (e) { /* rien */ } setTimeout(r, 350); }; });
@@ -125,7 +125,7 @@ window.Radio = (() => {
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200;
     atisGain = c.createGain(); atisGain.gain.value = 0.55;
     atisSrc.connect(effect ? hp : atisGain); if (effect) hp.connect(lp).connect(atisGain);
-    atisGain.connect(c.destination);
+    atisGain.connect(window.OutputVolume.output(c));
     atisSrc.onended = () => { if (onEnd) onEnd(); };
     atisSrc.start();
   }
