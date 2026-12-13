@@ -1,7 +1,7 @@
 'use strict';
 // Horaires réels des autres compagnies, à partir de l'historique gratuit d'OpenSky Network.
 // On prend les vrais vols du même jour la semaine dernière (les compagnies refont presque le même programme
-// chaque semaine) et on les rejoue à la même heure aujourd'hui. Aucune position en direct n'est utilisée.
+// chaque semaine) et on les rejoue à la même heure aujourd'hui. Les positions en vol passent séparément par states().
 const fs = require('fs');
 const path = require('path');
 const { splitCallsign, DAY, dayStart } = require('./schedule');
@@ -64,7 +64,7 @@ class OpenSky {
   async auth() {
     if (this.token && Date.now() < this.tokenUntil) return this.token;
     const body = new URLSearchParams({ grant_type: 'client_credentials', client_id: this.creds.id, client_secret: this.creds.secret });
-    const r = await this.fetch(AUTH, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    const r = await this.fetch(AUTH, { signal: AbortSignal.timeout(12000), method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
     if (!r.ok) throw new Error(r.status === 401 || r.status === 400 ? 'Identifiants OpenSky refusés : vérifie le client_id et le client_secret.' : 'Connexion à OpenSky impossible (' + r.status + ').');
     const j = await r.json();
     this.token = j.access_token;
@@ -80,6 +80,23 @@ class OpenSky {
     if (!r.ok) throw new Error('OpenSky a répondu ' + r.status + '.');
     const t = await r.text();
     return t ? JSON.parse(t) : [];
+  }
+
+  async states(query) {
+    const r = await this.fetch(API + '/states/all?' + query, {
+      headers: { Authorization: 'Bearer ' + await this.auth() }, signal: AbortSignal.timeout(12000)
+    });
+    if (!r.ok) {
+      if (r.status === 401) this.token = null;
+      const e = new Error('OpenSky ' + r.status);
+      e.status = r.status;
+      if (r.status === 429) e.retryMs = Math.max(900, Number(r.headers?.get('X-Rate-Limit-Retry-After-Seconds') || r.headers?.get('Retry-After')) || 900) * 1000;
+      throw e;
+    }
+    const data = await r.json();
+    if (data?.states === null) return [];
+    if (!Array.isArray(data?.states)) throw new Error('Réponse OpenSky invalide');
+    return data.states;
   }
 
   cacheFile(icao, day) { return path.join(this.dir, 'horaires', icao + '-' + new Date(day).toISOString().slice(0, 10) + '.json'); }

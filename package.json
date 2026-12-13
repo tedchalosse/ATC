@@ -1,11 +1,11 @@
 {
   "name": "atc-lat",
-  "version": "0.1.0-test.6",
+  "version": "0.1.0-test.7",
   "description": "ATC Les Ailes Tricolores : contrôle aérien, voix de qualité et trafic pour Microsoft Flight Simulator 2024",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/trafic.js && node test/atc.js && node test/sid.js && node test/pushback.js && node test/ground.js && node test/radio.js",
+    "test": "node test/trafic.js && node test/atc.js && node test/sid.js && node test/pushback.js && node test/ground.js && node test/radio.js && node test/sky.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "author": "Les Ailes Tricolores",

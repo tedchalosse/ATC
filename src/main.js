@@ -13,6 +13,7 @@ const plan = require('./plan');
 const simbrief = require('./simbrief');
 const { Sim } = require('./sim');
 const { Engine } = require('./engine');
+const { Sky } = require('./sky');
 const { OpenSky } = require('./opensky');
 const { Company } = require('./company');
 const { Controller } = require('./controller');
@@ -26,7 +27,7 @@ const dataDir = () => app.getPath('userData');
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
-  traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
+  traffic: true, liveSky: true, maxLive: 8, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
   community: '', openskyId: '', openskySecret: '', extraAirports: '', latTitles: { A320: '', B77W: '' }
 };
 let settings = JSON.parse(JSON.stringify(DEFAULTS));
@@ -47,7 +48,7 @@ function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.write
 
 let win = null;
 let pushStatus = '';
-let sim, engine, opensky, company, ctl, voice, liaison, gsx;
+let sim, engine, sky, opensky, company, ctl, voice, liaison, gsx;
 const metar = new Metar();
 let models = new fsltl.Models([]);
 let fsltlInfo = { found: false, files: [] };
@@ -217,8 +218,10 @@ async function trafficLoop() {
     const u = sim.user;
     const now = u ? u.simTime : Date.now();
     if (u) { loadOthers(u, now); fillTypes(now).catch(() => {}); }
-    engine.setFlights(allFlights(now));
     engine.setBooked(company.flying);
+    sky.update(u, settings);
+    const nearby = sky.flights(u, ctl.plan?.callsign, settings.radiusNm);
+    engine.setFlights(allFlights(now), nearby);
     lastTraffic = u && settings.traffic ? await engine.tick(now, u, Date.now()) : engine.view(now, u || null);
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
 }
@@ -248,6 +251,7 @@ function topOfDescent(plan) {
 
 function state() {
   const u = sim && sim.user;
+  const visible = engine ? engine.aircraft() : [];
   const ai = lastTraffic.filter((f) => f.kind === 'ai');
   return {
     version: app.getVersion(),
@@ -260,10 +264,11 @@ function state() {
     airports: ctl ? { dep: ctl.dep && { icao: ctl.dep.icao, name: ctl.dep.name, lat: ctl.dep.lat, lon: ctl.dep.lon, runways: ctl.dep.runways }, arr: ctl.arr && { icao: ctl.arr.icao, name: ctl.arr.name, lat: ctl.arr.lat, lon: ctl.arr.lon, runways: ctl.arr.runways } } : {},
     voice: { ready: voice && voice.ready, error: voice ? voice.error : '' },
     traffic: {
+      sky: { message:sky?.message, detected:sky?.detected || 0, injected:visible.filter(a=>a.live).length },
       enabled: settings.traffic, program: program.source, othersOn: settings.others, othersConfigured: opensky && opensky.configured, othersErr,
       fsltl: { found: fsltlInfo.found, count: models.count }, counts: { lat: ai.filter((f) => f.lat).length, others: ai.filter((f) => !f.lat).length }, flights: lastTraffic
     },
-    aircraft: engine ? engine.aircraft() : [],
+    aircraft: visible,
     settings: Object.assign({}, settings, { azureKey: settings.azureKey ? '••••••••' : '', openskySecret: settings.openskySecret ? '••••••••' : '' }),
     log: logLines.slice(-40)
   };
@@ -299,7 +304,7 @@ app.whenReady().then(async () => {
   // micro autorisé pour le bouton « Parler »
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   voice = new Voice(dataDir()); voice.setKey(settings.azureKey, settings.azureRegion);
-  opensky = new OpenSky(dataDir()); opensky.setCredentials(settings.openskyId, settings.openskySecret);
+  opensky = new OpenSky(dataDir()); sky = new Sky(opensky, log); opensky.setCredentials(settings.openskyId, settings.openskySecret);
   company = new Company(dataDir());
   sim = new Sim();
   loadModels(); saveSettings();
@@ -381,9 +386,10 @@ app.whenReady().then(async () => {
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
-    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'liveSky', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
+    if ('maxLive' in n) settings.maxLive = num(n.maxLive, 1, 20, settings.maxLive);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
     if ('density' in n) settings.density = num(n.density, 0, 100, settings.density);
     if ('stuckMin' in n) settings.stuckMin = num(n.stuckMin, 3, 60, settings.stuckMin);
@@ -392,6 +398,8 @@ app.whenReady().then(async () => {
     if (typeof n.openskySecret === 'string' && n.openskySecret && !/^•+$/.test(n.openskySecret)) settings.openskySecret = txt(n.openskySecret, 200);
     if (n.latTitles) for (const t of ['A320', 'B77W']) if (typeof n.latTitles[t] === 'string') settings.latTitles[t] = txt(n.latTitles[t], 200);
     voice.setKey(settings.azureKey, settings.azureRegion);
+    if (opensky.creds.id !== settings.openskyId || opensky.creds.secret !== settings.openskySecret ||
+        !settings.liveSky || !settings.others || !settings.traffic) sky.reset();
     opensky.setCredentials(settings.openskyId, settings.openskySecret);
     engine.setSettings(settings);
     ctl.setSettings({ lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode });
@@ -401,7 +409,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (!s.connected) { sky.reset(); engine.state.clear(); lastTraffic=[]; } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.start();
   company.watchPilots().catch(() => {});
   refreshProgram().catch(() => {});

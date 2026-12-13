@@ -177,8 +177,10 @@ function render(s) {
 
   // trafic
   const fl = s.traffic.flights || [];
+  const sky = s.traffic.sky;
+  $('skySummary').textContent = 'OpenSky en vol · ' + sky.detected + ' détectés · ' + sky.injected + ' confirmés par MSFS · ' + sky.message;
   $('cLat').textContent = s.traffic.counts.lat + ' avion(s) LAT'; $('cOth').textContent = s.traffic.counts.others + ' autre(s) compagnie(s)';
-  $('tTraffic').innerHTML = fl.length ? fl.slice(0, 120).map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${esc(f.from)} → ${esc(f.to)}</td><td>${hm(f.dep)}</td><td>${hm(f.arr)}</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
+  $('tTraffic').innerHTML = fl.length ? fl.slice(0, 120).map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${f.live ? 'Direct · ' + f.dist + ' NM' : esc(f.from) + ' → ' + esc(f.to)}</td><td>${f.live ? '—' : hm(f.dep)}</td><td>${f.live ? '—' : hm(f.arr)}</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
     : `<tr class="empty"><td colspan="6">${s.traffic.enabled ? 'Aucun vol pour le moment.' : 'Trafic désactivé (Réglages).'}</td></tr>`;
   $('tFoot').textContent = `Programme LAT : ${s.traffic.program === 'serveur' ? 'synchronisé' : 'intégré'}. ` + (s.traffic.othersOn ? (s.traffic.othersConfigured ? (s.traffic.othersErr || 'Autres compagnies : horaires réels de la semaine passée.') : 'Ajoutez votre compte OpenSky pour les autres compagnies.') : 'Autres compagnies désactivées.');
   $('rDep').textContent = a.depRwy || '—'; $('rArr').textContent = a.arrRwy || '—';
@@ -412,6 +414,7 @@ function fillForm(st) {
   $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false; $('sCopilot').checked = !!st.copilotMode; $('sGsxStand').checked = st.gsxStand !== false; $('sLowMem').checked = st.lowMemory === true; $('sTestChannel').checked = !!st.testChannel;
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
+  $('sSky').checked = st.liveSky; $('sMaxLive').value = st.maxLive;
   $('sTraffic').checked = st.traffic; $('sOthers').checked = st.others; $('sRadius').value = st.radiusNm; $('sMax').value = st.maxAi; $('sDensity').value = st.density; $('sBooked').checked = st.skipBooked;
   $('sOsId').value = st.openskyId || ''; $('sOsSecret').value = st.openskySecret || ''; $('sCommunity').value = st.community || '';
 }
@@ -420,6 +423,7 @@ $('save').addEventListener('click', async () => {
     gsxPushback: $('sGsxPushback').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
+    liveSky: $('sSky').checked, maxLive: +$('sMaxLive').value,
     traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,
     skipBooked: $('sBooked').checked, openskyId: $('sOsId').value, openskySecret: $('sOsSecret').value
   });

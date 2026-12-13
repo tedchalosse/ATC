@@ -6,10 +6,11 @@
 // Se reconnecte tout seul si le simulateur est fermé ou pas encore lancé.
 const { groundTrack } = require('./ground-track');
 const { EventEmitter } = require('events');
-const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstants } = require('node-simconnect');
+const { InitPosition, Waypoint, open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstants } = require('node-simconnect');
 
 const DEF_USER = 1, REQ_USER = 1;
 const DEF_AI = 2;
+const DEF_PATH = 5;
 const DEF_FAC = 3;
 const DEF_TAXI = 4; // réseau de roulage (points, parkings, chemins, noms)
 let nextReq = 100;
@@ -71,6 +72,7 @@ class Sim extends EventEmitter {
     for (const [n, u] of USER_VARS) h.addToDataDefinition(DEF_USER, n, u, SimConnectDataType.FLOAT64);
     h.requestDataOnSimObject(REQ_USER, DEF_USER, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.SECOND);
     for (const [n, u] of AI_VARS) h.addToDataDefinition(DEF_AI, n, u, SimConnectDataType.FLOAT64);
+    h.addToDataDefinition(DEF_PATH, 'AI WAYPOINT LIST', 'number', SimConnectDataType.WAYPOINT);
     for (const f of ['OPEN AIRPORT', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'NAME64',
       'OPEN RUNWAY', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'HEADING', 'LENGTH', 'WIDTH', 'PRIMARY_NUMBER', 'PRIMARY_DESIGNATOR', 'SECONDARY_NUMBER', 'SECONDARY_DESIGNATOR', 'CLOSE RUNWAY',
       'OPEN FREQUENCY', 'TYPE', 'FREQUENCY', 'NAME', 'CLOSE FREQUENCY',
@@ -176,6 +178,21 @@ class Sim extends EventEmitter {
       const timer = setTimeout(() => { this.pending.delete(reqId); reject(new Error(what + ' : pas de réponse du simulateur')); }, ms);
       this.pending.set(reqId, { resolve, reject, timer });
     });
+  }
+
+  async createLive(title, tail, pos, hdg, speed) {
+    if (!this.handle) throw new Error('Simulateur non connecté');
+    const req = newReq();
+    const start = Object.assign(new InitPosition(), { latitude:pos.lat, longitude:pos.lon, altitude:pos.alt,
+      heading:hdg, airspeed:Math.round(speed), onGround:false });
+    return this.wait(req, this.handle.aICreateNonATCAircraft(title, tail, start, req), 15000, 'Création OpenSky');
+  }
+
+  guideLive(id, pos, speed) {
+    if (!this.handle || !this.objReq.has(id)) throw new Error('Avion non suivi');
+    const wp = Object.assign(new Waypoint(), { latitude:pos.lat, longitude:pos.lon, altitude:pos.alt,
+      speed, flags:SimConnectConstants.WAYPOINT_SPEED_REQUESTED | SimConnectConstants.WAYPOINT_COMPUTE_VERTICAL_SPEED });
+    this.handle.setDataOnSimObject(DEF_PATH, id, [wp]);
   }
 
   createParked(title, tail, icao) {

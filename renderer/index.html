@@ -119,6 +119,7 @@
       </div>
       <div class="card">
         <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip red" id="cLat">0 avion LAT</span><span class="chip blue" id="cOth">0 autre compagnie</span></div></div>
+        <p class="foot" id="skySummary"></p>
         <div class="scroll"><table><thead><tr><th>Vol</th><th>Trajet</th><th>Départ</th><th>Arrivée</th><th>Avion</th><th>État</th></tr></thead><tbody id="tTraffic"></tbody></table></div>
         <p class="foot" id="tFoot"></p>
       </div>
@@ -174,6 +175,9 @@
       <h2>Trafic</h2>
       <label class="check"><input type="checkbox" id="sTraffic">Créer le trafic (avions LAT + autres compagnies)</label>
       <label class="check"><input type="checkbox" id="sOthers">Autres compagnies (horaires réels, OpenSky)</label>
+      <label class="check"><input type="checkbox" id="sSky">Trafic OpenSky en direct en vol</label>
+      <p class="small">Au-dessus de 5 000 ft du sol, l’ATC envoie à OpenSky une zone autour de la position simulée chaque minute. Nécessite les deux options ci-dessus et un compte OpenSky. Les trajectoires sont estimées entre deux relevés.</p>
+      <label class="row">Avions en direct inclus dans le maximum <input type="number" id="sMaxLive" min="1" max="20"></label>
       <label class="row">Rayon (NM) <input type="number" id="sRadius" min="10" max="150"></label>
       <label class="row">Avions maximum <input type="number" id="sMax" min="1" max="60"></label>
       <label class="row">Densité (%) <input type="number" id="sDensity" min="0" max="100"></label>
