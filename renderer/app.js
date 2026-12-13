@@ -177,12 +177,14 @@ function render(s) {
 
   // trafic
   const fl = s.traffic.flights || [];
-  const sky = s.traffic.sky;
-  $('skySummary').textContent = 'OpenSky en vol · ' + sky.detected + ' détectés · ' + sky.injected + ' confirmés par MSFS · ' + sky.message;
+  const schedule = s.traffic.schedule;
+  $('scheduleSummary').textContent = 'Horaires réels · ' + schedule.eligible + ' vols affichés autour de ta session · ' +
+    schedule.base + ' lignes incluses · ' + schedule.imported + ' lignes importées';
   $('cLat').textContent = s.traffic.counts.lat + ' avion(s) LAT'; $('cOth').textContent = s.traffic.counts.others + ' autre(s) compagnie(s)';
-  $('tTraffic').innerHTML = fl.length ? fl.slice(0, 120).map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${f.live ? 'Direct · ' + f.dist + ' NM' : esc(f.from) + ' → ' + esc(f.to)}</td><td>${f.live ? '—' : hm(f.dep)}</td><td>${f.live ? '—' : hm(f.arr)}</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
+  $('tTraffic').innerHTML = fl.length ? fl.slice(0, 120).map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${esc(f.from)} → ${esc(f.to)}</td><td>${hm(f.dep)}</td><td>${hm(f.arr)}</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
     : `<tr class="empty"><td colspan="6">${s.traffic.enabled ? 'Aucun vol pour le moment.' : 'Trafic désactivé (Réglages).'}</td></tr>`;
-  $('tFoot').textContent = `Programme LAT : ${s.traffic.program === 'serveur' ? 'synchronisé' : 'intégré'}. ` + (s.traffic.othersOn ? (s.traffic.othersConfigured ? (s.traffic.othersErr || 'Autres compagnies : horaires réels de la semaine passée.') : 'Ajoutez votre compte OpenSky pour les autres compagnies.') : 'Autres compagnies désactivées.');
+  $('tFoot').textContent = `Programme LAT ${s.traffic.program === 'serveur' ? 'synchronisé' : 'intégré'}. ` +
+    (s.traffic.othersOn ? 'Les horaires des autres compagnies suivent l’heure du simulateur.' : 'Autres compagnies désactivées.');
   $('rDep').textContent = a.depRwy || '—'; $('rArr').textContent = a.arrRwy || '—';
   const w = s.sim.user && s.sim.user.wind;
   $('rWind').textContent = w ? `${String(Math.round(w.dir)).padStart(3, '0')}° / ${Math.round(w.kt)} kt` : '—';
@@ -414,22 +416,36 @@ function fillForm(st) {
   $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false; $('sCopilot').checked = !!st.copilotMode; $('sGsxStand').checked = st.gsxStand !== false; $('sLowMem').checked = st.lowMemory === true; $('sTestChannel').checked = !!st.testChannel;
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
-  $('sSky').checked = st.liveSky; $('sMaxLive').value = st.maxLive;
   $('sTraffic').checked = st.traffic; $('sOthers').checked = st.others; $('sRadius').value = st.radiusNm; $('sMax').value = st.maxAi; $('sDensity').value = st.density; $('sBooked').checked = st.skipBooked;
-  $('sOsId').value = st.openskyId || ''; $('sOsSecret').value = st.openskySecret || ''; $('sCommunity').value = st.community || '';
+  $('sCommunity').value = st.community || '';
 }
 $('save').addEventListener('click', async () => {
   const s = await window.api.save({
     gsxPushback: $('sGsxPushback').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
-    liveSky: $('sSky').checked, maxLive: +$('sMaxLive').value,
     traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,
-    skipBooked: $('sBooked').checked, openskyId: $('sOsId').value, openskySecret: $('sOsSecret').value
+    skipBooked: $('sBooked').checked
   });
   formLoaded = false; render(s);
   $('saved').textContent = 'Réglages enregistrés.'; setTimeout(() => { $('saved').textContent = ''; }, 3000);
 });
+async function loadSchedules(fetchOnline) {
+  const buttons = [$('scheduleImport'), $('scheduleFetch')];
+  for (const button of buttons) button.disabled = true;
+  $('scheduleStatus').textContent = 'Chargement des horaires…';
+  try {
+    const r = fetchOnline ? await window.api.fetchSchedule({
+      key:$('scheduleKey').value, icao:$('scheduleAirport').value, date:$('scheduleDate').value, direction:$('scheduleDirection').value
+    }) : await window.api.importSchedule();
+    $('scheduleStatus').textContent = r.canceled ? '' : r.error || (
+      r.count + ' vols chargés.' + (r.partial ? ' Seule la première page a été importée.' : ''));
+  } catch { $('scheduleStatus').textContent = 'Impossible de charger les horaires.'; }
+  finally { for (const button of buttons) button.disabled = false; }
+}
+$('scheduleDate').value = new Date().toISOString().slice(0,10);
+$('scheduleImport').addEventListener('click', () => loadSchedules(false));
+$('scheduleFetch').addEventListener('click', () => loadSchedules(true));
 $('browse').addEventListener('click', async () => { const d = await window.api.browse(); if (d) { $('sCommunity').value = d; render(await window.api.state()); } });
 $('vTest').addEventListener('click', async () => {
   $('vTestMsg').textContent = 'Écoute…';

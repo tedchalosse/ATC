@@ -1,8 +1,8 @@
-# Préversion limitée à la branche de test de l’approche.
+# Préversion limitée à la branche de test des horaires.
 name: Publier une version
 on:
   push:
-    branches: ['test-coordination-0.1.0-test.10']
+    branches: ['test-horaires-0.1.0-test.11']
 permissions:
   contents: write
 jobs:
@@ -13,11 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Vérifier la préversion approche sur cette branche
-        if: github.ref == 'refs/heads/test-coordination-0.1.0-test.10'
+      - name: Vérifier la préversion horaires sur cette branche
+        if: github.ref == 'refs/heads/test-horaires-0.1.0-test.11'
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = '0.1.0-test.10'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.11'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests

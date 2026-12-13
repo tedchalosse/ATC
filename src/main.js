@@ -13,22 +13,21 @@ const plan = require('./plan');
 const simbrief = require('./simbrief');
 const { Sim } = require('./sim');
 const { Engine } = require('./engine');
-const { Sky } = require('./sky');
-const { OpenSky } = require('./opensky');
+const { importCsv, fetchSchedule, mergeFlights, flightsForSim } = require('./real-schedule');
+const initialSchedules = require('./data/horaires-initiaux');
 const { Company } = require('./company');
 const { Controller } = require('./controller');
 const { Voice, voiceFor } = require('./voice');
 const { Metar } = require('./metar');
 const { Liaison } = require('./liaison');
 const { GsxRemote, bindPushback } = require('./gsx');
-const AIRLINES = require('./data/compagnies.json');
 
 const dataDir = () => app.getPath('userData');
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
-  traffic: true, liveSky: true, maxLive: 8, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
-  community: '', openskyId: '', openskySecret: '', extraAirports: '', latTitles: { A320: '', B77W: '' }
+  traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
+  community: '', latTitles: { A320: '', B77W: '' }
 };
 let settings = JSON.parse(JSON.stringify(DEFAULTS));
 const settingsFile = () => path.join(dataDir(), 'reglages.json');
@@ -41,6 +40,7 @@ try {
 } catch (e) { /* pas encore de réglages */ }
 function loadSettings() {
   try { settings = Object.assign(JSON.parse(JSON.stringify(DEFAULTS)), JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))); } catch (e) { /* valeurs par défaut */ }
+  for (const key of ['openskyId','openskySecret','liveSky','maxLive','extraAirports']) delete settings[key];
   settings.latTitles = Object.assign({ A320: '', B77W: '' }, settings.latTitles || {});
   settings.ptt = Object.assign({}, DEFAULTS.ptt, settings.ptt || {});
 }
@@ -48,13 +48,14 @@ function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.write
 
 let win = null;
 let pushStatus = '';
-let sim, engine, sky, opensky, company, ctl, voice, liaison, gsx;
+let sim, engine, company, ctl, voice, liaison, gsx;
 const metar = new Metar();
 let models = new fsltl.Models([]);
 let fsltlInfo = { found: false, files: [] };
 let program = { list: schedule.BUNDLED.flights, source: 'intégré', at: 0 };
-const others = new Map();
-let othersErr = '';
+let importedSchedules = [];
+let scheduleLoading = false;
+const scheduleFile = () => path.join(dataDir(),'horaires-importes.json');
 let planErr = '';
 let lastTraffic = [];
 const logLines = [];
@@ -78,46 +79,22 @@ async function refreshProgram() {
   const r = await company.program();
   program = r.ok ? { list: r.list, source: 'serveur', at: Date.now() } : Object.assign({}, program, { at: Date.now() });
 }
-function airportsToFill(user) {
-  const extra = String(settings.extraAirports || '').toUpperCase().split(/[\s,;]+/).filter((s) => /^[A-Z0-9]{4}$/.test(s));
-  const p = ctl && ctl.plan ? [ctl.plan.origin.icao, ctl.plan.dest.icao] : [];
-  const near = Object.entries(schedule.BUNDLED.airports).map(([icao, a]) => ({ icao, d: geo.nm(user, a) }))
-    .filter((x) => x.d <= Math.max(settings.radiusNm, 40)).sort((a, b) => a.d - b.d).slice(0, 2).map((x) => x.icao);
-  return [...new Set(p.concat(near, extra))].filter(Boolean).slice(0, 6);
-}
-const loading = new Set();
-function loadOthers(user, simNow) {
-  if (!settings.others || !opensky.configured) return;
-  const day = new Date(schedule.dayStart(simNow)).toISOString().slice(0, 10);
-  for (const icao of airportsToFill(user)) {
-    const key = icao + '-' + day;
-    if (others.has(key) || loading.has(key)) continue;
-    loading.add(key);
-    opensky.airportDay(icao, simNow).then((list) => { others.set(key, list); othersErr = ''; loading.delete(key); log(icao + ' : ' + list.length + ' vols réels chargés'); })
-      .catch((e) => { othersErr = String(e.message || e); log('OpenSky ' + icao + ' : ' + othersErr); setTimeout(() => loading.delete(key), 15 * 60000); });
-  }
-}
-let typing = false;
-async function fillTypes(simNow) {
-  if (typing) return;
-  typing = true;
-  try {
-    const soon = [...others.values()].flat().filter((f) => !f.type && f.icao24 && f.dep - simNow < 2 * 3600000 && f.arr > simNow).slice(0, 6);
-    for (const f of soon) { const t = await opensky.aircraftType(f.icao24); f.type = t || models.usualType(f.airline) || 'A320'; }
-  } finally { typing = false; }
+function addSchedules(flights) {
+  const merged = mergeFlights(importedSchedules, flights);
+  const recent = Date.now() - 90 * schedule.DAY;
+  const kept = merged.filter(f => f.arr >= recent).slice(-20000);
+  fs.mkdirSync(dataDir(), {recursive:true});
+  const file = scheduleFile(), tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(kept));
+  fs.renameSync(tmp,file);
+  importedSchedules = kept;
+  log(flights.length + ' vols programmés chargés · ' + kept.length + ' horaires importés en mémoire');
 }
 function allFlights(simNow) {
   const lat = schedule.latFlights(program.list, simNow);
-  const day = new Date(schedule.dayStart(simNow)).toISOString().slice(0, 10);
-  const seen = new Set(lat.map((f) => f.callsign));
-  const mine = ctl && ctl.plan ? ctl.plan.callsign : '';
-  const rest = [];
-  for (const [k, list] of others) {
-    if (!k.endsWith(day)) continue;
-    for (const f of list) if (!seen.has(f.id)) { seen.add(f.id); rest.push(Object.assign(f, { airlineName: AIRLINES[f.airline] || f.airline })); }
-  }
-  // votre propre vol n'est jamais doublé par un avion IA
-  return lat.concat(rest).filter((f) => f.callsign !== mine);
+  const airliners = settings.others ? mergeFlights(initialSchedules,importedSchedules) : [];
+  const active = new Set([...engine.state].filter(([,state]) => state.objectId != null).map(([id])=>id));
+  return flightsForSim(lat,airliners,simNow,ctl.plan?.callsign,active);
 }
 
 // ---------- voix ----------
@@ -217,11 +194,8 @@ async function trafficLoop() {
     if (Date.now() - program.at > 10 * 60000) await refreshProgram();
     const u = sim.user;
     const now = u ? u.simTime : Date.now();
-    if (u) { loadOthers(u, now); fillTypes(now).catch(() => {}); }
     engine.setBooked(company.flying);
-    sky.update(u, settings);
-    const nearby = sky.flights(u, ctl.plan?.callsign, settings.radiusNm);
-    engine.setFlights(allFlights(now), nearby);
+    engine.setFlights(allFlights(now));
     lastTraffic = u && settings.traffic ? await engine.tick(now, u, Date.now()) : engine.view(now, u || null);
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
 }
@@ -264,12 +238,12 @@ function state() {
     airports: ctl ? { dep: ctl.dep && { icao: ctl.dep.icao, name: ctl.dep.name, lat: ctl.dep.lat, lon: ctl.dep.lon, runways: ctl.dep.runways }, arr: ctl.arr && { icao: ctl.arr.icao, name: ctl.arr.name, lat: ctl.arr.lat, lon: ctl.arr.lon, runways: ctl.arr.runways } } : {},
     voice: { ready: voice && voice.ready, error: voice ? voice.error : '' },
     traffic: {
-      sky: { message:sky?.message, detected:sky?.detected || 0, injected:visible.filter(a=>a.live).length },
-      enabled: settings.traffic, program: program.source, othersOn: settings.others, othersConfigured: opensky && opensky.configured, othersErr,
+      enabled: settings.traffic, program: program.source, othersOn: settings.others, schedule: {base:initialSchedules.length, imported:importedSchedules.length,
+        eligible:lastTraffic.filter(f=>!f.lat).length},
       fsltl: { found: fsltlInfo.found, count: models.count }, counts: { lat: ai.filter((f) => f.lat).length, others: ai.filter((f) => !f.lat).length }, flights: lastTraffic
     },
     aircraft: visible,
-    settings: Object.assign({}, settings, { azureKey: settings.azureKey ? '••••••••' : '', openskySecret: settings.openskySecret ? '••••••••' : '' }),
+    settings: Object.assign({}, settings, { azureKey: settings.azureKey ? '••••••••' : '' }),
     log: logLines.slice(-40)
   };
 }
@@ -304,7 +278,10 @@ app.whenReady().then(async () => {
   // micro autorisé pour le bouton « Parler »
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   voice = new Voice(dataDir()); voice.setKey(settings.azureKey, settings.azureRegion);
-  opensky = new OpenSky(dataDir()); sky = new Sky(opensky, log); opensky.setCredentials(settings.openskyId, settings.openskySecret);
+  try {
+    const saved = JSON.parse(fs.readFileSync(scheduleFile(),'utf8'));
+    if (Array.isArray(saved)) importedSchedules = saved.filter(f => f?.id && Number.isFinite(f.dep) && Number.isFinite(f.arr));
+  } catch { /* Pas encore de programme importé. */ }
   company = new Company(dataDir());
   sim = new Sim();
   loadModels(); saveSettings();
@@ -370,6 +347,35 @@ app.whenReady().then(async () => {
     settings.community = r.filePaths[0]; loadModels(); saveSettings();
     return settings.community;
   });
+  ipcMain.handle('import-schedule', async () => {
+    if (scheduleLoading) return {error:'Un chargement est déjà en cours.'};
+    scheduleLoading = true;
+    try {
+      const result = await dialog.showOpenDialog(win, {title:'Importer des horaires UTC',properties:['openFile'],
+        filters:[{name:'Horaires CSV', extensions:['csv']}]});
+      if (result.canceled) return {canceled:true};
+      const file = result.filePaths[0];
+      if ((await fs.promises.stat(file)).size > 2 * 1024 * 1024) return {error:'Choisis un CSV de moins de 2 Mo.'};
+      const flights = importCsv(await fs.promises.readFile(file,'utf8'));
+      addSchedules(flights);
+      return {count:flights.length};
+    } catch (e) { return {error:e.message}; }
+    finally { scheduleLoading = false; }
+  });
+  ipcMain.handle('fetch-schedule', async (_e,args) => {
+    if (scheduleLoading) return {error:'Un chargement est déjà en cours.'};
+    scheduleLoading = true;
+    try {
+      const {flights,partial} = await fetchSchedule({
+        key:String(args?.key || '').trim().slice(0,200),
+        icao:String(args?.icao || '').trim().toUpperCase(),
+        date:String(args?.date || ''), direction:args?.direction
+      });
+      if (flights.length) addSchedules(flights);
+      return {count:flights.length,partial};
+    } catch (e) { return {error:e.message}; }
+    finally { scheduleLoading = false; }
+  });
   ipcMain.handle('voice-test', async () => {
     if (!voice.ready) return { error: 'Ajoutez d’abord votre clé Azure.' };
     try {
@@ -386,21 +392,14 @@ app.whenReady().then(async () => {
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
-    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'liveSky', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
-    if ('maxLive' in n) settings.maxLive = num(n.maxLive, 1, 20, settings.maxLive);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
     if ('density' in n) settings.density = num(n.density, 0, 100, settings.density);
     if ('stuckMin' in n) settings.stuckMin = num(n.stuckMin, 3, 60, settings.stuckMin);
-    if (typeof n.extraAirports === 'string') settings.extraAirports = txt(n.extraAirports, 60);
-    if (typeof n.openskyId === 'string') settings.openskyId = txt(n.openskyId, 120);
-    if (typeof n.openskySecret === 'string' && n.openskySecret && !/^•+$/.test(n.openskySecret)) settings.openskySecret = txt(n.openskySecret, 200);
     if (n.latTitles) for (const t of ['A320', 'B77W']) if (typeof n.latTitles[t] === 'string') settings.latTitles[t] = txt(n.latTitles[t], 200);
     voice.setKey(settings.azureKey, settings.azureRegion);
-    if (opensky.creds.id !== settings.openskyId || opensky.creds.secret !== settings.openskySecret ||
-        !settings.liveSky || !settings.others || !settings.traffic) sky.reset();
-    opensky.setCredentials(settings.openskyId, settings.openskySecret);
     engine.setSettings(settings);
     ctl.setSettings({ lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode });
     if (!settings.traffic) engine.removeAll().catch(() => {});
@@ -409,7 +408,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { if (!s.connected) { sky.reset(); engine.state.clear(); lastTraffic=[]; } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (!s.connected) { engine.state.clear(); lastTraffic=[]; } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.start();
   company.watchPilots().catch(() => {});
   refreshProgram().catch(() => {});

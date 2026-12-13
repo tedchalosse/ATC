@@ -11,7 +11,7 @@ Contrôle aérien et trafic pour Microsoft Flight Simulator 2024.
 
 - MSFS 2024 sur PC, un compte SimBrief ;
 - une clé **Azure Speech** (niveau gratuit F0) pour les voix et la reconnaissance vocale ;
-- le trafic **FSLTL** dans le dossier Community ; un compte **OpenSky** gratuit pour les autres compagnies.
+- les modèles **FSLTL** dans le dossier Community. Les horaires intégrés des autres compagnies fonctionnent sans compte. Pour les compléter, importe un CSV en UTC ou charge depuis les réglages une page de programme FlightAware AeroAPI avec ta clé personnelle.
 
 Coupez le trafic IA de base du simu et Beyond ATC : ATC gère tout seul.
 

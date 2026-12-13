@@ -8,7 +8,6 @@ const geo = require('../src/geo');
 const plan = require('../src/plan');
 const schedule = require('../src/schedule');
 const fsltl = require('../src/fsltl');
-const { toFlights, dedupe, OpenSky } = require('../src/opensky');
 const { Engine } = require('../src/engine');
 
 let n = 0;
@@ -106,45 +105,6 @@ const T0 = Date.UTC(2026, 11, 11, 0, 0); // vendredi 11 déc. 2026, 00:00 UTC
     const r = fsltl.loadFromCommunity(dir);
     assert(r.found && r.models.count.rules === 5);
     assert(!fsltl.loadFromCommunity(path.join(dir, 'nexiste-pas')).found);
-  });
-
-  await test('horaires réels : vols de la semaine passée rejoués aujourd’hui', () => {
-    const lastWeek = T0 - 7 * schedule.DAY;
-    const rows = [
-      { icao24: '3965a1', callsign: 'AFR1534 ', estDepartureAirport: 'LFPG', estArrivalAirport: 'LIRF', firstSeen: (lastWeek + 6 * 3600000) / 1000, lastSeen: (lastWeek + 8 * 3600000) / 1000 },
-      { icao24: '3965a1', callsign: 'AFR1534', estDepartureAirport: 'LFPG', estArrivalAirport: 'LIRF', firstSeen: (lastWeek + 6 * 3600000) / 1000, lastSeen: (lastWeek + 8 * 3600000) / 1000 },
-      { icao24: 'abc', callsign: 'FHBXY', estDepartureAirport: 'LFPG', estArrivalAirport: 'LFPN', firstSeen: 1, lastSeen: 2 },
-      { icao24: 'abd', callsign: 'EZY12', estDepartureAirport: 'LFPG', estArrivalAirport: null, firstSeen: 1, lastSeen: 2 }
-    ];
-    const l = dedupe(toFlights(rows, 7 * schedule.DAY, { '3965a1': { type: 'A320' } }));
-    assert.strictEqual(l.length, 1);
-    assert.strictEqual(l[0].type, 'A320');
-    assert.strictEqual(new Date(l[0].arr).toISOString(), '2026-12-11T08:00:00.000Z');
-    assert(l[0].dep < T0 + 6 * 3600000, 'départ de la porte avant le décollage vu');
-  });
-
-  await test('OpenSky : connexion, requêtes et cache', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'os-'));
-    const calls = [];
-    const fake = async (url, o) => {
-      calls.push(url);
-      if (url.includes('/token')) return { ok: true, status: 200, json: async () => ({ access_token: 'abc', expires_in: 1800 }) };
-      if (url.includes('/metadata/')) return { ok: true, status: 200, text: async () => JSON.stringify({ typecode: 'a320', registration: 'F-GKXA' }) };
-      assert.strictEqual(o.headers.Authorization, 'Bearer abc');
-      const lw = T0 - 7 * schedule.DAY;
-      return { ok: true, status: 200, text: async () => JSON.stringify(url.includes('departure')
-        ? [{ icao24: 'aa', callsign: 'AFR10', estDepartureAirport: 'LFPG', estArrivalAirport: 'LFML', firstSeen: (lw + 9 * 3600000) / 1000, lastSeen: (lw + 10.2 * 3600000) / 1000 }] : []) };
-    };
-    const os1 = new OpenSky(dir, { fetch: fake });
-    os1.setCredentials('id', 'secret');
-    const l = await os1.airportDay('LFPG', T0 + 3600000);
-    assert.strictEqual(l.length, 1);
-    const before = calls.length;
-    await os1.airportDay('LFPG', T0 + 7200000);
-    assert.strictEqual(calls.length, before, 'deuxième lecture depuis le cache');
-    assert.strictEqual(await os1.aircraftType('AA'), 'A320');
-    assert.strictEqual(await os1.aircraftType('aa'), 'A320');
-    assert.strictEqual(calls.filter((u) => u.includes('/metadata/')).length, 1);
   });
 
   // ---- moteur avec un faux simulateur ----

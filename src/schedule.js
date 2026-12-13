@@ -1,6 +1,6 @@
 'use strict';
 // Vols de la journée : programme Les Ailes Tricolores (horaires UTC, jours de la semaine)
-// et vols des autres compagnies (horaires réels de la semaine passée), dans un même format.
+// et vols des autres compagnies (horaires réels datés), dans un même format.
 const BUNDLED = require('./data/vols.json');
 
 const DAY = 86400000;

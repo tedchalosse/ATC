@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   cancelFlight: () => ipcRenderer.invoke('cancel-flight'),
   atis: (which) => ipcRenderer.invoke('atis', which),
   models: () => ipcRenderer.invoke('models'),
+  importSchedule: () => ipcRenderer.invoke('import-schedule'),
+  fetchSchedule: args => ipcRenderer.invoke('fetch-schedule', args),
   browse: () => ipcRenderer.invoke('browse'),
   openLog: () => ipcRenderer.invoke('open-log'),
   save: (s) => ipcRenderer.invoke('save', s),
