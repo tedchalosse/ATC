@@ -116,7 +116,12 @@ async function submitSid(reset) {
 }
 $('sidSet').onclick = () => submitSid(false);
 $('sidReset').onclick = () => submitSid(true);
+$('mapResend').onclick = async () => {
+  $('mapResult').textContent = await window.api.resendMap() ? 'Instruction renvoyée. Vérifiez le plan et la synchronisation de Max.' : 'Envoi impossible. Vérifiez le journal ATC.';
+};
 function render(s) {
+  $('mapTools').hidden = !s.mapAvailable;
+  if (!s.mapAvailable) $('mapResult').textContent = '';
   S = s;
   const on = s.sim.connected;
   $('simDot').classList.toggle('on', on);

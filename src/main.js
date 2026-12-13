@@ -236,7 +236,7 @@ function state() {
     version: app.getVersion(),
     gsxConnected: !!gsx?.connected, pushStatus: ctl?.phase === 'push' ? pushStatus : '',
     sim: { connected: !!(sim && sim.connected), user: u ? { lat: u.lat, lon: u.lon, ialt: u.ialt, gs: u.gs, onGround: u.onGround, wind: u.wind, simTime: u.simTime, hdg: u.hdg } : null },
-    atc: ctl ? ctl.view() : null, planErr, copilote: !!(liaison && liaison.connected),
+    mapAvailable: !!ctl?.currentMap(), atc: ctl ? ctl.view() : null, planErr, copilote: !!(liaison && liaison.connected),
     route: ctl && ctl.plan ? (ctl.plan.fixes || []).map((f) => ({ ident: f.ident, lat: f.lat, lon: f.lon, stage: f.stage })) : [],
     tod: ctl && ctl.plan ? topOfDescent(ctl.plan) : null,
     planApts: ctl && ctl.plan ? { dep: ctl.plan.origin, arr: ctl.plan.dest } : null,
@@ -291,6 +291,19 @@ app.whenReady().then(async () => {
   engine = new Engine({ sim, models, settings, airports, log, plans: (f, A, B) => plan.write(path.join(dataDir(), 'plans'), f.callsign, A, B) });
   ctl = new Controller({ settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode } });
   ctl.on('tx', onTx);
+  const mapFile = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-instructions.log');
+  function sendMap(line) {
+    if (!line) return false;
+    try {
+      fs.mkdirSync(path.dirname(mapFile), { recursive: true });
+      fs.appendFileSync(mapFile, line + '\n', 'utf8');
+      log('Carte de roulage envoyée au tracker : ' + line);
+      return true;
+    } catch (e) { log('Carte non envoyée : ' + e.message); return false; }
+  }
+  ctl.on('map', sendMap);
+  ipcMain.handle('map-resend', () => sendMap(ctl.currentMap()));
+  sim.on('user', user => { if (settings.traffic && sim.connected) engine.protectGround(user); });
   ctl.on('hold', (h) => engine.hold(h.icao, h.ms));
   liaison = new Liaison({ ctl, version: app.getVersion(), log });
   liaison.onChange = () => push();

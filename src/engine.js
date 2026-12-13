@@ -11,6 +11,27 @@ const GONE_AFTER = 45000;         // un avion que le simu ne montre plus depuis 
 const ARRIVED_PARKED = 6 * 60000; // arrivé, garé et immobile depuis 6 min : on le retire
 const PLAN_GRACE = 10 * 60000;    // après le plan de vol, on laisse 10 min avant de juger un avion bloqué
 
+// Distance minimale prévue à court terme (mètres), en mouvement relatif.
+function groundConflict(user, ai, now) {
+  if (!user?.onGround || !ai?.onGround || (ai.at != null && now - ai.at > 3500)) return false;
+  if (![user.lat,user.lon,ai.lat,ai.lon].every(Number.isFinite)) return false;
+  const d = geo.nm(user,ai) * geo.M_PER_NM;
+  if (d < 32) return true;
+  if (d > 450 || !(ai.gs > 0.5) || !Number.isFinite(ai.hdg)) return false;
+  const velocity = a => {
+    const heading = (a.hdg || 0) * Math.PI / 180, speed = (a.gs || 0) * geo.M_PER_NM / 3600;
+    return [speed * Math.sin(heading),speed * Math.cos(heading)];
+  };
+  const b = geo.bearing(user,ai) * Math.PI / 180;
+  const [ax,ay] = velocity(ai), [ux,uy] = velocity(user);
+  const age = Math.max(0, now - (ai.at ?? now)) / 1000;
+  const x = d * Math.sin(b) + ax * age, y = d * Math.cos(b) + ay * age;
+  const dx = ax-ux, dy = ay-uy, closing = -(x*dx+y*dy);
+  if (closing <= 0) return d < 45;
+  const t = Math.min(7, closing / (dx*dx + dy*dy));
+  return Math.hypot(x+t*dx,y+t*dy) < 60;
+}
+
 class Engine {
   constructor(opts) {
     this.sim = opts.sim;
@@ -85,6 +106,19 @@ class Engine {
     return this.models.pick(f.lat ? '' : f.airline, type, f.callsign, this.badTitles);
   }
 
+  // Uniquement les objets créés par ce moteur. Aucun ordre aux autres injecteurs.
+  protectGround(user, rt = Date.now()) {
+    if (!user?.onGround) return;
+    const live = this.sim.objects();
+    for (const [id, st] of this.state) {
+      if (st.objectId == null || st.removing) continue;
+      const ai = live.get(st.objectId);
+      if (!groundConflict(user, ai, rt)) continue;
+      const f = this.flights.find(item => item.id === id) || {callsign: id};
+      this.remove(f, st, 'conflit de trajectoire au sol avec votre avion');
+    }
+  }
+
   // Un tour de décision. simNow : heure UTC du simu (ms) ; user : { lat, lon } ; realNow : heure du PC (ms)
   async tick(simNow, user, realNow) {
     const now = simNow, rt = realNow ?? Date.now();
@@ -121,6 +155,9 @@ class Engine {
       else if (r.ph === 'arrive' && !st.parkedArrival && o.onGround && o.gs < 1 && rt - (st.lastMoveAt ?? rt) > ARRIVED_PARKED) why = 'arrivé et garé';
       else if (st.planned && o.onGround && rt - st.planAt > PLAN_GRACE && rt - (st.lastMoveAt ?? st.planAt) > this.settings.stuckMin * 60000 && r.ph !== 'arrive') why = 'bloqué';
       if (why) { await this.remove(r.f, st, why); continue; }
+      if (st.removing) continue;
+      // Retarder la mise en route des voisins au lieu de créer un conflit de repoussage.
+      if (!st.planned && user?.onGround && o.onGround && r.dist != null && r.dist * geo.M_PER_NM < 120) continue;
       if (!st.planned && (r.ph === 'embarquement' || r.ph === 'vol') && !this.held(r.f.from, rt)) {
         try {
           const p = this.plan(r.f);
@@ -199,9 +236,11 @@ class Engine {
   }
 
   async remove(f, st, why) {
+    if (st.removing || st.objectId == null) return;
+    st.removing = true;
     try { await this.sim.remove(st.objectId); } catch (e) { /* déjà parti */ }
     this.log('retiré ' + f.callsign + ' : ' + why);
-    st.objectId = null; st.status = 'removed'; st.removedWhy = why;
+    st.objectId = null; st.removing = false; st.status = 'removed'; st.removedWhy = why;
     st.noRetryUntil = Number.MAX_SAFE_INTEGER; // un vol retiré ne réapparaît pas
   }
 
@@ -242,4 +281,4 @@ class Engine {
   }
 }
 
-module.exports = { Engine };
+module.exports = { Engine, groundConflict };

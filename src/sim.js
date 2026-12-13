@@ -159,7 +159,7 @@ class Sim extends EventEmitter {
     if (!this.handle) return;
     const req = newReq();
     this.objReq.set(objectId, req);
-    this.handle.requestDataOnSimObject(req, DEF_AI, objectId, SimConnectPeriod.SECOND, 0, 0, 1); // toutes les 2 s
+    this.handle.requestDataOnSimObject(req, DEF_AI, objectId, SimConnectPeriod.SECOND); // toutes les secondes pour anticiper les conflits au sol
   }
 
   objects() { return this.live; }

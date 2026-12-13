@@ -56,7 +56,7 @@ class Controller extends EventEmitter {
     this.depRwy = null; this.arrRwy = null; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
     this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];
-    this.holds = new Map(); this.log = []; this.taxiRoute = null;
+    this.holds = new Map(); this.log = []; this.taxiRoute = null; this.mapInstruction = null;
     this.taxiNets = this.taxiNets || new Map(); // réseau de roulage par aéroport (gardé d'un vol à l'autre)
     this.metars = this.metars || {}; this.letters = this.letters || new ATIS.Letters(); this.atisAck = {};
   }
@@ -74,7 +74,17 @@ class Controller extends EventEmitter {
   // réseau de roulage lu dans le simulateur
   setTaxi(icao, raw) {
     const apt = [this.dep, this.arr].find((a) => a && a.icao === icao);
-    try { const n = new TaxiNet(raw, apt && apt.runways); if (n.ok) this.taxiNets.set(icao, n); } catch (e) { /* réseau illisible : roulage sans « via » */ }
+    try { const n = new TaxiNet(raw, apt && apt.runways); if (n.ok) {
+      this.taxiNets.set(icao, n);
+      if (this.phase === 'taxi' && icao === this.plan?.origin.icao && this.lastUser &&
+          !this.taxiRoute && this.depRwy && this.depRwy.name === this.taxiRunway) {
+        const r = n.toRunway(this.lastUser, this.depRwy);
+        if (r) {
+          this.taxiRoute = { points: [this.lastUser, ...r.points], via: r.via, to: 'piste ' + this.taxiRunway };
+          if (r.via?.length) this.sendMap('taxi to holding point runway ' + this.taxiRunway, r.via);
+        }
+      }
+    } } catch (e) { /* réseau illisible : roulage sans « via » */ }
   }
   taxiNet(aptKey) { const apt = this.aptFor(aptKey); return apt ? this.taxiNets.get(apt.icao) : null; }
 
@@ -458,7 +468,7 @@ class Controller extends EventEmitter {
     this.phase = 'push';
     const dir = this.pushDirection(lang);
     const approval = this.say('ground', 'dep', [fr ? 'repoussage et mise en route approuvés' : 'pushback and startup approved'].concat(dir ? [',', dir] : []), ['']);
-    if (requested) this.emit('pushApproved');
+    if (requested) { this.sendMap('pushback approved'); this.emit('pushApproved'); }
     return approval;
   }
 
@@ -479,6 +489,21 @@ class Controller extends EventEmitter {
     return (this.aircraft || []).filter((a) => a.onGround && a.gs > 3 && geo.nm(u, a) < 0.35).sort((a, b) => geo.nm(u, a) - geo.nm(u, b))[0] || null;
   }
 
+  // L'interface du tracker lit ce format indépendant de la langue radio.
+  sendMap(target, via) {
+    const cs = String(this.plan?.callsign || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'LAT';
+    const names = (via || []).map(x => x.twy || (x.rwy ? 'cross runway ' + x.rwy : '')).filter(Boolean);
+    const line = '[Instruction] ' + cs + ', ' + target + (names.length ? ', via ' + names.join(', ') : '');
+    if (/[\r\n]/.test(line)) return;
+    this.mapInstruction = line;
+    this.emit('map', line);
+  }
+  currentMap() {
+    if (!this.phaseIs('push','taxi','holding','parking','landed')) return null;
+    if (this.phaseIs('parking','landed') && !this.mapInstruction?.includes('taxi to stand ')) return null;
+    return this.mapInstruction;
+  }
+
   giveTaxi() {
     if (this.phaseIs('gate')) return this.say('clearance', 'dep', [this.lang() === 'fr' ? 'demandez d’abord votre clearance' : 'request your clearance first']);
     if (!this.phaseIs('cleared', 'push')) return undefined;
@@ -487,12 +512,14 @@ class Controller extends EventEmitter {
     const rwy = this.depRwy ? this.depRwy.name : this.plan.origin.runway;
     const t = this.nearbyGroundTraffic();
     this.phase = 'taxi';
+    this.taxiRoute = null; this.mapInstruction = null; this.taxiRunway = rwy;
     // itinéraire réel par les taxiways de l'aéroport (si le simulateur a donné le réseau)
     let via = null;
     const net = this.taxiNet('dep');
     if (net && this.lastUser && this.depRwy) {
       try { const r = net.toRunway(this.lastUser, this.depRwy); if (r) { this.taxiRoute = { points: [{ lat: this.lastUser.lat, lon: this.lastUser.lon }].concat(r.points), via: r.via, to: 'piste ' + rwy }; via = viaPhrase(r.via, lang); } } catch (e) { /* pas d'itinéraire */ }
     }
+    if (rwy) this.sendMap('taxi to holding point runway ' + rwy, this.taxiRoute?.via);
     return this.say('ground', 'dep', [fr ? 'roulez point d’arrêt piste' : 'taxi to holding point runway', P.runway(rwy, lang), via ? ',' : '', via,
       t ? (fr ? `, attention ${P.callsign(t.callsign, lang).text} qui roule à proximité` : `, caution ${P.callsign(t.callsign, lang).text} taxiing nearby`) : ''], [rwy]);
   }
@@ -577,6 +604,7 @@ class Controller extends EventEmitter {
       }
       if (r && r.stand) {
         this.taxiRoute = { points: [{ lat: this.lastUser.lat, lon: this.lastUser.lon }].concat(r.points), via: r.via, to: 'poste ' + r.stand };
+        this.sendMap('taxi to stand ' + r.stand, r.via);
         this.emit('stand', { icao: this.arr && this.arr.icao, stand: r.stand }); // pour préparer le poste dans GSX
         const via = viaPhrase(r.via, lang);
         return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand]);

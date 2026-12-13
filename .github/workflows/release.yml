@@ -4,7 +4,7 @@ name: Publier une version
 on:
   push:
     tags: ['v*']
-    branches: ['test-gsx-0.1.0-test.3']
+    branches: ['test-taxi-0.1.0-test.4']
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,10 +17,10 @@ jobs:
         with:
           node-version: 22
       - name: Vérifier la préversion GSX sur cette branche
-        if: github.ref == 'refs/heads/test-gsx-0.1.0-test.3'
+        if: github.ref == 'refs/heads/test-taxi-0.1.0-test.4'
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = '0.1.0-test.3'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.4'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
