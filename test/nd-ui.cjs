@@ -4,18 +4,26 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 app.whenReady().then(async () => {
   const win = new BrowserWindow({show:false,width:1440,height:900,webPreferences:{
-    preload:path.join(__dirname,'nd-ui-preload.cjs'),contextIsolation:true,backgroundThrottling:false
+    preload:path.join(__dirname,'nd-ui-preload.cjs'),contextIsolation:true,backgroundThrottling:false,
+    additionalArguments:['--lat-test-photo='+require('./fond-radio-fixture.cjs').replace(/=+$/,'')]
   }});
   await win.loadFile(path.join(__dirname,'../renderer/index.html'));
+  await win.webContents.executeJavaScript(`(async () => {
+    const photo = document.getElementById('radioBackdrop');
+    await photo.decode();
+    if (photo.hidden) await new Promise(resolve => photo.addEventListener('load', resolve, {once:true}));
+  })()`);
   const r = await win.webContents.executeJavaScript(`(() => {
     const elt = id => document.getElementById(id);
     const open = key => document.querySelector('[data-tab="' + key + '"]').click();
     const out = [];
+    out.push(elt('radioBackdrop').naturalWidth === 16 && getComputedStyle(elt('radioBackdrop')).display !== 'none');
     out.push(!elt('radio').hidden && elt('trafic').hidden && elt('radar').hidden);
     window.api.testConnection(true);
     out.push(elt('ndMiniStatus').textContent.startsWith('1 appareil affiché'));
     out.push(elt('ndMini').getContext('2d').getImageData(1,1,1,1).data[3] === 255);
     open('radar');
+    out.push(getComputedStyle(elt('radioBackdrop')).display === 'none');
     out.push(!elt('radar').hidden && elt('radio').hidden && elt('ndFullStatus').textContent.startsWith('1 appareil affiché'));
     elt('ndTraffic').click();
     out.push(elt('ndFullStatus').textContent.includes('Trafic masqué'));
@@ -26,7 +34,7 @@ app.whenReady().then(async () => {
     out.push(!elt('trafic').hidden && elt('radio').hidden && elt('mAirport').classList.contains('on'));
     return out;
   })()`);
-  assert.deepEqual(r,[true,true,true,true,true,true,true]);
+  assert.deepEqual(r,[true,true,true,true,true,true,true,true,true]);
   await win.webContents.executeJavaScript(`(() => {
     document.querySelector('[data-tab="radio"]').click();
     const chat = document.getElementById('chat');

@@ -24,6 +24,27 @@ const { Liaison } = require('./liaison');
 const { GsxRemote, bindPushback } = require('./gsx');
 
 const dataDir = () => app.getPath('userData');
+const RADIO_BACKGROUND = 'Fond-Radio.jpg';
+async function loadRadioBackground() {
+  // Copie locale : on conserve le thème si une prochaine mise à jour ne contient pas la photo.
+  const profile = path.join(dataDir(), RADIO_BACKGROUND);
+  for (const candidate of [path.join(process.resourcesPath, RADIO_BACKGROUND), profile]) {
+    try {
+      const file = await fs.promises.stat(candidate);
+      if (!file.isFile() || file.size < 4 || file.size > 5 * 1024 * 1024) continue;
+      const image = await fs.promises.readFile(candidate);
+      if (image.length > 5 * 1024 * 1024 || image[0] !== 0xff || image[1] !== 0xd8 || image[2] !== 0xff) continue;
+      if (candidate !== profile) {
+        try {
+          const saved = await fs.promises.readFile(profile).catch(() => null);
+          if (!saved?.equals(image)) await fs.promises.writeFile(profile, image);
+        } catch { /* afficher quand même le fond fourni avec l’installation */ }
+      }
+      return 'data:image/jpeg;base64,' + image.toString('base64');
+    } catch { /* aucun fond personnalisé, ou fichier inaccessible */ }
+  }
+  return null;
+}
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
@@ -314,6 +335,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('state', () => state());
+  ipcMain.handle('radio-background', () => loadRadioBackground());
   ipcMain.handle('airport-map', (_e, icao) => {
     if (!ctl.plan || ![ctl.plan.origin.icao, ctl.plan.dest.icao].includes(icao)) return null;
     return ctl.taxiNets.get(icao)?.mapGeometry() || null;

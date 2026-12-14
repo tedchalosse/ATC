@@ -85,3 +85,15 @@ body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px;
 .nd-top .btn { padding:7px 10px; white-space:nowrap; }
 #ndMini,#ndFull { width:100%; display:block; min-width:0; border-radius:6px; border:1px solid var(--flight-line); background:#080d11; }
 #ndFull { height:clamp(320px,66vh,720px); }
+
+/* Local photograph: no online request and no effect on the radio layout. */
+#radioBackdrop { display:none; }
+body:has(#radio:not([hidden])):has(#radioBackdrop:not([hidden])) > #radioBackdrop {
+  display:block; position:fixed; inset:0; width:100%; height:100%;
+  object-fit:cover; object-position:center 55%; opacity:.72; pointer-events:none; z-index:0;
+}
+body:has(#radio:not([hidden])):has(#radioBackdrop:not([hidden])) > :is(.top,.update,.tabs,main) { position:relative; z-index:1; }
+body:has(#radioBackdrop:not([hidden])) #radio :is(.freq,.radio-layout > .main > .card,.radio-clearance,.nd-card) {
+  background:rgb(18 31 43 / 82%);
+}
+body:has(#radioBackdrop:not([hidden])) #radio .radio-clearance { background:rgb(18 31 43 / 70%); }

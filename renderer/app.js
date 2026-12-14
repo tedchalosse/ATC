@@ -9,6 +9,12 @@ let lastSugg = '';
 let lastRadioPlan = null;
 let ptt = { kind: 'key', code: 'Space', pad: -1, button: -1 };
 bindMap();
+window.api.radioBackground().then((url) => {
+  if (!url) return;
+  const photo = $('radioBackdrop');
+  photo.addEventListener('load', () => { photo.hidden = false; }, { once: true });
+  photo.src = url;
+}).catch(() => { /* Le thème uni reste disponible. */ });
 
 // ---------- onglets ----------
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => {

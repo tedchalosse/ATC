@@ -1,6 +1,7 @@
 'use strict';
 const {contextBridge} = require('electron');
 let stateListener;
+const photo = process.argv.find(arg=>arg.startsWith('--lat-test-photo='))?.split('=')[1];
 const state = connected => ({
   sim: {connected, user: connected ? {lat:44.82, lon:-0.72, hdg:90, magHdg:89, alt:3200, ialt:3200, simTime:Date.now()} : null},
   airports:{dep:{icao:'LFBD',lat:44.82,lon:-0.72,runways:[]}},
@@ -10,6 +11,7 @@ const state = connected => ({
   atc:{station:{freq:119.275,name:'Aquitaine Approche'}}, voice:{ready:false}, log:[]
 });
 contextBridge.exposeInMainWorld('api',{
+  radioBackground:()=>Promise.resolve(photo ? 'data:image/jpeg;base64,'+photo : null),
   onTx:()=>{}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
   state:()=>Promise.resolve(state(true)),
   testConnection:connected=>stateListener(state(connected))
