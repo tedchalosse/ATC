@@ -23,7 +23,7 @@ app.whenReady().then(async () => {
     out.push(elt('ndMiniStatus').textContent.startsWith('1 appareil affiché'));
     out.push(elt('ndMini').getContext('2d').getImageData(1,1,1,1).data[3] === 255);
     open('radar');
-    out.push(getComputedStyle(elt('radioBackdrop')).display === 'none');
+    out.push(getComputedStyle(elt('radioBackdrop')).display !== 'none');
     out.push(!elt('radar').hidden && elt('radio').hidden && elt('ndFullStatus').textContent.startsWith('1 appareil affiché'));
     elt('ndTraffic').click();
     out.push(elt('ndFullStatus').textContent.includes('Trafic masqué'));
@@ -81,6 +81,6 @@ app.whenReady().then(async () => {
       layout.tools.every(Boolean), JSON.stringify(layout));
   }
   console.log('Electron : Radio sans défilement à quatre tailles de fenêtre, avec historique et bandeau de mise à jour');
-  console.log('Electron : Radio, radar connecté, trafic masqué, déconnexion et carte de roulage OK');
+  console.log('Electron : fond commun à Radio et Radar, radar connecté, trafic masqué, déconnexion et carte de roulage OK');
   app.exit(0);
 }).catch(err=>{console.error(err); app.exit(1);});
