@@ -3,7 +3,12 @@
 // SID / STAR, niveau de croisière et paliers (step climbs), points de la route.
 const URL = 'https://www.simbrief.com/api/xml.fetcher.php';
 
-const num = (v) => { const n = Number(Array.isArray(v) ? v[0] : v); return Number.isFinite(n) ? n : null; };
+const num = (v) => {
+  const x = Array.isArray(v) ? v[0] : v;
+  if (x == null || typeof x === 'string' && !x.trim()) return null;
+  const n = Number(x);
+  return Number.isFinite(n) ? n : null;
+};
 const str = (v) => (v == null || typeof v === 'object' ? '' : String(v).trim());
 
 // « LFPG/0350 MTL/0370 RESMI/0390 » ou « LFPG/N0450F350 MTL/N0450F370 » → [{ fix, fl }]
@@ -50,10 +55,11 @@ function parse(j) {
   if (!j || !j.origin || !j.destination) throw new Error('Plan SimBrief incomplet.');
   const g = j.general || {};
   const fixes = [].concat((j.navlog && j.navlog.fix) || []).filter(Boolean).map((f) => ({
-    ident: str(f.ident), type: str(f.type), stage: str(f.stage), via: str(f.via_airway), sidstar: str(f.is_sid_star) === '1',
+    ident: str(f.ident), type: str(f.type), stage: str(f.stage).toUpperCase(), via: str(f.via_airway), sidstar: ['1', 'TRUE', 'Y'].includes(str(f.is_sid_star).toUpperCase()),
     lat: num(f.pos_lat), lon: num(f.pos_long), alt: num(f.altitude_feet), dist: num(f.distance)
   })).filter((f) => f.ident && f.lat != null && f.lon != null);
-  const starFix = [...fixes].reverse().find((f) => f.sidstar && f.stage === 'DES');
+  const starFix = fixes.find(f => f.sidstar && /^(DES|ARR)$/.test(f.stage) && procedure(f.via));
+  const star = [g.star, g.star_ident, j.destination.star, j.destination.star_ident, starFix?.via].map(procedure).find(Boolean) || '';
   const airline = str(g.icao_airline);
   const fltnum = str(g.flight_number);
   const callsign = (str(j.atc && j.atc.callsign) || (airline + fltnum)).toUpperCase();
@@ -64,9 +70,9 @@ function parse(j) {
   return {
     callsign, airline, flightNumber: fltnum,
     origin: { icao: str(j.origin.icao_code), runway: runway(j.origin.plan_rwy), name: str(j.origin.name), lat: num(j.origin.pos_lat), lon: num(j.origin.pos_long) },
-    dest: { icao: str(j.destination.icao_code), runway: str(j.destination.plan_rwy), name: str(j.destination.name), lat: num(j.destination.pos_lat), lon: num(j.destination.pos_long) },
+    dest: { icao: str(j.destination.icao_code), runway: runway(j.destination.plan_rwy), name: str(j.destination.name), lat: num(j.destination.pos_lat), lon: num(j.destination.pos_long) },
     alternate: str(j.alternate && j.alternate.icao_code),
-    sid: departure(j), star: starFix ? starFix.via : '',
+    sid: departure(j), star,
     initialFl, steps, route: str(g.route), aircraft: str(j.aircraft && j.aircraft.icaocode), fixes,
     cruiseKt: num(g.cruise_tas)
   };

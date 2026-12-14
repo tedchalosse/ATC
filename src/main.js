@@ -17,6 +17,7 @@ const { importCsv, fetchSchedule, mergeFlights, flightsForSim } = require('./rea
 const initialSchedules = require('./data/horaires-initiaux');
 const { Company } = require('./company');
 const { Controller } = require('./controller');
+const { topOfDescent } = require('./descent');
 const { Voice, voiceFor } = require('./voice');
 const { Metar } = require('./metar');
 const { Liaison } = require('./liaison');
@@ -213,14 +214,6 @@ function push() { send('state', state()); }
 async function refreshMetars() {
   if (!ctl || !ctl.plan) return;
   for (const icao of [ctl.plan.origin.icao, ctl.plan.dest.icao]) ctl.setMetar(icao, await metar.get(icao));
-}
-
-// point de début de descente (T/D) du plan SimBrief : le point « TOD » de la navlog,
-// sinon le premier point de la descente
-function topOfDescent(plan) {
-  const f = plan.fixes || [];
-  const t = f.find((x) => x.ident === 'TOD') || f.find((x) => x.stage === 'DES' && !/^(TOC|TOD)$/.test(x.ident));
-  return t ? { lat: t.lat, lon: t.lon, alt: t.alt, ident: t.ident, estimated: t.ident !== 'TOD' } : null;
 }
 
 function state() {

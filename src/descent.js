@@ -1,0 +1,99 @@
+'use strict';
+
+const geo = require('./geo');
+
+// SIA, AD 2 LFBD DATA STAR RWY ALL RNAV CODE 01 et CONV INSTR 01 (eAIP du 26 NOV 2026).
+// Valeurs de passage en niveaux de vol : [minimum, maximum] aux seuls points publiés.
+const LFBD_STAR = {
+  ROYAN2L: { ROYAN: [null, 150], ETPAR: [null, 120] },
+  CNA2L: { CNA: [null, 200], BD011: [80, null], VAGNA: [null, 120] },
+  LMG2L: { MARRE: [200, 240], CHALA: [160, 190], VAGNA: [null, 120] },
+  VELIN2L: { VELIN: [null, 150], LIBRU: [null, 120] },
+  MIRBA2L: { MIRBA: [null, 170], LIBRU: [null, 120] },
+  VAVIX2L: { VAVIX: [null, 150], DIRAX: [null, 90] },
+  ROYAN2K: { ROYAN: [null, 150] },
+  CNA2K: { CNA: [null, 200] },
+  LMG2K: { MARRE: [200, 240], CHALA: [160, 190] },
+  MIRBA2K: { MIRBA: [null, 170] }
+};
+
+const valid = p => Number.isFinite(p?.lat) && Number.isFinite(p?.lon);
+const procedureId = s => String(s || '').trim().toUpperCase().split('.')[0].replace(/\s/g, '');
+const descendFix = f => /^(DES|DESCENT|ARR|APP)$/.test(f.stage);
+
+function topOfDescent(plan) {
+  const fixes = (plan?.fixes || []).filter(valid);
+  const t = fixes.find(f => f.ident === 'TOD');
+  const first = t || fixes.find(f => f.stage === 'DES' && f.ident !== 'TOC');
+  return first ? { lat: first.lat, lon: first.lon, alt: first.alt, ident: first.ident, estimated: !t } : null;
+}
+
+function profile(plan) {
+  const route = [plan.origin, ...(plan.fixes || []), plan.dest].filter(valid);
+  let length = 0;
+  const points = route.map((p, i) => {
+    if (i) length += geo.nm(route[i - 1], p);
+    return { ...p, at: length };
+  });
+  const tod = points.find(p => p.ident === 'TOD');
+  const star = procedureId(plan.star);
+  const published = plan.dest.icao === 'LFBD' && Object.hasOwn(LFBD_STAR, star) ? LFBD_STAR[star] : {};
+  const terminal = points.filter((p, i) => descendFix(p) && procedureId(p.via) === star ||
+    descendFix(points[i + 1] || {}) && procedureId(points[i + 1].via) === star);
+  const positions = terminal.filter(p => Object.hasOwn(published, p.ident));
+  // Vérifie la présence sur la route de la séquence publiée. Les points communs d'une autre
+  // STAR ou un plan sans le début de la STAR ne suffisent pas pour activer ces limites.
+  const restrictions = Object.keys(published).every((fix, i) => positions[i]?.ident === fix) ?
+    positions.map(p => ({ ...p, min: published[p.ident][0], max: published[p.ident][1] })) : [];
+  return { points, tod, restrictions };
+}
+
+function progress(route, user) {
+  if (!valid(user)) return null;
+  let closest = null;
+  for (let i = 1; i < route.length; i++) {
+    const a = route[i - 1], b = route[i], length = b.at - a.at;
+    if (length < 0.01) continue;
+    const bearing = geo.bearing(a, b);
+    const offset = geo.angle(bearing, geo.bearing(a, user));
+    const distance = Math.max(0, Math.min(length, geo.nm(a, user) * Math.cos(offset * Math.PI / 180)));
+    const gap = geo.nm(user, geo.along(a, b, distance / length));
+    if (!closest || gap < closest.gap) closest = { at: a.at + distance, gap };
+  }
+  return closest && closest.gap <= 20 ? closest.at : null;
+}
+
+function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
+  const at = progress(data.points, user);
+  if (at == null || !Number.isFinite(user.ialt)) return null;
+  const ceiling = Math.min(user.ialt, currentClearance || user.ialt);
+  const fix = runwayMatches ? data.restrictions.find(p => p.at >= at - 0.5) : null;
+  if (fix) {
+    const fl = fix.max ?? fix.min;
+    if (fl * 100 >= ceiling - 99) return null;
+    return { fl, at, distance: Math.max(0, fix.at - at), ident: fix.ident, published: true, min: fix.min, max: fix.max };
+  }
+
+  // Les altitudes calculées du navlog peuvent guider le profil en route. Elles ne servent
+  // pas à inventer une clairance d'approche ou une altitude minimale certifiée.
+  const minimum = Math.max(8000, Math.ceil((elevation + 6000) / 1000) * 1000);
+  for (const p of data.points) {
+    if (p.at <= at + 1 || !descendFix(p) || !Number.isFinite(p.alt) || p.alt <= 0 ||
+        (!runwayMatches && (p.sidstar || p.stage !== 'DES'))) continue;
+    const ft = Math.max(minimum, Math.ceil(p.alt / 1000) * 1000);
+    if (ft < ceiling - 99) return { fl: ft / 100, at, distance: p.at - at, ident: p.ident, published: false };
+  }
+  return null;
+}
+
+function descentDue(data, user, target, distanceToAirport, elevation) {
+  const at = target?.at ?? progress(data.points, user);
+  const planningWindow = target ? Math.max(0, (user.ialt - target.fl * 100) / 300) + 8 : Infinity;
+  if (target?.published && target.distance <= planningWindow) return true;
+  if (data.tod && at != null) return at >= data.tod.at - 3;
+  if (target) return target.distance <= planningWindow;
+  const distanceToGo = Math.max(0, (user.ialt - elevation) / 1000 * 3) + 15;
+  return distanceToAirport <= distanceToGo;
+}
+
+module.exports = { profile, nextClearance, descentDue, topOfDescent };

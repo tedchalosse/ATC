@@ -33,6 +33,7 @@ const OFP = {
   navlog: { fix: [
     { ident: 'OPALE', stage: 'CLB', via_airway: 'OPALE5A', is_sid_star: '1', pos_lat: '48.95', pos_long: '2.30', altitude_feet: '8000' },
     { ident: 'MTL', stage: 'CRZ', via_airway: 'UN491', is_sid_star: '0', pos_lat: '46.60', pos_long: '4.20', altitude_feet: '35000' },
+    { ident: 'TOD', stage: 'DES', via_airway: 'DCT', pos_lat: '45.110', pos_long: '4.643', altitude_feet: '35000' },
     { ident: 'ARLES', stage: 'DES', via_airway: 'ARLES1M', is_sid_star: '1', pos_lat: '43.70', pos_long: '4.70', altitude_feet: '9000' }
   ] }
 };
@@ -186,14 +187,14 @@ const OFP = {
     assert.strictEqual(c.view().stepOffer, null);
 
     // descente, approche, tour
-    t += 600000; const tod = Object.assign({ onGround: false, gs: 450, ialt: 37000, agl: 36800 }, geo.dest(LFML, 340, 110));
+    t += 600000; const tod = Object.assign({ onGround: false, gs: 450, ialt: 37000, agl: 36800 }, c.plan.fixes.find(p => p.ident === 'TOD'));
     c.tick(tod, []);
     // en arrivant dans le secteur de Marseille : passage au centre suivant, puis la descente
     assert(/contactez Marseille Contrôle/.test(last().text), last().text);
     c.pilotSays(c.checkinText(), 'checkin'); await flush();
     t += 100000; c.tick(tod, []); await flush();
-    assert(/descendez à votre discrétion niveau 100, attendez l’arrivée ARLES1M, piste 31R/.test(last().text), last().text);
-    c.pilotSays('descendons niveau 100, piste 31 droite, Tricolore 1204'); await flush();
+    assert(/descendez à votre discrétion niveau 90, attendez l’arrivée ARLES1M, piste 31R/.test(last().text), last().text);
+    c.pilotSays('descendons niveau 90, piste 31 droite, Tricolore 1204'); await flush();
     t += 600000; const des = Object.assign({ onGround: false, gs: 300, ialt: 15000, agl: 14900 }, geo.dest(LFML, 340, 40));
     c.tick(des, []);
     assert(/contactez Provence Approche 120\.2|contactez Marseille Approche 120\.2/.test(last().text), last().text);
@@ -246,6 +247,49 @@ const OFP = {
     t += 300000; c.tick(parked, []); t += 30000; c.tick(parked, []);
     assert.strictEqual(c.phase, 'done');
     assert(out.filter((m) => m.kind === 'atc').length >= 20);
+  });
+
+  await test('Paris–Bordeaux : point de descente et restrictions CNA2L', async () => {
+    let now = 100000;
+    const c = new Controller({ delay: 0, copilotDelay: 0, speechMsPerChar: 0, now: () => now, settings: { copilotMode: true } });
+    const pos = (lat, ialt = 32000) => ({ lat, lon: -0.5, ialt, agl: ialt - 180, gs: 320, onGround: false });
+    const lfbd = { ...pos(44.83), icao: 'LFBD', runway: '23', alt: 166 };
+    const fixes = [
+      { ident: 'TOD', stage: 'DES', lat: 46.7, lon: -0.5, alt: 32000 },
+      ...[['CNA', 45.65, 16000], ['BD011', 45.46, 7000], ['BD002', 45.16, 11000], ['VAGNA', 45.05, 10000]].map(([ident, lat, alt]) =>
+        ({ ident, lat, lon: -0.5, alt, stage: 'DES', via: 'CNA2L', sidstar: true }))
+    ];
+    c.setPlan({ callsign: 'LAT1204', origin: { ...pos(49), icao: 'LFPG' }, dest: lfbd, star: 'CNA2L', fixes, initialFl: 320, steps: [] });
+    c.setAirports(LFPG, lfbd);
+    c.phase = 'cruise'; c.station = 'center'; c.centerCur = 'Bordeaux'; c.centerAt = now; c.clearedFt = 32000;
+    let out = []; c.on('tx', m => out.push(m));
+    c.tick(pos(47.1), []); // à 24 NM du T/D, trop tôt et loin de la première contrainte
+    assert.strictEqual(c.clearedFt, 32000);
+    c.tick(pos(46.71), []);
+    assert.strictEqual(c.clearedFt, 20000, 'FL200 MAX, distinct des 16 000 pieds calculés dans le navlog');
+    assert.match(out.at(-1).text, /niveau 200.*franchissez CNA/);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert(out.some(m => m.byCopilot && /niveau 200/.test(m.text)));
+    now += 90000;
+    c.tick(pos(45.75,20000), []);
+    assert.strictEqual(c.clearedFt, 20000, 'la contrainte précédente reste active jusqu’au point');
+    now += 90000;
+    c.tick(pos(45.63,20000), []);
+    assert.strictEqual(c.clearedFt, 8000, 'minimum publié à BD011, malgré 7 000 pieds dans SimBrief');
+    c.arrRwy = { name: '05' };
+    assert.strictEqual(c.descentTarget(), null, 'STAR du plan désactivée après changement de piste');
+  });
+
+  await test('sans profil exploitable, aucune altitude de descente inventée', () => {
+    const c = new Controller({ delay: 0 });
+    const plan = simbrief.parse({ ...OFP, navlog: { fix: [] } });
+    c.setPlan(plan); c.setAirports(LFPG, LFML);
+    c.phase = 'cruise'; c.station = 'center'; c.centerCur = 'Marseille'; c.clearedFt = 28000;
+    c.lastUser = { ...geo.dest(LFML, 340, 90), ialt: 28000, onGround: false };
+    const reply = c.giveDescent(true);
+    assert.match(reply.text, /maintenez votre niveau/);
+    assert.strictEqual(c.clearedFt, 28000);
+    assert.strictEqual(c.phase, 'cruise');
   });
 
   await test('les autres avions parlent sur la fréquence de la Tour', async () => {
