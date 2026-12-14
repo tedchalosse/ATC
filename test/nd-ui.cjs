@@ -80,6 +80,38 @@ app.whenReady().then(async () => {
     assert.ok(layout.fit && layout.visible && layout.radarHeight >= 95 && layout.chatScrolls &&
       layout.tools.every(Boolean), JSON.stringify(layout));
   }
+  // Nouveau cahier des charges : les trois pages utilisent le même fond et
+  // aucun document ne défile, même lorsque la fenêtre devient plus compacte.
+  for (const [width,height] of [[1440,900],[1280,720],[920,590]]) {
+    win.setContentSize(width,height);
+    for(const tab of ['trafic','radar','reglages']){
+      const result=await win.webContents.executeJavaScript(`new Promise(resolve => {
+        document.querySelector('[data-tab="${tab}"]').click();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const image=document.getElementById('radioBackdrop');
+          const body=document.scrollingElement;
+          const page=document.getElementById('${tab}');
+          const inView=id => {
+            const e=document.getElementById(id);
+            if(!e)return false;
+            const r=e.getBoundingClientRect();
+            return r.width>0&&r.height>0&&r.top>=0&&r.bottom<=innerHeight+1;
+          };
+          const visible = '${tab}'==='trafic' ? ['ground','trafficPrev','trafficNext'].every(inView)
+            : '${tab}'==='radar' ? inView('ndFull') : inView('save');
+          resolve({
+            backdrop:getComputedStyle(image).display!=='none',
+            noDocumentScroll:body.scrollHeight<=innerHeight+1&&body.scrollWidth<=innerWidth+1&&scrollY===0,
+            visible,
+            pageVisible:!page.hidden
+          });
+        }));
+      })`);
+      assert.ok(result.backdrop&&result.noDocumentScroll&&result.visible&&result.pageVisible,
+        'Onglet '+tab+' à '+width+'×'+height+': '+JSON.stringify(result));
+    }
+  }
+  console.log('Electron : fond commun et navigation sans défilement sur Trafic, Radar et Réglages');
   console.log('Electron : Radio sans défilement à quatre tailles de fenêtre, avec historique et bandeau de mise à jour');
   console.log('Electron : fond commun à Radio et Radar, radar connecté, trafic masqué, déconnexion et carte de roulage OK');
   app.exit(0);
