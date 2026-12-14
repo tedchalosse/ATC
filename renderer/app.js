@@ -6,6 +6,7 @@ const hm = (t) => (t ? new Date(t).toISOString().slice(11, 16) : '--:--');
 let S = null;
 let formLoaded = false;
 let lastSugg = '';
+let lastRadioPlan = null;
 let ptt = { kind: 'key', code: 'Space', pad: -1, button: -1 };
 bindMap();
 
@@ -14,8 +15,26 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
   document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x === b));
   document.querySelectorAll('.page').forEach((p) => { p.hidden = p.id !== b.dataset.tab; });
   if (b.dataset.tab === 'trafic') drawGround();
+  renderND();
 }));
+$('openTaxiMap').addEventListener('click', () => {
+  document.querySelector('[data-tab="trafic"]').click();
+  $('mAirport').click();
+});
+$('radarRadio').addEventListener('click', () => document.querySelector('[data-tab="radio"]').click());
+$('ndRange').addEventListener('change', renderND);
+$('ndTraffic').addEventListener('change', renderND);
+window.addEventListener('resize', renderND);
 document.addEventListener('pointerdown', () => Radio.unlock(), { once: true });
+
+function renderND() {
+  const full = !$('radar').hidden;
+  if (!full && $('radio').hidden) return;
+  const canvas = full ? $('ndFull') : $('ndMini');
+  const status = AvionicsND.draw(canvas, S, full ? Number($('ndRange').value) : 20, !full || $('ndTraffic').checked);
+  const el = full ? $('ndFullStatus') : $('ndMiniStatus');
+  if (el.textContent !== status) el.textContent = status;
+}
 
 // ---------- radio ----------
 function bubble(m) {
@@ -28,6 +47,10 @@ function bubble(m) {
   const chat = $('chat');
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
   chat.appendChild(d);
+  if (m.kind === 'atc') {
+    $('lastRadioInstruction').textContent = m.text;
+    $('lastRadioInstruction').hidden = !m.text;
+  }
   while (chat.children.length > 120) chat.removeChild(chat.firstChild);
   if (atBottom || m.kind === 'me' || m.kind === 'atc') chat.scrollTop = chat.scrollHeight;
   return d;
@@ -57,12 +80,12 @@ $('sendForm').addEventListener('submit', (e) => { e.preventDefault(); say($('msg
 let recording = false;
 async function pttDown() {
   if (recording) return;
-  recording = true; $('ptt').classList.add('rec'); $('ptt').textContent = 'Je vous écoute…';
-  try { await Radio.startRec(); } catch (e) { recording = false; $('ptt').classList.remove('rec'); $('ptt').textContent = 'Parler'; $('pttHint').textContent = 'Micro inaccessible : ' + e.message; }
+  recording = true; showPtt(true);
+  try { await Radio.startRec(); } catch (e) { recording = false; showPtt(false); $('pttHint').textContent = 'Micro inaccessible : ' + e.message; }
 }
 async function pttUp() {
   if (!recording) return;
-  recording = false; $('ptt').classList.remove('rec'); $('ptt').textContent = 'Parler';
+  recording = false; showPtt(false);
   const wav = Radio.stopRec();
   if (!wav) { $('pttHint').textContent = 'Message trop court : maintenez le bouton pendant que vous parlez.'; return; }
   $('pttHint').textContent = 'Transcription…';
@@ -72,9 +95,16 @@ async function pttUp() {
   $('pttHint').textContent = '';
   say(r.text, null, true);
 }
-$('ptt').addEventListener('pointerdown', pttDown);
-$('ptt').addEventListener('pointerup', pttUp);
-$('ptt').addEventListener('pointerleave', pttUp);
+function showPtt(active) {
+  for (const id of ['ptt', 'radarPtt']) {
+    $(id).classList.toggle('rec', active);
+    $(id).textContent = active ? 'Je vous écoute…' : 'Parler';
+  }
+}
+for (const id of ['ptt', 'radarPtt']) {
+  $(id).addEventListener('pointerdown', pttDown);
+  for (const event of ['pointerup', 'pointerleave', 'pointercancel']) $(id).addEventListener(event, pttUp);
+}
 const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'); };
 let learning = false;
 document.addEventListener('keydown', (e) => {
@@ -131,6 +161,12 @@ function render(s) {
   $('clock').textContent = hm(t) + ' UTC' + (s.sim.user ? '' : ' (PC)');
   const a = s.atc || {};
   const p = a.plan;
+  const radioPlan = p ? [p.callsign, p.origin.icao, p.dest.icao].join('/') : null;
+  if (radioPlan !== lastRadioPlan) {
+    lastRadioPlan = radioPlan;
+    $('lastRadioInstruction').hidden = true;
+    $('lastRadioInstruction').textContent = '';
+  }
   $('planPill').textContent = p ? `Plan SimBrief · ${p.callsign} ${p.origin.icao} → ${p.dest.icao}` : 'Pas de plan SimBrief';
   $('planErr').textContent = s.planErr || '';
   $('cancelFlight').hidden = !p;
@@ -195,6 +231,7 @@ function render(s) {
   $('log').textContent = s.log.join('\n');
   if (!formLoaded) fillForm(s.settings);
   if (!$('trafic').hidden) drawGround();
+  renderND();
 }
 
 // ---------- réglages ----------

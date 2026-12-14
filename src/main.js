@@ -223,7 +223,7 @@ function state() {
   return {
     version: app.getVersion(),
     gsxConnected: !!gsx?.connected, pushStatus: ctl?.phase === 'push' ? pushStatus : '',
-    sim: { connected: !!(sim && sim.connected), user: u ? { lat: u.lat, lon: u.lon, ialt: u.ialt, gs: u.gs, onGround: u.onGround, wind: u.wind, simTime: u.simTime, hdg: u.hdg, magHdg: u.magHdg } : null },
+    sim: { connected: !!(sim && sim.connected), user: u ? { lat: u.lat, lon: u.lon, alt: u.alt, ialt: u.ialt, gs: u.gs, onGround: u.onGround, wind: u.wind, simTime: u.simTime, hdg: u.hdg, magHdg: u.magHdg } : null },
     mapAvailable: !!ctl?.currentMap(), atc: ctl ? ctl.view() : null, planErr, copilote: !!(liaison && liaison.connected),
     route: ctl && ctl.plan ? (ctl.plan.fixes || []).map((f) => ({ ident: f.ident, lat: f.lat, lon: f.lon, stage: f.stage })) : [],
     tod: ctl && ctl.plan ? topOfDescent(ctl.plan) : null,

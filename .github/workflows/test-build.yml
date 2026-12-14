@@ -19,6 +19,9 @@ jobs:
         run: npm ci
       - name: Tests
         run: npm test
+      - name: Vérifier Radio et Radar dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/nd-ui.cjs
       - name: Fabriquer l'installateur
         run: npm run dist
       - name: Ranger l'installateur

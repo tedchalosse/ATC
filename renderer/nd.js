@@ -1,0 +1,114 @@
+'use strict';
+
+const AvionicsND = (() => {
+  const RAD = Math.PI / 180;
+  const good = p => p && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
+  const wrap = degrees => ((degrees + 180) % 360 + 360) % 360 - 180;
+  const heading = degrees => (Math.round(degrees) % 360 + 360) % 360;
+  const pad = (n, size = 3) => String(n).padStart(size, '0');
+
+  function project(p, own, trueHeading) {
+    if (!good(p) || !good(own) || !Number.isFinite(trueHeading)) return null;
+    const north = (p.lat - own.lat) * 60;
+    const east = wrap(p.lon - own.lon) * 60 * Math.cos(own.lat * RAD);
+    const sin = Math.sin(trueHeading * RAD), cos = Math.cos(trueHeading * RAD);
+    return { right: east * cos - north * sin, forward: north * cos + east * sin, nm: Math.hypot(north, east) };
+  }
+
+  function relativeAlt(targetAlt, ownAlt) {
+    if (!Number.isFinite(targetAlt) || !Number.isFinite(ownAlt)) return '';
+    const delta = Math.round((targetAlt - ownAlt) / 100);
+    return (delta < 0 ? '−' : '+') + pad(Math.abs(delta), 2);
+  }
+
+  const arcHalf = 60 * RAD;
+  const inArc = (p, range) => p && p.forward > 0 && p.nm <= range && Math.abs(Math.atan2(p.right, p.forward)) < arcHalf;
+  const info = 'WX indisponible · aucune source météo connectée';
+
+  function draw(canvas, state, range = 20, showTraffic = true) {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h || ![10, 20, 40, 80].includes(range)) return 'Radar indisponible';
+    const dpi = Math.min(2, Math.max(1, globalThis.devicePixelRatio || 1));
+    const W = Math.round(w * dpi), H = Math.round(h * dpi);
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return 'Radar indisponible';
+    ctx.setTransform(dpi, 0, 0, dpi, 0, 0);
+    ctx.fillStyle = '#080d11';
+    ctx.fillRect(0, 0, w, h);
+    const write = (value, x, y, color = '#dce9ec', size = 12, align = 'left') => {
+      ctx.font = size + 'px Consolas, monospace'; ctx.fillStyle = color; ctx.textAlign = align;
+      ctx.fillText(value, x, y);
+    };
+    const stroke = (points, color, width = 1) => {
+      ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = width;
+      for (let i = 0; i < points.length; i++) {
+        const [x,y] = points[i]; if (i) ctx.lineTo(x,y); else ctx.moveTo(x,y);
+      }
+      ctx.stroke();
+    };
+    const own = state?.sim?.user;
+    if (!state?.sim?.connected || !good(own) || !Number.isFinite(own.hdg)) {
+      write('EN ATTENTE DU SIMULATEUR', w / 2, h / 2, '#9cb2bc', 12, 'center');
+      write('SIMULATION', 12, h - 12, '#728a98', 10);
+      return 'En attente du simulateur';
+    }
+    const full = w > 620, cx = w / 2, cy = h - 25;
+    const radius = Math.max(24, Math.min(h - 58, w * .42));
+    const pos = p => [cx + p.right * radius / range, cy - p.forward * radius / range];
+    const polar = (r,a) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+    const mag = Number.isFinite(own.magHdg), compass = mag ? own.magHdg : own.hdg;
+    write('HDG ' + pad(heading(compass)) + (mag ? ' MAG' : ' TRUE'), 12, 21, '#dce9ec', 12);
+    write(range + ' NM', w - 12, 21, '#74dcf0', 12, 'right');
+    const arc = r => ctx.arc(cx, cy, r, -Math.PI / 2 - arcHalf, -Math.PI / 2 + arcHalf);
+    ctx.beginPath(); arc(radius); ctx.strokeStyle = '#a8bac3'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.setLineDash([3,5]); ctx.beginPath(); arc(radius / 2); ctx.strokeStyle = '#607c8a'; ctx.stroke(); ctx.setLineDash([]);
+    for (let d = -55; d <= 55; d += 5) {
+      stroke([polar(radius,d*RAD),polar(radius-(d%10===0?7:4),d*RAD)], '#c1d5dd');
+      if (d % 20 === 0) {
+        const [x,y] = polar(radius + 11,d*RAD);
+        write(pad(Math.round(heading(compass+d) / 10) % 36, 2), x, y + 3, '#dce9ec', 10, 'center');
+      }
+    }
+    const [ix,iy] = polar(radius - 1,0);
+    stroke([[ix-4,iy+7],[ix,iy+2],[ix+4,iy+7],[ix-4,iy+7]], '#74dcf0');
+    // Keep the plan and all traffic inside the forward-facing scan.
+    ctx.save(); ctx.beginPath(); ctx.moveTo(cx,cy); arc(radius-2); ctx.closePath(); ctx.clip();
+    const points = (state.route || []).filter(p => !/^(TOC|TOD)$/.test(p.ident || '')).map(p=>project(p,own,own.hdg)).filter(Boolean);
+    if (!own.onGround && points.length > 1) {
+      // Draw only the filed polyline: never imply a direct-to that ATC did not clear.
+      stroke(points.map(pos),'#67e5a0',1.25);
+    }
+    const seen = new Set(), plotted = [];
+    if (showTraffic) {
+      for (const target of state.aircraft || []) {
+        if (target.onGround) continue;
+        const p = project(target,own,own.hdg);
+        if (!inArc(p,range) || p.nm < .02) continue;
+        if (target.callsign && seen.has(target.callsign)) continue;
+        if (target.callsign) seen.add(target.callsign);
+        plotted.push({ target, p });
+      }
+      plotted.sort((a,b)=>a.p.nm-b.p.nm);
+      for (const {target,p} of plotted.slice(0, full ? 35 : 12)) {
+        const [x,y]=pos(p), c=target.isLat ? '#74dcf0' : '#dce9ec';
+        stroke([[x,y-4],[x+4,y],[x,y+4],[x-4,y],[x,y-4]],c,1.15);
+        const delta = relativeAlt(target.alt,own.alt);
+        if (delta) write(delta,x+7,y-4,c,10);
+        if (full && target.callsign) write(String(target.callsign).slice(0,14),x+7,y+9,c,10);
+      }
+    }
+    ctx.restore();
+    stroke([[cx-9,cy],[cx+9,cy]],'#eee',1.4);
+    stroke([[cx,cy-7],[cx,cy+6]],'#eee',1.4);
+    stroke([[cx-4,cy+5],[cx+4,cy+5]],'#eee');
+    write('WX —',12,h-29,'#e6c27b',11);
+    write(showTraffic ? 'TRAFIC SIM' : 'TRAFIC MASQUÉ',12,h-12,'#74dcf0',11);
+    write('ARC',w-12,h-12,'#a8bac3',11,'right');
+    const count = Math.min(plotted.length, full ? 35 : 12);
+    return (showTraffic ? count + (count > 1 ? ' appareils' : ' appareil') + ' affiché' + (count > 1 ? 's' : '') : 'Trafic masqué') + ' · ' + info;
+  }
+
+  return { draw, project, inArc, relativeAlt };
+})();
+if (typeof module !== 'undefined') module.exports = AvionicsND;

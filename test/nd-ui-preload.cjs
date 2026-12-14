@@ -1,0 +1,16 @@
+'use strict';
+const {contextBridge} = require('electron');
+let stateListener;
+const state = connected => ({
+  sim: {connected, user: connected ? {lat:44.82, lon:-0.72, hdg:90, magHdg:89, alt:3200, ialt:3200, simTime:Date.now()} : null},
+  airports:{dep:{icao:'LFBD',lat:44.82,lon:-0.72,runways:[]}},
+  settings: {ptt:{kind:'key',code:'Space'}, radioEffect:false},
+  aircraft: [{lat:44.82,lon:-0.55,alt:3800,callsign:'LAT123',isLat:true}],
+  traffic:{flights:[],schedule:{eligible:0,base:0,imported:0},counts:{lat:1,others:0},fsltl:{found:false}},
+  atc:{station:{freq:119.275,name:'Aquitaine Approche'}}, voice:{ready:false}, log:[]
+});
+contextBridge.exposeInMainWorld('api',{
+  onTx:()=>{}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
+  state:()=>Promise.resolve(state(true)),
+  testConnection:connected=>stateListener(state(connected))
+});
