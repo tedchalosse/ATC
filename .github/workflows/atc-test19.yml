@@ -1,0 +1,26 @@
+name: ATC Test.19 Windows
+on:
+  push:
+    branches:
+      - test-fond-ecrans-0.1.0-test.19
+  workflow_dispatch:
+jobs:
+  test-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install
+      - name: Automated ATC tests
+        run: npm test
+      - name: Build Windows installer
+        run: npm run dist
+      - name: Publish test artifact only
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Test-19-Windows
+          path: dist/*.exe
+          if-no-files-found: error
