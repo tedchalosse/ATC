@@ -6,6 +6,7 @@
 <title>ATC</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="avionics.css">
+<link rel="stylesheet" href="unified-layout.css">
 </head>
 <body>
 <img id="radioBackdrop" alt="" aria-hidden="true" hidden>
@@ -168,7 +169,8 @@
       <div class="card">
         <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip red" id="cLat">0 avion LAT</span><span class="chip blue" id="cOth">0 autre compagnie</span></div></div>
         <p class="foot" id="scheduleSummary"></p>
-        <div class="scroll"><table><thead><tr><th>Vol</th><th>Trajet</th><th>Départ</th><th>Arrivée</th><th>Avion</th><th>État</th></tr></thead><tbody id="tTraffic"></tbody></table></div>
+        <div class="scroll" id="trafficTable"><table><thead><tr><th>Vol</th><th>Trajet</th><th>Départ</th><th>Arrivée</th><th>Avion</th><th>État</th></tr></thead><tbody id="tTraffic"></tbody></table></div>
+        <div class="traffic-pages" aria-label="Pagination du trafic"><button type="button" class="btn ghost" id="trafficPrev">Précédent</button><span id="trafficPageInfo" aria-live="polite">Page 1</span><button type="button" class="btn ghost" id="trafficNext">Suivant</button></div>
         <p class="foot" id="tFoot"></p>
       </div>
     </div>
@@ -195,7 +197,15 @@
 
 <!-- REGLAGES -->
 <section class="page" id="reglages" hidden>
-  <h1>Réglages</h1>
+  <div class="settings-head"><h1>Réglages</h1>
+    <div class="settings-tabs" role="group" aria-label="Catégories de réglages">
+      <button type="button" class="settings-tab on" data-settings="0">Contrôle</button>
+      <button type="button" class="settings-tab" data-settings="1">Voix</button>
+      <button type="button" class="settings-tab" data-settings="2">Trafic</button>
+      <button type="button" class="settings-tab" data-settings="3">Horaires</button>
+      <button type="button" class="settings-tab" data-settings="4">Avions & journal</button>
+    </div>
+  </div>
   <div class="grid">
     <div class="card pad stack">
       <h2>Contrôle</h2>
