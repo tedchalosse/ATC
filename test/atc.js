@@ -464,7 +464,7 @@ const OFP = {
       assert(ready(), description);
     };
     c.tick(at(40,9000), []);
-    await until(() => !c.flags.needCheckin && out.some(m => m.byCopilot && m.station === 'Aquitaine Approche'), 'premier contact approche');
+    await until(() => c.phase === 'approach' && !c.flags.needCheckin && !c.expect && out.some(m => m.byCopilot && m.station === 'Aquitaine Approche'), 'premier contact approche');
     assert(out.some(m => /contactez Aquitaine Approche 119.275/.test(m.text)));
     assert(out.some(m => m.byCopilot && m.station === 'Aquitaine Approche'));
     now += 5000;
