@@ -1,0 +1,116 @@
+/* ATC 0.1.0-test.19 — fond Tour commun à tous les écrans.
+   Interface plein cadre ; les listes longues ont une pagination explicite. */
+:root{--flight-bg:#101820}
+html,body{height:100%;margin:0;overflow:hidden}
+body{height:100dvh;display:flex;flex-direction:column;background:var(--flight-bg);position:relative}
+body > :is(.top,.update,.tabs){flex:none}
+body > main{flex:1;min-height:0;overflow:hidden;padding:11px 15px;position:relative;z-index:1}
+main > .page:not([hidden]){height:100%;min-height:0;overflow:hidden}
+body:has(#radioBackdrop:not([hidden])) > #radioBackdrop{
+ display:block!important;position:fixed;inset:0;width:100%;height:100%;
+ object-fit:cover;object-position:center 55%;opacity:.60;pointer-events:none;z-index:0
+}
+body:has(#radioBackdrop:not([hidden])) > :is(.top,.update,.tabs,main){position:relative;z-index:1}
+:is(#trafic,#radar,#reglages) .card{
+ background:rgb(20 35 49 / 88%);color:var(--flight-text);
+ border:1px solid var(--flight-line);box-shadow:0 12px 25px #00000028
+}
+:is(#trafic,#radar,#reglages) :is(h1,h2){color:var(--flight-text)}
+:is(#trafic,#radar,#reglages) :is(p,.small,.foot,.row,.col,.check){color:#B9CEDC}
+:is(#trafic,#radar,#reglages) .head{border-color:var(--flight-line)}
+:is(#trafic,#radar,#reglages) :is(input,select){
+ background:#102332;color:#EAF6FC;border:1px solid #416079
+}
+:is(#trafic,#radar,#reglages) input[type=checkbox]{accent-color:#74CADB}
+:is(#trafic,#radar,#reglages) .btn.ghost{
+ background:#1A3546;color:#E0F5FD;border:1px solid #517A91
+}
+:is(#trafic,#radar,#reglages) .btn.navy{background:#26556A;color:#fff}
+#trafic .cols{height:100%;min-height:0;display:grid;grid-template-columns:minmax(0,2fr) minmax(255px,.86fr);gap:10px;align-items:stretch}
+#trafic .main,#trafic .side{min-height:0;min-width:0;display:flex;flex-direction:column;gap:10px}
+#trafic .main{flex:none}
+#trafic .main > .card:first-child{
+ display:flex;flex-direction:column;min-height:0;flex:1 1 57%;overflow:hidden
+}
+#trafic .main > .card:nth-child(2){
+ display:flex;flex-direction:column;min-height:0;flex:1 1 43%;overflow:hidden
+}
+#trafic .side > .card{min-height:0;flex:1 1 50%;overflow:hidden}
+#trafic .side .card{padding:10px 12px;gap:7px}
+#trafic .side .card h2{font-size:15px}
+#trafic .side .card > div:not(.row){font-size:11px;line-height:1.35}
+#trafic .side .card > p{font-size:11px}
+#trafic .head{padding:8px 11px;gap:5px}
+#trafic .head h1,#trafic .head h2{font-size:16px}
+#trafic .maphead{flex:none;gap:5px}
+#trafic .maplocation{font-size:11px}
+#trafic .mapbtns button{min-height:27px;font-size:12px;padding:0 8px}
+#trafic .mapwrap{flex:1;min-height:0;overflow:hidden}
+#trafic #ground{height:100%!important;width:100%;min-height:0}
+#trafic .mapfoot{flex:none;padding:6px 10px}
+#trafic .mapfoot .legend{font-size:10px;gap:4px 10px}
+#trafic .scroll{flex:1;min-height:0;max-height:none;overflow:hidden}
+#trafic table{table-layout:fixed;width:100%;font-size:11px}
+#trafic th{position:static;background:#132B3A;color:#BDD9E8;padding:5px 7px;font-size:10px}
+#trafic td{padding:5px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:#385263;color:#E9F5FA}
+#trafic th:nth-child(1){width:14%}#trafic th:nth-child(2){width:24%}
+#trafic th:nth-child(3),#trafic th:nth-child(4){width:12%}
+#trafic th:nth-child(5){width:20%}#trafic th:nth-child(6){width:18%}
+#trafic .chip{font-size:10px;padding:3px 7px}
+#trafic #scheduleSummary{padding:4px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#trafic .traffic-pages{display:flex;justify-content:center;align-items:center;gap:8px;min-height:29px;flex:none;color:#E7FAFF;font-size:11px}
+#trafic .traffic-pages button{padding:4px 9px;font-size:11px}
+#trafic #tFoot{padding:3px 10px 6px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#radar{height:100%;min-height:0}
+#radar > .card{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;gap:7px;padding:10px}
+#radar .nd-top{flex:none}
+#radar .nd-top h1{font-size:18px}
+#radar .nd-controls{flex-wrap:wrap;justify-content:flex-end;gap:5px}
+#radar .nd-controls .btn{padding:6px 10px}
+#radar #ndFull{flex:1;height:0;min-height:0;width:100%}
+#radar .small{flex:none;margin:0;font-size:11px}
+#reglages{display:flex;flex-direction:column;gap:8px}
+#reglages .settings-head{display:flex;flex:none;align-items:center;gap:15px;justify-content:space-between}
+#reglages .settings-head h1{font-size:19px}
+#reglages .settings-tabs{display:flex;flex-wrap:wrap;gap:5px}
+#reglages .settings-tab{
+ background:#18364A;color:#D2E8F4;border:1px solid #446C83;border-radius:7px;
+ font:600 12px "Segoe UI",sans-serif;padding:7px 11px;cursor:pointer
+}
+#reglages .settings-tab.on{background:#2C6479;border-color:#78C9DA;color:#FFFFFF}
+#reglages .grid{flex:1;min-height:0;display:block;margin:0;overflow:hidden}
+#reglages .grid>.card{display:none!important}
+#reglages .grid>.card.settings-active{
+ display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));
+ align-content:start;column-gap:20px;row-gap:8px;height:100%;min-height:0;
+ overflow:hidden;padding:14px 18px
+}
+#reglages .grid>.card.settings-active>h2{grid-column:1/-1;font-size:16px}
+#reglages .grid>.card.settings-active>:is(.row,.col,.check,.inline,p,div){min-width:0}
+#reglages .grid>.card.settings-active :is(label,.small,p){font-size:12px;line-height:1.3}
+#reglages .grid>.card.settings-active :is(input,select){min-height:28px;padding:5px 8px}
+#reglages .grid>.card.settings-active .inline{flex-wrap:wrap;gap:6px}
+#reglages .grid>.card.settings-active .btn{padding:6px 9px;font-size:12px}
+#reglages .grid>.card.settings-active .log{max-height:80px;overflow:hidden;background:#0E2534;color:#CFE9F3;font-size:10px}
+#reglages .actions{flex:none;margin:0;justify-content:flex-end;padding:4px 1px}
+#reglages .actions .btn{padding:8px 15px}
+#reglages .grid>.card.settings-active input[type=checkbox]{min-height:0}
+@media(max-height:780px){
+ body>.top{padding:7px 15px;gap:7px}
+ body>.top .pill{padding:5px 8px;font-size:11px}
+ body>.tabs .tab{padding:8px 12px}
+ body>main{padding:7px 10px}
+ #trafic .side .card{padding:7px 9px;gap:4px}
+ #trafic .side .card>div:not(.row){font-size:10px}
+ #trafic .side .card>p{font-size:10px}
+ #trafic .mapfoot{padding:3px 8px}
+ #reglages .grid>.card.settings-active{gap:5px 14px;padding:9px 13px}
+ #reglages .grid>.card.settings-active :is(label,.small,p){font-size:11px}
+ #reglages .settings-tab{padding:5px 8px}
+}
+@media(max-width:1000px){
+ #trafic .cols{grid-template-columns:minmax(0,1fr) 220px}
+ #trafic .side .card:nth-child(2)>div{font-size:10px}
+ #reglages .grid>.card.settings-active{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #reglages .settings-head{align-items:flex-start;flex-direction:column;gap:5px}
+}
