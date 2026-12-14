@@ -20,7 +20,9 @@ window.api.radioBackground().then((url) => {
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x === b));
   document.querySelectorAll('.page').forEach((p) => { p.hidden = p.id !== b.dataset.tab; });
-  if (b.dataset.tab === 'trafic') drawGround();
+  if (b.dataset.tab === 'trafic') {
+    requestAnimationFrame(() => { drawGround(); renderTrafficPage(); });
+  }
   renderND();
 }));
 $('openTaxiMap').addEventListener('click', () => {
@@ -31,6 +33,9 @@ $('radarRadio').addEventListener('click', () => document.querySelector('[data-ta
 $('ndRange').addEventListener('change', renderND);
 $('ndTraffic').addEventListener('change', renderND);
 window.addEventListener('resize', renderND);
+window.addEventListener('resize', () => {
+  if (!$('trafic').hidden) requestAnimationFrame(() => { renderTrafficPage(); drawGround(); });
+});
 document.addEventListener('pointerdown', () => Radio.unlock(), { once: true });
 
 function renderND() {
@@ -41,6 +46,43 @@ function renderND() {
   const el = full ? $('ndFullStatus') : $('ndMiniStatus');
   if (el.textContent !== status) { el.textContent = status; el.title = status; }
 }
+
+// Longues listes : pagination sans scrollbar, lignes ajustées à la place disponible.
+let trafficPage = 0;
+function trafficPageSize() {
+  const panel = $('trafficTable');
+  const h = panel.clientHeight || 180;
+  return Math.max(2, Math.floor((h - 28) / 28));
+}
+function renderTrafficPage() {
+  if (!S || !S.traffic) return;
+  const flights = S.traffic.flights || [];
+  const pageSize = trafficPageSize();
+  const totalPages = Math.max(1, Math.ceil(flights.length / pageSize));
+  trafficPage = Math.max(0, Math.min(trafficPage, totalPages - 1));
+  const page = flights.slice(trafficPage * pageSize, (trafficPage + 1) * pageSize);
+  $('tTraffic').innerHTML = page.length
+    ? page.map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${esc(f.from)} → ${esc(f.to)}</td><td>${hm(f.dep)}</td><td>${hm(f.arr)}</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
+    : `<tr class="empty"><td colspan="6">${S.traffic.enabled ? 'Aucun vol pour le moment.' : 'Trafic désactivé (Réglages).'}</td></tr>`;
+  $('trafficPageInfo').textContent = 'Page ' + (trafficPage + 1) + ' / ' + totalPages + ' · ' + flights.length + ' vols';
+  $('trafficPrev').disabled = trafficPage <= 0;
+  $('trafficNext').disabled = trafficPage >= totalPages - 1;
+}
+$('trafficPrev').addEventListener('click', () => { trafficPage--; renderTrafficPage(); });
+$('trafficNext').addEventListener('click', () => { trafficPage++; renderTrafficPage(); });
+
+// Chaque catégorie de réglages garde ses contrôles et tient dans le panneau.
+function showSettingsCategory(index) {
+  const cards = [...document.querySelectorAll('#reglages .grid > .card')];
+  index = Math.max(0, Math.min(index, cards.length - 1));
+  cards.forEach((card, i) => { card.classList.toggle('settings-active', i === index); });
+  document.querySelectorAll('.settings-tab').forEach((btn, i) => {
+    btn.classList.toggle('on', i === index);
+    btn.setAttribute('aria-pressed', String(i === index));
+  });
+}
+document.querySelectorAll('.settings-tab').forEach((b, i) => b.addEventListener('click', () => showSettingsCategory(i)));
+showSettingsCategory(0);
 
 // ---------- radio ----------
 function bubble(m) {
@@ -224,8 +266,7 @@ function render(s) {
   $('scheduleSummary').textContent = 'Horaires réels · ' + schedule.eligible + ' vols affichés autour de ta session · ' +
     schedule.base + ' lignes incluses · ' + schedule.imported + ' lignes importées';
   $('cLat').textContent = s.traffic.counts.lat + ' avion(s) LAT'; $('cOth').textContent = s.traffic.counts.others + ' autre(s) compagnie(s)';
-  $('tTraffic').innerHTML = fl.length ? fl.slice(0, 120).map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${esc(f.from)} → ${esc(f.to)}</td><td>${hm(f.dep)}</td><td>${hm(f.arr)}</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
-    : `<tr class="empty"><td colspan="6">${s.traffic.enabled ? 'Aucun vol pour le moment.' : 'Trafic désactivé (Réglages).'}</td></tr>`;
+  renderTrafficPage();
   $('tFoot').textContent = `Programme LAT ${s.traffic.program === 'serveur' ? 'synchronisé' : 'intégré'}. ` +
     (s.traffic.othersOn ? 'Les horaires des autres compagnies suivent l’heure du simulateur.' : 'Autres compagnies désactivées.');
   $('rDep').textContent = a.depRwy || '—'; $('rArr').textContent = a.arrRwy || '—';
