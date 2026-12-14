@@ -7,7 +7,56 @@
 .top .pill { background:#233745; } .tabs .tab,.sound-strip { color:var(--flight-muted); }
 .tabs .tab.on { background:#203744; color:var(--flight-accent); border-bottom-color:var(--flight-accent); }
 body:has(#radio:not([hidden])),body:has(#radar:not([hidden])) { background:var(--flight-bg); }
-.radio-layout { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(325px,1fr); gap:18px; align-items:start; }
+
+/* The radio desk uses the available window height. Only growing content
+   (messages, suggestions and flight details) scrolls inside its own pane. */
+body:has(#radio:not([hidden])) { height:100dvh; display:flex; flex-direction:column; }
+body:has(#radio:not([hidden])) > :is(.top,.update,.tabs) { flex:none; }
+body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px; }
+#radio,.radio-layout { height:100%; min-height:0; }
+.radio-layout { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr); grid-template-rows:auto minmax(0,1fr); gap:10px; }
+.radio-layout > :is(.main,.side) { min-height:0; }
+.radio-layout > .main > .card { display:flex; flex-direction:column; min-height:0; flex:1; }
+.radio-layout > .side { display:grid; grid-template-rows:auto minmax(0,1fr) minmax(0,1fr); gap:8px; }
+#radio .freq { padding:8px 12px; }
+#radio .freq .box { padding:5px 8px; }
+#radio :is(.pad,.head) { padding:8px 10px; gap:6px; }
+#radio .btn { padding:6px 9px; }
+#radio .head { flex:none; }
+#radio .chat > * { flex-shrink:0; }
+#radio .send { flex-wrap:nowrap; gap:6px; }
+#radio .send input { flex-basis:0; padding:7px 8px; }
+#radio .sugg { max-height:72px; overflow:auto; gap:5px; }
+#radio .sugg:empty { display:none; }
+#radio .sugg button { padding:5px 8px; font-size:12px; }
+#radio .radio-compose { flex:none; }
+#radio #voiceWarn { padding:4px 7px; font-size:11px; }
+#radio .radio-clearance { min-height:0; overflow:auto; }
+#radio .radio-clearance :is(.mono,.kv div) { padding:5px 7px; }
+#radio .radio-clearance .kv { grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; }
+#radio .radio-clearance .kv span { font-size:11px; }
+#radio .side .nd-card { display:grid; grid-template-rows:auto minmax(0,1fr) auto; min-height:0; }
+#radio .nd-top { gap:3px; }
+#radio .radio-tools { position:relative; z-index:1; display:flex; gap:5px; }
+#radio .radio-tools > details { flex:1; min-width:0; }
+#radio .radio-tools summary { display:block; text-align:center; list-style:none; cursor:pointer; }
+#radio .radio-tools summary::after { content:" ▾"; color:var(--flight-muted); }
+#radio .radio-tools summary::-webkit-details-marker { display:none; }
+#radio .radio-tools details[open] summary { border-color:var(--flight-accent); color:var(--flight-accent); }
+#radio .radio-tool-panel { position:absolute; inset:calc(100% + 5px) 0 auto; max-height:min(28dvh,260px); overflow:auto; box-shadow:0 6px 16px #080d11b3; }
+#radio .radio-levels { font-weight:600; text-transform:uppercase; }
+#radio #ndMini { height:100%; }
+@media (max-height:700px) {
+  body:has(#radio:not([hidden])) > .top { padding:6px 16px; gap:6px; }
+  body:has(#radio:not([hidden])) > .tabs .tab { padding-block:7px; }
+  #radio .freq .mhz { font-size:27px; }
+  #radio .sugg { max-height:57px; }
+}
+@media (max-width:740px) {
+  .radio-layout { grid-template-columns:minmax(0,1.15fr) minmax(220px,1fr); }
+  #radio .radio-clearance .kv { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
 .radio-layout > .freq { grid-column:1/-1; }
 :is(#radio,#radar) .card,:is(#radio,#radar) .freq { color:var(--flight-text); background:var(--flight-panel); border:1px solid var(--flight-line); border-radius:7px; }
 :is(#radio,#radar) :is(h1,h2) { color:var(--flight-text); }
@@ -15,7 +64,7 @@ body:has(#radio:not([hidden])),body:has(#radar:not([hidden])) { background:var(-
 #radio .freq .mhz { color:var(--flight-accent); } #radio .freq .box { background:var(--flight-field); }
 #radio :is(.head,.radio-compose) { border-color:var(--flight-line); border-style:solid; border-width:0 0 1px; }
 #radio .radio-compose { border-width:1px 0 0; }
-#radio .chat { height:clamp(280px,43vh,540px); }
+#radio .chat { height:auto; flex:1; min-height:0; padding:8px 10px; }
 #radio .bub { max-width:none; align-self:stretch; border-radius:6px; border:1px solid var(--flight-line); background:var(--flight-field); color:var(--flight-text); }
 #radio .bub.me { border-left:3px solid var(--flight-accent); }
 #radio .bub.tome { border-left:3px solid var(--flight-amber); background:#222d36; }
@@ -30,5 +79,4 @@ body:has(#radio:not([hidden])),body:has(#radar:not([hidden])) { background:var(-
 .nd-top { flex-wrap:wrap; } .nd-top small { color:var(--flight-muted); margin-left:8px; font-size:11px; }
 .nd-top .btn { padding:7px 10px; white-space:nowrap; }
 #ndMini,#ndFull { width:100%; display:block; min-width:0; border-radius:6px; border:1px solid var(--flight-line); background:#080d11; }
-#ndMini { height:clamp(175px,20vw,240px); } #ndFull { height:clamp(320px,66vh,720px); }
-@media (max-width:820px) { .radio-layout { grid-template-columns:minmax(0,1fr); } #ndMini { height:215px; } }
+#ndFull { height:clamp(320px,66vh,720px); }

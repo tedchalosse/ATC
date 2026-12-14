@@ -65,36 +65,50 @@
             <button type="button" class="btn red ptt" id="ptt">Parler</button>
           </form>
           <p class="small" id="pttHint"></p>
+          <div class="warn" id="voiceWarn" hidden></div>
         </div>
       </div>
     </div>
     <aside class="side">
-      <div class="card pad stack">
-        <h2>Votre vol</h2>
-        <div id="planBox" class="small">Aucun plan chargé.</div>
-        <div class="inline"><button type="button" class="btn navy" id="loadPlan">Charger le plan SimBrief</button><button type="button" class="btn ghost" id="resync" title="Recaler le contrôle sur la position réelle de l’avion">Recaler</button><button type="button" class="btn ghost" id="cancelFlight" title="Annuler le vol en cours : le contrôle s’arrête et le plan est retiré">Annuler le vol</button></div>
-        <div id="sidPanel" hidden>
-          <div class="small" id="sidInfo"></div>
-          <div class="inline"><input id="sidInput" aria-label="SID de la piste affichée" maxlength="9" placeholder="SID (FMS)" style="width:105px;text-transform:uppercase"><button class="btn navy" id="sidSet" type="button">Valider</button><button type="button" class="btn ghost" id="sidReset">Auto</button></div>
-          <div class="small" id="sidResult" role="status"></div>
-        </div>
-        <p class="small" id="planErr"></p>
+      <div class="radio-tools" aria-label="Outils radio">
+        <details name="radio-tools">
+          <summary class="btn ghost">Votre vol</summary>
+          <div class="card pad stack radio-tool-panel">
+            <div id="planBox" class="small">Aucun plan chargé.</div>
+            <div class="inline"><button type="button" class="btn navy" id="loadPlan">Charger le plan SimBrief</button><button type="button" class="btn ghost" id="resync" title="Recaler le contrôle sur la position réelle de l’avion">Recaler</button><button type="button" class="btn ghost" id="cancelFlight" title="Annuler le vol en cours : le contrôle s’arrête et le plan est retiré">Annuler le vol</button></div>
+            <div id="sidPanel" hidden>
+              <div class="small" id="sidInfo"></div>
+              <div class="inline"><input id="sidInput" aria-label="SID de la piste affichée" maxlength="9" placeholder="SID (FMS)" style="width:105px;text-transform:uppercase"><button class="btn navy" id="sidSet" type="button">Valider</button><button type="button" class="btn ghost" id="sidReset">Auto</button></div>
+              <div class="small" id="sidResult" role="status"></div>
+            </div>
+            <p class="small" id="planErr"></p>
+            <div class="small radio-levels">Paliers SimBrief</div>
+            <div id="steps" class="q"></div>
+          </div>
+        </details>
+        <details name="radio-tools">
+          <summary class="btn ghost">ATIS</summary>
+          <div class="card pad stack radio-tool-panel">
+            <div class="inline"><button type="button" class="btn ghost" id="atisDep">Départ</button><button type="button" class="btn ghost" id="atisArr">Arrivée</button><button type="button" class="btn ghost" id="atisStop" hidden>Arrêter</button></div>
+            <div class="small" id="atisHead">Écoutez l'ATIS avant de demander votre clearance.</div>
+            <div class="mono" id="atisText" hidden></div>
+          </div>
+        </details>
+        <details name="radio-tools">
+          <summary class="btn ghost">File piste</summary>
+          <div class="card pad stack radio-tool-panel">
+            <h2 id="qTitle">File d’attente piste</h2>
+            <div id="queue" class="q"></div>
+          </div>
+        </details>
       </div>
-      <div class="card pad stack">
-        <h2>ATIS</h2>
-        <div class="inline"><button type="button" class="btn ghost" id="atisDep">Départ</button><button type="button" class="btn ghost" id="atisArr">Arrivée</button><button type="button" class="btn ghost" id="atisStop" hidden>Arrêter</button></div>
-        <div class="small" id="atisHead">Écoutez l'ATIS avant de demander votre clearance.</div>
-        <div class="mono" id="atisText" hidden></div>
-      </div>
-      <div class="card pad stack">
+      <div class="card pad stack radio-clearance">
         <h2>Clairance</h2>
+        <div class="kv"><div><span>Piste départ</span><b id="kDep">—</b></div><div><span>Piste arrivée</span><b id="kArr">—</b></div><div><span>Transpondeur</span><b id="kSq">—</b></div><div><span>Niveau autorisé</span><b id="kLvl">—</b></div></div>
         <p id="lastRadioInstruction" class="last-radio" hidden></p>
         <div id="gsxStatus" class="small" role="status"></div>
         <div id="mapTools" hidden><button type="button" class="btn ghost" id="mapResend">Renvoyer la carte au tracker</button><div class="small" role="status" id="mapResult"></div></div>
         <div class="mono" id="clr">—</div>
-        <div class="kv"><div><span>Piste départ</span><b id="kDep">—</b></div><div><span>Piste arrivée</span><b id="kArr">—</b></div><div><span>Transpondeur</span><b id="kSq">—</b></div><div><span>Niveau autorisé</span><b id="kLvl">—</b></div></div>
-        <div class="small" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em">Paliers SimBrief</div>
-        <div id="steps" class="q"></div>
       </div>
       <div class="card pad stack nd-card">
         <div class="row nd-top"><h2>Mini-radar <small>ARC</small></h2>
@@ -103,11 +117,6 @@
         <canvas id="ndMini" width="460" height="185" role="img" aria-describedby="ndMiniStatus" aria-label="Radar de trafic, vue dans le sens du cap"></canvas>
         <p id="ndMiniStatus" class="small">En attente du simulateur</p>
       </div>
-      <div class="card pad stack">
-        <h2 id="qTitle">File d'attente piste</h2>
-        <div id="queue" class="q"></div>
-      </div>
-      <div class="warn" id="voiceWarn" hidden></div>
     </aside>
   </div>
 </section>

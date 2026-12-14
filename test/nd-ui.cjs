@@ -27,6 +27,52 @@ app.whenReady().then(async () => {
     return out;
   })()`);
   assert.deepEqual(r,[true,true,true,true,true,true,true]);
+  await win.webContents.executeJavaScript(`(() => {
+    document.querySelector('[data-tab="radio"]').click();
+    const chat = document.getElementById('chat');
+    for (let i = 0; i < 80; i++) {
+      const row = document.createElement('p');
+      row.className = 'bub';
+      row.textContent = 'Aquitaine Approche : continuez la descente vers le niveau 100.';
+      chat.append(row);
+    }
+    const last = document.getElementById('lastRadioInstruction');
+    last.hidden = false;
+    last.textContent = 'Aquitaine Approche : poursuivez la descente et rappelez au prochain point.';
+    document.getElementById('update').hidden = false;
+    document.getElementById('copPill').hidden = false;
+  })()`);
+  for (const [width,height] of [[1440,900],[1280,720],[920,590],[768,550]]) {
+    win.setContentSize(width,height);
+    const layout = await win.webContents.executeJavaScript(`new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const fullyVisible = id => {
+          const box = document.getElementById(id).getBoundingClientRect();
+          return box.height > 0 && box.top >= 0 && box.bottom <= innerHeight && box.right <= innerWidth;
+        };
+        const chat = document.getElementById('chat');
+        const fit = () => document.scrollingElement.scrollHeight <= innerHeight &&
+          document.scrollingElement.scrollWidth <= innerWidth && scrollY === 0;
+        const summaries = Array.from(document.querySelectorAll('.radio-tools summary'));
+        const tools = ['loadPlan','atisDep','qTitle'].map((id,i) => {
+          summaries[i].click();
+          const control = document.getElementById(id);
+          return fullyVisible(id) && control.checkVisibility() &&
+            document.querySelectorAll('.radio-tools details[open]').length === 1 && fit();
+        });
+        summaries[2].click();
+        resolve({
+          fit:fit(), actual:[innerWidth,innerHeight], tools,
+          visible:['fMhz','kLvl','ptt','ndMini','ndMiniStatus','openTaxiMap'].every(fullyVisible),
+          radarHeight:document.getElementById('ndMini').getBoundingClientRect().height,
+          chatScrolls:chat.scrollHeight > chat.clientHeight && chat.clientHeight > 30
+        });
+      })))`);
+    assert.deepEqual(layout.actual,[width,height]);
+    assert.ok(layout.fit && layout.visible && layout.radarHeight >= 95 && layout.chatScrolls &&
+      layout.tools.every(Boolean), JSON.stringify(layout));
+  }
+  console.log('Electron : Radio sans défilement à quatre tailles de fenêtre, avec historique et bandeau de mise à jour');
   console.log('Electron : Radio, radar connecté, trafic masqué, déconnexion et carte de roulage OK');
   app.exit(0);
 }).catch(err=>{console.error(err); app.exit(1);});
