@@ -5,7 +5,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/trafic.js && node test/atc.js && node test/sid.js && node test/pushback.js && node test/ground.js && node test/map.js && node test/radio.js && node test/real-schedule.js && node test/fir.js && node test/nd.js",
+    "test": "node test/trafic.js && node test/atc.js && node test/sid.js && node test/pushback.js && node test/ground.js && node test/map.js && node test/radio.js && node test/real-schedule.js && node test/fir.js && node test/nd.js && node test/interface-test19.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "author": "Les Ailes Tricolores",
