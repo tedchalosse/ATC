@@ -456,19 +456,25 @@ const OFP = {
       return { ...(side ? geo.dest(along, 315, side) : along), ialt, agl: ialt - 166, gs: 190,
         hdg, magHdg: hdg, onGround: false };
     };
-    const flush = () => new Promise(resolve => setTimeout(resolve, 20));
+    // Windows peut traiter une chaîne de timers à 0 ms en plusieurs passages.
+    // Attendre l’état attendu, pas une durée présumée, sans toucher au moteur.
+    const until = async (ready, description) => {
+      const deadline = Date.now() + 2000;
+      while (!ready() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert(ready(), description);
+    };
     c.tick(at(40,9000), []);
-    await flush();
+    await until(() => !c.flags.needCheckin && out.some(m => m.byCopilot && m.station === 'Aquitaine Approche'), 'premier contact approche');
     assert(out.some(m => /contactez Aquitaine Approche 119.275/.test(m.text)));
     assert(out.some(m => m.byCopilot && m.station === 'Aquitaine Approche'));
     now += 5000;
     c.tick(at(32,9000), []);
-    await flush();
+    await until(() => !c.expect && out.some(m => m.byCopilot && /descendons à 5000 ft/i.test(m.text)), 'collationnement de la descente à 5000 ft');
     assert.match(out.find(m => /descendez à 5000 ft/.test(m.text)).text, /attendez le guidage ILS/);
     assert(out.some(m => m.byCopilot && /descendons à 5000 ft/i.test(m.text)));
     now += 50000;
     c.tick(at(20,5000,2), []);
-    await flush();
+    await until(() => !c.expect && out.some(m => m.byCopilot && /descendons à 3000 ft/i.test(m.text)), 'collationnement du vecteur et des 3000 ft');
     assert(out.some(m => /prenez le cap.*descendez à 3000 ft/.test(m.text)));
     assert(out.some(m => m.byCopilot && /descendons à 3000 ft/i.test(m.text)));
     now += 5000;
@@ -477,12 +483,12 @@ const OFP = {
     c.tick(at(17,3000,0,45), []);
     assert(!c.flags.ilsReady, 'refuser une arrivée sur le cap opposé');
     c.tick(at(17,3000), []);
-    await flush();
+    await until(() => c.flags.ilsReady, 'autorisation ILS collationnée');
     assert(c.flags.ilsReady);
     assert(out.some(m => m.byCopilot && /maintenons 3000 ft/.test(m.text) && /3 mille pieds/.test(m.say)));
     now += 5000;
     c.tick(at(10,3000), []);
-    await flush();
+    await until(() => out.some(m => m.byCopilot && m.station === 'Mérignac Tour'), 'premier contact tour');
     assert(out.some(m => /contactez la Tour 118.305/.test(m.text)));
     assert(out.some(m => m.byCopilot && m.station === 'Mérignac Tour'));
     assert.strictEqual(c.stationInfo('ground','arr').name, 'Mérignac Sol');
