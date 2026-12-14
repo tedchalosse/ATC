@@ -1,8 +1,8 @@
-# Préversion limitée à la branche de test de la descente.
+# Préversion limitée à la branche de test du guidage.
 name: Publier une version
 on:
   push:
-    branches: ['test-descente-0.1.0-test.14']
+    branches: ['test-guidage-0.1.0-test.15']
 permissions:
   contents: write
 jobs:
@@ -13,11 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Vérifier la préversion descente sur cette branche
-        if: github.ref == 'refs/heads/test-descente-0.1.0-test.14'
+      - name: Vérifier la préversion guidage sur cette branche
+        if: github.ref == 'refs/heads/test-guidage-0.1.0-test.15'
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = '0.1.0-test.14'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.15'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests

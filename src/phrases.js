@@ -52,7 +52,8 @@ function altitude(ft, lang) {
   return { text: `${ft} ft`, say: `${t} ${fr ? 'pieds' : 'feet'}` };
 }
 function freq(mhz, lang) {
-  const s = Number(mhz).toFixed(3).replace(/0$/, '');
+  const full = Number(mhz).toFixed(3);
+  const s = Math.round(Number(mhz) * 1000) % 25 === 0 ? full.replace(/0$/, '') : full;
   const [a, b] = s.split('.');
   const fr = lang === 'fr';
   return { text: s, say: fr ? `${+a} décimale ${digits(b, 'fr')}` : `${digits(a, 'en')} decimal ${digits(b, 'en')}` };
@@ -89,4 +90,22 @@ function stationBase(name) {
 }
 function station(base, role, lang) { return `${base} ${ROLE[role][lang === 'fr' ? 0 : 1]}`.trim(); }
 
-module.exports = { TELEPHONY, digits, flightNumber, callsign, runway, level, altitude, freq, squawk, wind, join, stationBase, station, ROLE };
+// Le pilote confirme les actions. Les salutations et l'identification radar restent au contrôleur.
+function pilotReadback(text, lang) {
+  const parts = text.split(/,\s*/).filter(p => !/^(?:identifié|radar contact)$/i.test(p.trim()));
+  if (lang !== 'fr') return parts.join(', ');
+  return parts.map(part => part
+    .replace(/^descendez à votre discrétion\b/i, 'descendons à notre discrétion')
+    .replace(/^descendez\b/i, 'descendons')
+    .replace(/^montez\b/i, 'montons')
+    .replace(/^maintenez votre\b/i, 'maintenons notre')
+    .replace(/^maintenez\b/i, 'maintenons')
+    .replace(/^prenez le cap\b/i, 'cap')
+    .replace(/^interceptez\b/i, 'interceptons')
+    .replace(/^franchissez\b/i, 'franchissons')
+    .replace(/^roulez\b/i, 'roulons')
+    .replace(/^dégagez\b/i, 'dégageons')
+    .replace(/^attendez\b/i, 'attendons')).join(', ');
+}
+
+module.exports = { TELEPHONY, digits, flightNumber, callsign, runway, level, altitude, freq, squawk, wind, join, stationBase, station, pilotReadback, ROLE };

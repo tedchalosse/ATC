@@ -47,6 +47,10 @@ const OFP = {
     assert.strictEqual(P.runway('09L', 'en').say, 'zero niner left');
     assert.strictEqual(P.level(350, 'fr').say, 'niveau trois cinq zéro');
     assert.strictEqual(P.freq(121.805, 'fr').say, '121 décimale huit zéro cinq');
+    assert.strictEqual(P.freq(130.230, 'fr').say, '130 décimale deux trois zéro');
+    assert.strictEqual(P.pilotReadback('Descendez à votre discrétion niveau 160, maintenez votre cap', 'fr'), 'descendons à notre discrétion niveau 160, maintenons notre cap');
+    assert(pilot.readbackOk(pilot.parse('Descendons trois mille pieds'), ['3000']));
+    assert(!pilot.readbackOk(pilot.parse('Descendons treize mille pieds'), ['3000']));
     assert.strictEqual(P.freq(119.25, 'en').text, '119.25');
     assert.strictEqual(P.squawk('4721', 'en').say, 'four seven two one');
     assert.strictEqual(P.stationBase('DE GAULLE TOUR'), 'De Gaulle');
@@ -261,7 +265,7 @@ const OFP = {
     ];
     c.setPlan({ callsign: 'LAT1204', origin: { ...pos(49), icao: 'LFPG' }, dest: lfbd, star: 'CNA2L', fixes, initialFl: 320, steps: [] });
     c.setAirports(LFPG, lfbd);
-    c.phase = 'cruise'; c.station = 'center'; c.centerCur = 'Bordeaux'; c.centerAt = now; c.clearedFt = 32000;
+    c.phase = 'cruise'; c.station = 'center'; c.centerCur = 'Bordeaux'; c.centerChannel = 130.230; c.centerAt = now; c.clearedFt = 32000;
     let out = []; c.on('tx', m => out.push(m));
     c.tick(pos(47.1), []); // à 24 NM du T/D, trop tôt et loin de la première contrainte
     assert.strictEqual(c.clearedFt, 32000);
@@ -405,7 +409,7 @@ const OFP = {
     plan.dest = { icao: 'LFBD', runway: '23', lat: lfbd.lat, lon: lfbd.lon };
     c.setPlan(plan);
     c.setAirports(LFPG, lfbd);
-    assert.strictEqual(c.stationInfo('tower', 'arr').name, 'Merignac Tour');
+    assert.strictEqual(c.stationInfo('tower', 'arr').name, 'Mérignac Tour');
     assert.strictEqual(c.stationInfo('approach', 'arr').name, 'Aquitaine Approche');
 
     c.phase = 'descent'; c.station = 'center'; c.centerCur = 'Bordeaux';
@@ -423,7 +427,7 @@ const OFP = {
     for (const [mhz, name, expected] of [
       [119.275, '', 'Aquitaine Approche'], [129.875, '', 'Aquitaine Approche'],
       [121.200, '', 'Mérignac Approche'], [121.205, 'BORDEAUX APP', 'Mérignac Approche'],
-      [120.0, 'AQUITAINE APPROACH', 'Aquitaine Approche'], [120.0, 'APPROACH', 'Merignac Approche']
+      [120.0, 'AQUITAINE APPROACH', 'Aquitaine Approche'], [120.0, 'APPROACH', 'Mérignac Approche']
     ]) {
       lfbd.freqs[1] = { type: 'approach', mhz, name };
       const station = c.stationInfo('approach', 'arr');
@@ -433,6 +437,55 @@ const OFP = {
     c.setSettings({ lang: 'en' });
     lfbd.freqs[1] = { type: 'approach', mhz: 119.275, name: '' };
     assert.strictEqual(c.stationInfo('approach', 'arr').name, 'Aquitaine Approach');
+  });
+
+  await test('Bordeaux ILS 23 : paliers d’interception et collationnement de Max', async () => {
+    let now = 100000;
+    const c = new Controller({ delay: 0, copilotDelay: 0, speechMsPerChar: 0, now: () => now, settings: { copilotMode: true } });
+    const lfbd = { icao: 'LFBD', lat: 44.829, lon: -0.714, alt: 166, ilsRunways: ['23'],
+      runways: [{ lat: 44.828, lon: -0.723, hdg: 225, lengthM: 3100, widthM: 45, primary: '23', secondary: '05' }],
+      freqs: [{ type: 'approach', mhz: 119.275, name: 'AQUITAINE APPROACH' },
+        { type: 'tower', mhz: 118.305, name: 'AQUITAINE TOWER' }, { type: 'ground', mhz: 121.730, name: 'AQUITAINE GROUND' }] };
+    c.setPlan({ callsign: 'LAT5799', origin: LFPG, dest: { ...lfbd, runway: '23' }, initialFl: 290, fixes: [], steps: [] });
+    c.setAirports(LFPG, lfbd); c.runways();
+    c.phase = 'descent'; c.station = 'center'; c.centerCur = 'Bordeaux'; c.centerChannel = 130.230; c.clearedFt = 9000;
+    const rwy = c.arrRwy;
+    const out = []; c.on('tx', m => out.push(m));
+    const at = (nm, ialt, side = 0, hdg = 225) => {
+      const along = geo.dest(rwy.threshold, 45, nm);
+      return { ...(side ? geo.dest(along, 315, side) : along), ialt, agl: ialt - 166, gs: 190,
+        hdg, magHdg: hdg, onGround: false };
+    };
+    const flush = () => new Promise(resolve => setTimeout(resolve, 20));
+    c.tick(at(40,9000), []);
+    await flush();
+    assert(out.some(m => /contactez Aquitaine Approche 119.275/.test(m.text)));
+    assert(out.some(m => m.byCopilot && m.station === 'Aquitaine Approche'));
+    now += 5000;
+    c.tick(at(32,9000), []);
+    await flush();
+    assert.match(out.find(m => /descendez à 5000 ft/.test(m.text)).text, /attendez le guidage ILS/);
+    assert(out.some(m => m.byCopilot && /descendons à 5000 ft/i.test(m.text)));
+    now += 50000;
+    c.tick(at(20,5000,2), []);
+    await flush();
+    assert(out.some(m => /prenez le cap.*descendez à 3000 ft/.test(m.text)));
+    assert(out.some(m => m.byCopilot && /descendons à 3000 ft/i.test(m.text)));
+    now += 5000;
+    c.tick(at(17,4300), []);
+    assert(!c.flags.ilsReady, 'attendre l’altitude d’interception');
+    c.tick(at(17,3000,0,45), []);
+    assert(!c.flags.ilsReady, 'refuser une arrivée sur le cap opposé');
+    c.tick(at(17,3000), []);
+    await flush();
+    assert(c.flags.ilsReady);
+    assert(out.some(m => m.byCopilot && /maintenons 3000 ft/.test(m.text) && /3 mille pieds/.test(m.say)));
+    now += 5000;
+    c.tick(at(10,3000), []);
+    await flush();
+    assert(out.some(m => /contactez la Tour 118.305/.test(m.text)));
+    assert(out.some(m => m.byCopilot && m.station === 'Mérignac Tour'));
+    assert.strictEqual(c.stationInfo('ground','arr').name, 'Mérignac Sol');
   });
 
   await test('liaison copilote : état et demande de palier', async () => {

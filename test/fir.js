@@ -64,3 +64,8 @@ assert.equal(frequency('Shannon',{lat:49.5,lon:-10,ialt:34000}),135.6);
 assert.equal(frequency('Shanwick Oceanic',{lat:46,lon:-9,ialt:34000}),127.9);
 assert.equal(frequency('Shanwick Oceanic',{lat:46,lon:-21,ialt:34000}),null);
 assert.equal(frequency('Canarias',{lat:29.39,lon:-18.86,ialt:29000}),126.5);
+
+assert.equal(frequency('Paris', {lat:48.6,lon:2.6,ialt:28000}),120.955);
+assert.equal(frequency('Bordeaux', {lat:45.55,lon:-0.5,ialt:16000}),130.230);
+assert.equal(frequency('Reims', {lat:48.9,lon:4.1,ialt:28000}),135.505);
+assert.equal(frequency('Bordeaux', {lat:48.6,lon:2.6,ialt:28000}),null);

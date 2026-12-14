@@ -63,6 +63,13 @@ function progress(route, user) {
   return closest && closest.gap <= 20 ? closest.at : null;
 }
 
+function minimumAhead(data, user) {
+  const at = progress(data.points, user);
+  if (at == null) return null;
+  const fix = data.restrictions.find(p => p.at >= at - 0.5 && p.min != null);
+  return fix ? fix.min * 100 : null;
+}
+
 function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
   const at = progress(data.points, user);
   if (at == null || !Number.isFinite(user.ialt)) return null;
@@ -96,4 +103,4 @@ function descentDue(data, user, target, distanceToAirport, elevation) {
   return distanceToAirport <= distanceToGo;
 }
 
-module.exports = { profile, nextClearance, descentDue, topOfDescent };
+module.exports = { profile, nextClearance, descentDue, topOfDescent, minimumAhead };

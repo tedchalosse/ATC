@@ -51,11 +51,15 @@ function parse(raw) {
 // Le collationnement contient-il les éléments importants ? (chiffres de piste, niveau, transpondeur, fréquence)
 function readbackOk(parsed, required) {
   if (!required || !required.length) return true;
-  const t = parsed.norm.replace(/\s/g, '');
+  // « trois mille pieds » devient « 3000 pieds » pour collationner une altitude chiffrée.
+  const normalized = parsed.norm.replace(/\b(\d+) (?:mille|thousand)\b/g, (_, n) => String(+n * 1000))
+    .replace(/\bmille (?:pieds|ft)\b/g, '1000 pieds');
+  const t = normalized.replace(/\s/g, '');
   if (!/\d/.test(t)) return true; // « bien reçu » sans chiffres : on accepte
   return required.every((r) => {
     const k = String(r).toLowerCase().replace(/[^0-9a-z]/g, '');
     const d = k.replace(/\D/g, '');
+    if (/^\d{4,5}$/.test(k)) return (normalized.match(/\d+/g) || []).includes(k);
     return t.includes(k) || (d && t.includes(d)) || (k.endsWith('l') && t.includes(d + 'gauche')) || (k.endsWith('r') && t.includes(d + 'droite')) ||
       (k.endsWith('l') && t.includes(d + 'left')) || (k.endsWith('r') && t.includes(d + 'right'));
   });

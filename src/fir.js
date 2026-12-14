@@ -54,6 +54,11 @@ function centerAt(pos) {
     && contains([polygon],pos)))?.name ?? null;
 }
 
+// Positions principales groupées IVAO France, canaux ACS figurant dans le GEN 3.4.
+const franceCombined = new Map([
+  ['Paris', 120.955], ['Bordeaux', 130.230], ['Brest', 132.830], ['Reims', 135.505], ['Marseille', 128.850]
+]);
+
 function frequency(name, pos) {
   if (!pos) return null;
   const level = pos.ialt ?? pos.alt;
@@ -66,6 +71,7 @@ function frequency(name, pos) {
   if (name === 'Madrid' && level >= 29000 && level <= 41000 && contains(madridNorthwest,pos)) return 135.7;
   if (name === 'Lisboa' && contains(data['LPPC-I'].polygons,pos)) return 132.255;
   if (name === 'Lisboa' && level > 0 && level < 33500 && contains(data['LPPC-W'].polygons,pos)) return 131.325;
+  if (franceCombined.has(name) && centerAt(pos) === name) return franceCombined.get(name);
   return null;
 }
 

@@ -8,6 +8,7 @@ const P = require('./phrases');
 const fir = require('./fir');
 const { nextCenter } = require('./next-center');
 const descent = require('./descent');
+const approach = require('./approach');
 const { runway, procedure } = require('./simbrief');
 function speakSid(id, lang) {
   return id.replace(/(\d+)([A-Z]?)$/, (_, n, l) => ' ' + P.digits(n, lang) + (l ? ' ' + ATIS.LETTERS[l.charCodeAt(0)-65] : ''));
@@ -169,12 +170,12 @@ class Controller extends EventEmitter {
       return { role, apt: null, base: n, name: n ? (/Oceanic|Radio|Radar|Control|Contrôle|OAC/i.test(callSign) ? callSign : P.station(callSign, 'center', lang)) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq, lang };
     }
     const f = this.freqOf(apt, role);
-    let approachBase = '';
-    if (role === 'approach' && f?.type === 'approach') {
-      const published = apt.icao === 'LFBD' ? LFBD_APPROACH_NAMES.get(f.mhz) : null;
-      approachBase = published || P.stationBase(f.name);
+    let base = f?.type === role ? P.stationBase(f.name) : '';
+    if (apt?.icao === 'LFBD') {
+      if (['tower', 'ground', 'clearance'].includes(role)) base = 'Mérignac';
+      if (role === 'approach') base = LFBD_APPROACH_NAMES.get(f?.mhz) || base || 'Mérignac';
     }
-    return { role, apt: apt && apt.icao, name: P.station(approachBase || this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
+    return { role, apt: apt && apt.icao, name: P.station(base || this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
   }
   current(pos) { return this.stationInfo(this.station, this.stationAptKey || 'dep', this.station === 'center' && this.centerCur ? null : pos); }
 
@@ -326,6 +327,7 @@ class Controller extends EventEmitter {
     t = t.replace(/QNH (\d{3,4})/g, (_, q) => 'QNH ' + P.digits(q, lang));
     t = t.replace(/\b(\d{2}[LRC])\b/g, (m) => P.runway(m, lang).say);
     t = t.replace(/\b(niveau|flight level|FL) ?(\d{2,3})\b/gi, (m, w, n) => P.level(+n, lang).say);
+    t = t.replace(/\b(\d{3,5}) ft\b/gi, (_, ft) => P.altitude(+ft, lang).say);
     t = t.replace(/\b(transpondeur|squawk) (\d{4})\b/gi, (m, w, n) => w + ' ' + P.digits(n, lang));
     t = t.replace(/\b(\d{3}\.\d{1,3})\b/g, (m) => P.freq(+m, lang).say);
     return t;
@@ -386,6 +388,7 @@ class Controller extends EventEmitter {
     let t = e.msg.text.replace(new RegExp('^' + cs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ',\\s*'), '');
     if (this.phase === 'cleared') t = t.replace(/^(?:negative, I say again:|négatif, je répète :)\s*/i, '').replace(/^information [^,]+,\s*/i, '');
     t = t.replace(/^(bonjour|hello),?\s*/i, '');
+    t = P.pilotReadback(t, this.lang());
     return `${t.charAt(0).toUpperCase()}${t.slice(1).replace(/[.]$/, '')}, ${cs}`;
   }
 
@@ -870,7 +873,7 @@ class Controller extends EventEmitter {
       case 'approach': {
         const e = this.arrRwy;
         const dThr = e ? geo.nm(user, e.threshold) : dArr;
-        if (this.expect || this.flags.ilsPending || user.onGround || this.now() - (this.flags.goAroundAt || 0) <= 90000) break;
+        if (this.expect || this.flags.ilsPending || this.flags.needCheckin || user.onGround || this.now() - (this.flags.goAroundAt || 0) <= 90000) break;
         if (this.station === 'tower' && this.flags.goAroundAt) {
           this.phase = 'descent';
           const approach = this.stationInfo('approach', 'arr');
@@ -881,26 +884,42 @@ class Controller extends EventEmitter {
         if (this.continueDescent(user)) break;
         const ils = e && this.arr?.ilsRunways?.includes(e.name);
         if (ils && !this.flags.ilsReady) {
-          const ray = RW.project(e, user);
-          const nm = -ray.along / geo.M_PER_NM;
-          if (nm >= 3 && nm <= 25 && Math.abs(ray.cross) < geo.M_PER_NM * 1.25 &&
-              (!Number.isFinite(user.hdg) || geo.angle(user.hdg,e.hdg) <= 40)) {
+          const geometry = approach.finalGeometry(e, user);
+          const profile = approach.ilsProfile(this.plan.dest.icao, e.name);
+          const altitude = approach.interceptAltitude(profile, geometry, user);
+          const starMinimum = this.plan.dest.runway === e.name && this.descentProfile ? descent.minimumAhead(this.descentProfile, user) : null;
+          const vector = RW.ilsIntercept(e, user, profile ? profile.fafNm + 3 : undefined);
+          if (altitude && (!starMinimum || altitude >= starMinimum) && user.ialt > altitude + 200 && (this.clearedFt || Infinity) > altitude) {
+            const lang = this.lang();
+            this.clearedFt = altitude;
+            this.clearedLevel = null;
+            if (vector) this.flags.ilsVectorAt = this.now();
+            this.say('approach', 'arr', [
+              vector ? (fr ? 'prenez le cap' : 'fly heading') : '', vector ? {text:vector, say:P.digits(vector,lang)} : '',
+              vector ? ',' : '', fr ? 'descendez à' : 'descend to', P.altitude(altitude, lang),
+              ',', altitude === profile.ft || vector ?
+                (fr ? 'interceptez le localizer' : 'intercept the localizer') :
+                (fr ? 'attendez le guidage ILS' : 'expect ILS vectors')
+            ], vector ? [vector, String(altitude)] : [String(altitude)]);
+          } else if (approach.readyForIls(profile, geometry, user)) {
             const lang = this.lang();
             this.flags.ilsPending = true;
             this.say('approach', 'arr', [fr ? 'autorisé approche ILS piste' : 'cleared ILS approach runway',
-              P.runway(e.name,lang)], [e.name], () => {
+              P.runway(e.name,lang), profile ? ',' : '', profile ? (fr ? 'maintenez' : 'maintain') : '',
+              profile ? P.altitude(profile.ft, lang) : '',
+              profile ? (fr ? 'jusqu’à interception du plan' : 'until glide path interception') : ''
+            ], profile ? [e.name, String(profile.ft)] : [e.name], () => {
                 if (this.phase !== 'approach') return;
                 this.flags.ilsReady = true; this.flags.ilsPending = false;
               });
-          } else {
-            const vector = RW.ilsIntercept(e, user);
-            if (vector && this.now() - (this.flags.ilsVectorAt ?? -Infinity) >= 45000) {
-              this.flags.ilsVectorAt = this.now();
-              const lang = this.lang();
-              this.say('approach', 'arr', [fr ? 'prenez le cap' : 'fly heading',
-                {text:vector, say:P.digits(vector,lang)}, ',',
-                fr ? 'interceptez le localizer, maintenez votre altitude' : 'intercept the localizer, maintain present altitude'], [vector]);
-            }
+          } else if (vector && this.now() - (this.flags.ilsVectorAt ?? -Infinity) >= 45000) {
+            this.flags.ilsVectorAt = this.now();
+            const lang = this.lang();
+            const descending = Number.isFinite(this.clearedFt) && user.ialt > this.clearedFt + 200;
+            this.say('approach', 'arr', [fr ? 'prenez le cap' : 'fly heading',
+              {text:vector, say:P.digits(vector,lang)}, ',', fr ? 'interceptez le localizer' : 'intercept the localizer', ',',
+              descending ? (fr ? 'poursuivez la descente autorisée' : 'continue cleared descent') :
+                (fr ? 'maintenez votre altitude' : 'maintain present altitude')], [vector]);
           }
           break;
         }
