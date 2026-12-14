@@ -17,7 +17,7 @@ body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px;
 .radio-layout { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr); grid-template-rows:auto minmax(0,1fr); gap:10px; }
 .radio-layout > :is(.main,.side) { min-height:0; }
 .radio-layout > .main > .card { display:flex; flex-direction:column; min-height:0; flex:1; }
-.radio-layout > .side { display:grid; grid-template-rows:auto minmax(0,1fr) minmax(0,1fr); gap:8px; }
+.radio-layout > .side { display:grid; grid-template-rows:auto minmax(0,1fr) minmax(178px,1fr); gap:8px; }
 #radio .freq { padding:8px 12px; }
 #radio .freq .box { padding:5px 8px; }
 #radio :is(.pad,.head) { padding:8px 10px; gap:6px; }
@@ -39,7 +39,7 @@ body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px;
 #radio .nd-top { gap:3px; }
 #radio .radio-tools { position:relative; z-index:1; display:flex; gap:5px; }
 #radio .radio-tools > details { flex:1; min-width:0; }
-#radio .radio-tools summary { display:block; text-align:center; list-style:none; cursor:pointer; }
+#radio .radio-tools summary { display:block; text-align:center; list-style:none; cursor:pointer; font-size:12px; white-space:nowrap; }
 #radio .radio-tools summary::after { content:" ▾"; color:var(--flight-muted); }
 #radio .radio-tools summary::-webkit-details-marker { display:none; }
 #radio .radio-tools details[open] summary { border-color:var(--flight-accent); color:var(--flight-accent); }
@@ -48,7 +48,12 @@ body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px;
 #radio #ndMini { height:100%; }
 @media (max-height:700px) {
   body:has(#radio:not([hidden])) > .top { padding:6px 16px; gap:6px; }
+  body:has(#radio:not([hidden])) > .top .sub { display:none; }
+  body:has(#radio:not([hidden])) > .top .pill { font-size:11px; padding:4px 6px; }
   body:has(#radio:not([hidden])) > .tabs .tab { padding-block:7px; }
+  #radio .nd-top h2 { font-size:15px; }
+  #radio .nd-top small { margin-left:3px; }
+  #radio .nd-top .btn { font-size:12px; }
   #radio .freq .mhz { font-size:27px; }
   #radio .sugg { max-height:57px; }
 }
