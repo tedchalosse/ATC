@@ -39,7 +39,7 @@ function renderND() {
   const canvas = full ? $('ndFull') : $('ndMini');
   const status = AvionicsND.draw(canvas, S, full ? Number($('ndRange').value) : 20, !full || $('ndTraffic').checked);
   const el = full ? $('ndFullStatus') : $('ndMiniStatus');
-  if (el.textContent !== status) el.textContent = status;
+  if (el.textContent !== status) { el.textContent = status; el.title = status; }
 }
 
 // ---------- radio ----------
