@@ -36,6 +36,24 @@ assert.match(clearanceMessages[1].text, /squawk [0-7]{4}/);
 assert.match(clearanceMessages[2].text, /cleared to LFPG/);
 assert.doesNotMatch(clearanceMessages[1].text, /ready to copy|advise ready to copy/);
 assert.equal(speak(clear).length, 0, 'pas de deuxieme clairance pour le meme avion');
+
+assert.equal(require('../src/phrases').airport('LEBL','fr').say,'Barcelone');
+assert.equal(require('../src/phrases').airport('LEMD','fr').say,'Madrid');
+assert.equal(require('../src/phrases').airport('LEBL','fr').text,'LEBL');
+assert.equal(require('../src/phrases').airport('ZZZZ','fr').say,'Zulu Zulu Zulu Zulu');
+const spanish = setup('clearance', { ...dep, to: 'LEBL', onGround: true, gs: 0 });
+spanish.depRwy = {name:'27R'};
+const spanishMessages = speak(spanish);
+assert.deepEqual(spanishMessages.map(x=>x.kind),['ai','atc-ai','ai']);
+for(const message of spanishMessages){
+  assert.match(message.text,/LEBL/,'le code reste visible');
+  assert.match(message.say,/Barcelone/,'le nom est prononcé correctement');
+  assert.doesNotMatch(message.say,/\bLEBL\b/,'la voix ne lit pas le code brut');
+}
+const madrid = setup('clearance', { ...dep, to: 'LEMD', onGround: true, gs: 0 });
+madrid.depRwy = {name:'27R'};
+assert(speak(madrid).every(m=>m.say.includes('Madrid')));
+
 const missingRunway = setup('clearance', { ...dep, to: 'LFPG', onGround: true, gs: 0 });
 assert.equal(speak(missingRunway).length, 0, 'sans piste connue, ne pas inventer la clairance');
 assert.match(speak(setup('ground', { onGround: true, gs: 10 }))[0].text, /parking/);
