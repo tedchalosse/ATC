@@ -330,7 +330,7 @@ class Controller extends EventEmitter {
     t = t.replace(/\b(\d{3,5}) ft\b/gi, (_, ft) => P.altitude(+ft, lang).say);
     t = t.replace(/\b(transpondeur|squawk) (\d{4})\b/gi, (m, w, n) => w + ' ' + P.digits(n, lang));
     t = t.replace(/\b(\d{3}\.\d{1,3})\b/g, (m) => P.freq(+m, lang).say);
-    return t;
+    return P.spokenAirports(t, lang, [this.plan?.origin, this.plan?.dest, this.dep, this.arr].filter(Boolean));
   }
 
   // messages tout prêts selon la phase (boutons de l'interface)
