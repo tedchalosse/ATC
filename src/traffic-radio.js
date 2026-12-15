@@ -55,8 +55,27 @@ function exchange(c, user, traffic, now) {
     let sent = false;
     if (role === 'clearance') {
       if (prev.count) continue;
-      request(fr ? 'demandons clairance IFR' : 'request IFR clearance');
-      control(fr ? 'reçu, rappelez prêt à copier' : 'roger, advise ready to copy');
+      // Un echange IFR complet pour les avions IA : demande, autorisation et
+      // collationnement. Ne pas utiliser le niveau de vol du pilote humain.
+      const runway = c.depRwy?.name || c.plan?.origin?.runway || null;
+      const destination = a.to && a.to !== a.from ? a.to : null;
+      if (!runway || !destination) continue; // ne pas inventer une clairance incomplete
+      let hash = 7;
+      for (const char of String(a.callsign + a.from + destination)) hash = (hash * 33 + char.charCodeAt(0)) >>> 0;
+      const squawk = String(1000 + hash % 6000);
+      const rwy = P.runway(runway, lang);
+      const code = P.squawk(squawk, lang);
+      request(fr ? 'demandons clairance IFR pour' : 'request IFR clearance to', destination);
+      control(fr ? 'autorise vers' : 'cleared to', destination, ',',
+        fr ? 'depart radar' : 'radar vectors departure', ',',
+        fr ? 'piste' : 'runway', rwy, ',',
+        fr ? 'montee initiale 5000 pieds' : 'initial climb 5000 feet', ',',
+        fr ? 'transpondeur' : 'squawk', code);
+      pilot(fr ? 'autorise vers' : 'cleared to', destination, ',',
+        fr ? 'depart radar' : 'radar vectors departure', ',',
+        fr ? 'piste' : 'runway', rwy, ',',
+        fr ? 'montee initiale 5000 pieds' : 'initial climb 5000 feet', ',',
+        fr ? 'transpondeur' : 'squawk', code, ',', cs);
     } else {
       if (role === 'approach' && a.alt - (c.arr?.alt || 0) < 4000 && geo.nm(a, c.arr) < 14)
         sent = transfer(c.stationInfo('tower', 'arr', a));
