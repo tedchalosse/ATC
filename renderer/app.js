@@ -31,20 +31,55 @@ $('openTaxiMap').addEventListener('click', () => {
 });
 $('radarRadio').addEventListener('click', () => document.querySelector('[data-tab="radio"]').click());
 $('ndRange').addEventListener('change', renderND);
-$('ndTraffic').addEventListener('change', renderND);
+$('miniRadarMode').addEventListener('change',renderND);
+$('fullRadarMode').addEventListener('change',renderND);
 window.addEventListener('resize', renderND);
 window.addEventListener('resize', () => {
   if (!$('trafic').hidden) requestAnimationFrame(() => { renderTrafficPage(); drawGround(); });
 });
 document.addEventListener('pointerdown', () => Radio.unlock(), { once: true });
 
+// Le radar pluie reste une couche indépendante, et non une météo simulée.
+const weatherCache=new Map();
+const weatherPending=new Set();
+function refreshWeather(range){
+  const u=S?.sim?.user;
+  if(!S?.sim?.connected||!u||!Number.isFinite(u.lat)||!Number.isFinite(u.lon))return;
+  const entry=weatherCache.get(range), now=Date.now();
+  if(entry&&now-entry.at<4*60*1000 &&
+     Math.abs(entry.lat-u.lat)<.07 && Math.abs(entry.lon-u.lon)<.07)return;
+  if(weatherPending.size)return; // éviter plusieurs requêtes concurrentes
+  weatherPending.add(range);
+  window.api.weatherRadar(range).then(data=>{
+    const item={payload:data,at:Date.now(),lat:u.lat,lon:u.lon,image:null,status:data?.status||'WX indisponible'};
+    if(data?.ok && data.image){
+      const img=new Image();
+      img.onload=()=>{item.image=img;renderND();};
+      img.onerror=()=>{item.status='WX : image illisible';item.payload={ok:false};renderND();};
+      img.src=data.image;
+    }
+    weatherCache.set(range,item);renderND();
+  }).catch(()=>{weatherCache.set(range,{payload:{ok:false},at:Date.now(),lat:u.lat,lon:u.lon,status:'WX : source indisponible'});renderND();})
+    .finally(()=>weatherPending.delete(range));
+}
 function renderND() {
-  const full = !$('radar').hidden;
-  if (!full && $('radio').hidden) return;
-  const canvas = full ? $('ndFull') : $('ndMini');
-  const status = AvionicsND.draw(canvas, S, full ? Number($('ndRange').value) : 20, !full || $('ndTraffic').checked);
-  const el = full ? $('ndFullStatus') : $('ndMiniStatus');
-  if (el.textContent !== status) { el.textContent = status; el.title = status; }
+  const full=!$('radar').hidden;
+  if(!full && $('radio').hidden)return;
+  const range=full?Number($('ndRange').value):20;
+  const mode=$(full?'fullRadarMode':'miniRadarMode').value;
+  const wxEnabled=mode!=='TRAFFIC';
+  if(wxEnabled)refreshWeather(range);
+  const entry=weatherCache.get(range);
+  const wxStatus=!wxEnabled?'WX désactivée':!S?.sim?.connected?'WX : en attente de MSFS':
+    !entry?'WX : chargement…':entry.payload?.ok
+      ? 'RainViewer · radar au sol · '+Math.max(0,Math.round(Date.now()/60000-entry.payload.frameTime/60))+' min'
+      : entry.status;
+  $(full?'fullWxAge':'miniWxAge').textContent=wxStatus;
+  const weather={enabled:wxEnabled,payload:entry?.payload,image:entry?.image,status:wxStatus};
+  const canvas=$(full?'ndFull':'ndMini');
+  const status=AvionicsND.draw(canvas,S,range,mode!=='WX',weather);
+  const el=$(full?'ndFullStatus':'ndMiniStatus');
+  if(el.textContent!==status){el.textContent=status;el.title=status;}
 }
 
 // Longues listes : pagination sans scrollbar, lignes ajustées à la place disponible.
