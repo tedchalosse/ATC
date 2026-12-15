@@ -884,7 +884,8 @@ class Controller extends EventEmitter {
         break;
       case 'cruise': {
         if (this.centerHandoff(user)) break;
-        if (this.announceArrival(user, dArr)) break;
+        const arrivalTarget = this.descentTarget();
+        if (dArr > 45 && !descent.descentDue(this.descentProfile, user, arrivalTarget, dArr, this.arr?.alt || 0) && this.announceArrival(user, dArr)) break;
         const s = this.plan.steps[this.stepIdx];
         const fix = s && this.plan.fixes.find((f) => f.ident === s.fix);
         if (s && fix && !this.flags['step' + this.stepIdx] && geo.nm(user, fix) < 25 && !this.expect) {
