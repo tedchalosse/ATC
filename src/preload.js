@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   radioBackground: () => ipcRenderer.invoke('radio-background'),
+  weatherRadar: (range) => ipcRenderer.invoke('weather-radar', range),
   state: () => ipcRenderer.invoke('state'),
   airportMap: icao => ipcRenderer.invoke('airport-map', icao),
   loadPlan: () => ipcRenderer.invoke('load-plan'),
