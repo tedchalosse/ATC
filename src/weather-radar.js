@@ -1,5 +1,5 @@
 'use strict';
-// Radar de précipitations observées au niveau du sol (RainViewer).
+// Radar de précipitations observées au niveau du sol (RainViewer).\n// Tuiles non lissées : la palette est interprétée sans interpolation des couleurs.
 // API gratuite réservée à l'utilisation personnelle/éducative et aux petites communautés.
 // Ne crée jamais de précipitations artificielles en absence de données.
 const API='https://api.rainviewer.com/public/weather-maps.json';
@@ -54,7 +54,7 @@ async function load(lat,lon,range=20,now=Date.now()){
       }
       const age=Math.round(now/1000-frame.time);
       if(age< -600||age>75*60)throw Error('données radar trop anciennes');
-      const url=HOST+frame.path+'/512/'+zoom+'/'+centerLat.toFixed(2)+'/'+centerLon.toFixed(2)+'/2/1_1.png';
+      const url=HOST+frame.path+'/512/'+zoom+'/'+centerLat.toFixed(2)+'/'+centerLon.toFixed(2)+'/2/0_0.png';
       const response=await get(url);
       const ct=response.headers.get('content-type')||'';
       if(!ct.includes('image/png'))throw Error('image radar non PNG');
