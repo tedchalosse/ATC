@@ -106,7 +106,7 @@ function spokenAirports(text, lang, extras = []) {
     const raw = String(item.city || item.name || '').trim().replace(/[-–].*$/, '').trim();
     if (raw && raw.toUpperCase() !== code && !/^[A-Z0-9]{4}$/.test(raw)) known.set(code,raw);
   }
-  return String(text || '').replace(/\\b[A-Z]{4}\\b/g, code => known.get(code) || code);
+  return String(text || '').replace(/\b[A-Z]{4}\b/g, code => known.get(code) || code);
 }
 
 // Assemble des morceaux { text, say } ou des chaînes en un message
