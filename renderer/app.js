@@ -30,7 +30,20 @@ $('openTaxiMap').addEventListener('click', () => {
   $('mAirport').click();
 });
 $('radarRadio').addEventListener('click', () => document.querySelector('[data-tab="radio"]').click());
-$('ndRange').addEventListener('change', renderND);
+const RADAR_RANGES=[5,10,20,40,80,160,200];
+function adjustRadarZoom(selectId,delta) {
+  const select=$(selectId);
+  const position=RADAR_RANGES.indexOf(Number(select.value));
+  const next=Math.max(0,Math.min(RADAR_RANGES.length-1,position-delta));
+  select.value=String(RADAR_RANGES[next]);
+  renderND();
+}
+$('miniZoomIn').addEventListener('click',()=>adjustRadarZoom('miniRange',1));
+$('miniZoomOut').addEventListener('click',()=>adjustRadarZoom('miniRange',-1));
+$('fullZoomIn').addEventListener('click',()=>adjustRadarZoom('ndRange',1));
+$('fullZoomOut').addEventListener('click',()=>adjustRadarZoom('ndRange',-1));
+$('miniRange').addEventListener('change',renderND);
+$('ndRange').addEventListener('change',renderND);
 $('miniRadarMode').addEventListener('change',renderND);
 $('fullRadarMode').addEventListener('change',renderND);
 window.addEventListener('resize', renderND);
@@ -65,7 +78,7 @@ function refreshWeather(range){
 function renderND() {
   const full=!$('radar').hidden;
   if(!full && $('radio').hidden)return;
-  const range=full?Number($('ndRange').value):20;
+  const range=Number($(full?'ndRange':'miniRange').value);
   const mode=$(full?'fullRadarMode':'miniRadarMode').value;
   const wxEnabled=mode!=='TRAFFIC';
   if(wxEnabled)refreshWeather(range);
