@@ -37,6 +37,9 @@ jobs:
           test -s "dist/ATC-Setup-$V.exe"
           test -s "dist/ATC-Setup-$V.exe.blockmap"
           test -s "dist/latest.yml"
+          # electron-builder produit parfois latest.yml seulement.
+          # Pour une préversion, le canal test utilise le même manifeste.
+          if [ ! -s "dist/test.yml" ]; then cp dist/latest.yml dist/test.yml; fi
           test -s "dist/test.yml"
           grep -q "version: $V" dist/test.yml
           if gh release view "v$V" >/dev/null 2>&1; then
