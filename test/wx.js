@@ -15,7 +15,7 @@ for(const id of ['miniRadarMode','fullRadarMode']){
 }
 
 const pkg=require('../package.json');
-assert.equal(pkg.version,'0.1.0-test.23');
+assert.equal(pkg.version,'0.1.0-test.24');
 assert(radar.validFrame({time:1770000000,path:'/v2/radar/1c0e5ba64837'}));
 assert(radar.validFrame({time:1770000000,path:'/v2/radar/1770000000'}));
 assert(!radar.validFrame({time:1770000000,path:'https://example.org/hack'}));
@@ -62,8 +62,8 @@ global.fetch=async (url)=>{
   assert(html.includes('value="'+range+'"'), 'Portée manquante '+range);
  }
  assert(nd.includes('[5, 10, 20, 40, 80, 160, 200]'));
- assert(nd.includes('ctx.drawImage(weather.image'));
- assert(nd.includes('ctx.rotate(-own.hdg*RAD)'));
+ assert(nd.includes('ctx.drawImage(overlay'));
+ assert(nd.includes('ctx.rotate(-own.hdg*RAD)'));\n assert(nd.includes('ctx.imageSmoothingEnabled=false'));
  assert(html.includes('https://www.rainviewer.com/'));
  console.log('ATC Test.20 : radar météo, cache, source et commandes TRAFIC/WX/MIXTE OK');
 })().catch(e=>{global.fetch=old;console.error(e);process.exitCode=1;});
