@@ -21,3 +21,13 @@
 #radar .nd-controls .radar-zoom{gap:4px}
 #radar .nd-controls .radar-zoom button{padding:3px 7px}
 @media(max-width:1020px){.radar-wx-row{flex-wrap:wrap}.radar-wx-row #miniWxAge{flex-basis:100%}}
+
+/* Le mini-radar a quatre lignes explicites pour garder le statut visible. */
+#radio .side .nd-card{grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden}
+#radio .radar-wx-row{height:28px;min-height:0;flex-wrap:nowrap}
+#radio .radar-wx-row .radar-zoom button.btn{min-height:23px}
+#radio .radar-wx-row .radar-zoom select{padding-block:3px!important}
+#radio .radar-wx-row #miniWxAge{font-size:9px;white-space:nowrap;min-width:0;flex:1}
+#radio .nd-card #ndMini{min-height:0;display:block}
+#radio .nd-card #ndMiniStatus{margin:0;min-height:13px;font-size:10px}
+@media(max-width:1020px){#radio .radar-wx-row #miniWxAge{display:none}}
