@@ -69,6 +69,7 @@ const wind = (w, lang) => {
 
 // Aéroports pour la phraséologie vocale : le code ICAO reste affiché,
 // mais la voix prononce la ville. Pour un code inconnu, épeler en alphabet OACI.
+const BUNDLED_AIRPORTS = require('./data/vols.json').airports;
 const AIRPORT_NAMES = {
   LEBL: ['Barcelone', 'Barcelona'], LEMD: ['Madrid', 'Madrid'],
   LFPG: ['Paris Charles de Gaulle', 'Paris Charles de Gaulle'],
@@ -84,8 +85,28 @@ const ICAO_ALPHABET = { A:'Alpha',B:'Bravo',C:'Charlie',D:'Delta',E:'Echo',F:'Fo
 function airport(icao, lang) {
   const code = String(icao || '').toUpperCase();
   const names = AIRPORT_NAMES[code];
-  return { text: code, say: names ? names[lang === 'fr' ? 0 : 1] :
+  const bundled = BUNDLED_AIRPORTS[code];
+  // Le programme intégré contient les noms de 119 aéroports. Utiliser la ville
+  // plutôt que faire épeler quatre lettres à la synthèse vocale.
+  const readable = names ? names[lang === 'fr' ? 0 : 1] :
+    (bundled && (bundled.city || bundled.name));
+  return { text: code, say: readable ||
     [...code].map(c => ICAO_ALPHABET[c] || c).join(' ') };
+}
+
+// Préparer la voix d'un texte radio sans modifier la transcription affichée.
+// Ne remplacer que les identifiants OACI connus, jamais les SID, caps ou autres groupes.
+function spokenAirports(text, lang, extras = []) {
+  const known = new Map(Object.keys(BUNDLED_AIRPORTS).map(code => [code, airport(code, lang).say]));
+  for (const code of Object.keys(AIRPORT_NAMES)) known.set(code, airport(code, lang).say);
+  for (const item of extras) {
+    if (!item || !/^[A-Z]{4}$/.test(String(item.icao || '').toUpperCase())) continue;
+    const code = String(item.icao).toUpperCase();
+    if (known.has(code)) continue;
+    const raw = String(item.city || item.name || '').trim().replace(/[-–].*$/, '').trim();
+    if (raw && raw.toUpperCase() !== code && !/^[A-Z0-9]{4}$/.test(raw)) known.set(code,raw);
+  }
+  return String(text || '').replace(/\\b[A-Z]{4}\\b/g, code => known.get(code) || code);
 }
 
 // Assemble des morceaux { text, say } ou des chaînes en un message
@@ -129,4 +150,4 @@ function pilotReadback(text, lang) {
     .replace(/^attendez\b/i, 'attendons')).join(', ');
 }
 
-module.exports = { TELEPHONY, digits, flightNumber, callsign, runway, level, altitude, freq, squawk, wind, airport, join, stationBase, station, pilotReadback, ROLE };
+module.exports = { TELEPHONY, digits, flightNumber, callsign, runway, level, altitude, freq, squawk, wind, airport, spokenAirports, join, stationBase, station, pilotReadback, ROLE };
