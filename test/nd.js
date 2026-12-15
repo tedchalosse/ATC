@@ -14,7 +14,7 @@ const labels = [];
 const context = new Proxy({ fillText:value=>labels.push(value) },{get:(o,k)=>o[k] || (()=>{})});
 const c = { clientWidth:800, clientHeight:400, getContext:()=>context };
 const state = {sim:{connected:true,user:own},aircraft:[{lat:0,lon:.1,alt:5800,callsign:'LAT123'}, {lat:0,lon:-.1,alt:4400,callsign:'BEHIND'}, {lat:0,lon:.1,onGround:true,callsign:'GROUND'}]};
-assert.match(draw(c,state), /^1 appareil affiché.*WX indisponible/);
+assert.match(draw(c,state), /^1 appareil affiché.*WX masquée/);
 assert(labels.includes('LAT123') && labels.includes('+08') && labels.includes('HDG 087 MAG'));
 assert(!labels.includes('BEHIND') && !labels.includes('GROUND'));
 labels.length = 0;
