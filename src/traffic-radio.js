@@ -62,7 +62,7 @@ function exchange(c, user, traffic, now) {
       if (!runway || !destination) continue; // ne pas inventer une clairance incomplete
       let hash = 7;
       for (const char of String(a.callsign + a.from + destination)) hash = (hash * 33 + char.charCodeAt(0)) >>> 0;
-      const squawk = String(1000 + hash % 6000);
+      const squawk = String(1 + hash % 7) + [3, 6, 9].map(shift => String((hash >>> shift) & 7)).join('');
       const rwy = P.runway(runway, lang);
       const code = P.squawk(squawk, lang);
       request(fr ? 'demandons clairance IFR pour' : 'request IFR clearance to', destination);
