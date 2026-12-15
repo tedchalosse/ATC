@@ -1,12 +1,13 @@
-# Préversion limitée à la branche de test du guidage.
+# Préversion limitée à la branche de test descente et GSX.
 name: Publier une version
 on:
   push:
-    branches: ['test-sync-pistes-0.1.0-test.27']
+    branches: ['test-descente-gsx-0.1.0-test.28']
 permissions:
   contents: write
 jobs:
   release:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/test-descente-gsx-0.1.0-test.28'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,10 +15,10 @@ jobs:
         with:
           node-version: 22
       - name: Vérifier la préversion synchronisation sur cette branche
-        if: github.ref == 'refs/heads/test-sync-pistes-0.1.0-test.27'
+        if: github.ref == 'refs/heads/test-descente-gsx-0.1.0-test.28'
         shell: bash
         run: |
-          test "$(node -p "require('./package.json').version")" = '0.1.0-test.27'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.28'
       - name: Installer les dépendances
         run: npm ci
       - name: Tests
@@ -33,16 +34,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           V=$(node -p "require('./package.json').version")
+          test "$V" = "0.1.0-test.28"
           node build-res/release-notes.js > notes.md
           if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
-          ls dist/*.yml || true
-          case "$V" in
-            *-*)
-              [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
-              # VERSION TEST (ex. 0.1.0-test.1) : publiée en « pré-version », reçue seulement par ceux qui ont coché
-              # « Recevoir les versions test » ; les pilotes en version officielle ne la voient pas.
-              gh release create "v$V" --prerelease --latest=false --target "$GITHUB_SHA" --title "ATC $V (test)" --notes-file notes.md \
-                "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/latest.yml dist/test.yml
-              ;;
-            *) exit 1 ;;
-          esac
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          [ -f dist/latest.yml ] || cp dist/test.yml dist/latest.yml
+          grep -Fx "version: $V" dist/test.yml
+          grep -F "path: ATC-Setup-0.1.0-test.28.exe" dist/test.yml
+          grep -Fx "version: $V" dist/latest.yml
+          grep -F "path: ATC-Setup-0.1.0-test.28.exe" dist/latest.yml
+          gh release create "v$V" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "ATC $V (test)" --notes-file notes.md \
+            "dist/ATC-Setup-0.1.0-test.28.exe" "dist/ATC-Setup-0.1.0-test.28.exe.blockmap" dist/latest.yml dist/test.yml
+          gh release edit "v$V" --draft=false --prerelease --latest=false

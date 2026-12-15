@@ -6,6 +6,7 @@ const base = v.split('-')[0];
 const e = all.find((x) => x.version === v) || all.find((x) => String(x.version).split('-')[0] === base) || all[0] || { added: [], removed: [] };
 const out = ['## ATC ' + v, ''];
 if (e.added.length) out.push('### Ajouté', ...e.added.map((s) => '- ' + s), '');
+if (e.fixed?.length) out.push('### Corrigé', ...e.fixed.map((s) => '- ' + s), '');
 if (e.removed.length) out.push('### Retiré', ...e.removed.map((s) => '- ' + s), '');
 out.push(`Télécharger **ATC-Setup-${v}.exe** ci-dessous.`);
 console.log(out.join('\n'));
