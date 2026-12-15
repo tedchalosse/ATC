@@ -20,6 +20,7 @@ const { Controller } = require('./controller');
 const { topOfDescent } = require('./descent');
 const { Voice, voiceFor } = require('./voice');
 const { Metar } = require('./metar');
+const weatherRadar=require('./weather-radar');
 const { Liaison } = require('./liaison');
 const { GsxRemote, bindPushback } = require('./gsx');
 
@@ -336,6 +337,13 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('state', () => state());
   ipcMain.handle('radio-background', () => loadRadioBackground());
+  ipcMain.handle('weather-radar', async (_event, range) => {
+    const user=sim?.user;
+    if(!sim?.connected || !user) return {ok:false,status:'WX : connectez MSFS 2024'};
+    const result=await weatherRadar.load(user.lat,user.lon,Number(range));
+    if(!result.ok) log('WX radar : '+result.status);
+    return result;
+  });
   ipcMain.handle('airport-map', (_e, icao) => {
     if (!ctl.plan || ![ctl.plan.origin.icao, ctl.plan.dest.icao].includes(icao)) return null;
     return ctl.taxiNets.get(icao)?.mapGeometry() || null;
