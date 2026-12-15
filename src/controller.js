@@ -14,6 +14,22 @@ function speakSid(id, lang) {
   return id.replace(/(\d+)([A-Z]?)$/, (_, n, l) => ' ' + P.digits(n, lang) + (l ? ' ' + ATIS.LETTERS[l.charCodeAt(0)-65] : ''));
 }
 const RW = require('./runways');
+const maxRunwayFile = require('path').join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'max-runways.json');
+function maxRunway(plan, apt, role, wind, closed) {
+  try {
+    if (!plan || !apt) return null;
+    const data = JSON.parse(require('fs').readFileSync(maxRunwayFile, 'utf8'));
+    const age = Date.now() - data.at;
+    if (!Number.isFinite(age) || age < 0 || age > 10 * 60000 ||
+        data.origin !== plan.origin.icao || data.destination !== plan.dest.icao) return null;
+    const obs = data[role];
+    if (!obs || obs.icao !== apt.icao || obs.source !== 'trafic') return null;
+    const all = RW.ends(apt.runways);
+    const shut = RW.closedSet([].concat(closed || [], (obs.closed || []).filter(c => !c.partial).map(c => c.rwy)), all);
+    const e = all.find(x => x.name === obs.rwy && x.lengthM >= 1500 && !shut.has(x.name));
+    return e && (!wind || RW.headwind(e, wind) >= -3) ? e : null;
+  } catch (_) { return null; }
+}
 const pilot = require('./pilot');
 const { groundConflict } = require('./engine');
 const trafficRadio = require('./traffic-radio');
@@ -196,11 +212,11 @@ class Controller extends EventEmitter {
     const closed = this.settings.closed;
     if (this.dep && this.dep.runways && (!this.depRwy || this.phaseIs('gate', 'cleared', 'push'))) {
       const w = this.weather('dep');
-      this.depRwy = RW.chooseFor('dep', this.dep, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
+      this.depRwy = maxRunway(this.plan, this.dep, 'dep', w && w.wind && w.wind.dir != null ? w.wind : null, closed) || RW.chooseFor('dep', this.dep, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
     }
     if (this.arr && this.arr.runways && (!this.arrRwy || !this.phaseIs('approach', 'final', 'landed', 'parking', 'done'))) {
       const w = this.weather('arr');
-      this.arrRwy = RW.chooseFor('arr', this.arr, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.arrRwy;
+      this.arrRwy = maxRunway(this.plan, this.arr, 'arr', w && w.wind && w.wind.dir != null ? w.wind : null, closed) || RW.chooseFor('arr', this.arr, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.arrRwy;
     }
   }
 
