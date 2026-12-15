@@ -19,6 +19,7 @@ const { Company } = require('./company');
 const { Controller } = require('./controller');
 const { topOfDescent } = require('./descent');
 const { Voice, voiceFor } = require('./voice');
+const P = require('./phrases');
 const { Metar } = require('./metar');
 const weatherRadar=require('./weather-radar');
 const { Liaison } = require('./liaison');
@@ -139,18 +140,22 @@ function onTx(m) {
   else { key = m.station; country = /^LF/.test(ctl.stationApt || (ctl.plan && ctl.plan.origin.icao) || '') ? 'fr' : ''; }
   const busy = (ctl.aircraft || []).length > 12;
   const msg = Object.assign({}, m);
+  // Revoir tous les messages à la sortie vocale : noms d'aéroports (IA, ATC et copilote)
+  // sans modifier le texte OACI affiché à l'écran.
+  const airportContext = [ctl.plan?.origin, ctl.plan?.dest, ctl.dep, ctl.arr].filter(Boolean);
+  const audioText = P.spokenAirports(m.say || m.text, lang, airportContext);
   if (m.kind === 'me') {
     // vos messages : lus par une voix de pilote si vous avez cliqué ou écrit (pas si vous avez parlé au micro),
     // dans leur forme prononcée (« 26 droite », pas « 26R »)
     // le copilote (mode copilote ou logiciel Copilote) parle avec sa propre voix : Rémy, comme dans le logiciel Copilote
     const read = (settings.myVoice || m.byCopilot) && !m.byVoice && voice.ready;
     const mine = m.byCopilot ? 'fr-FR-RemyMultilingualNeural' : lang === 'fr' ? 'fr-FR-MauriceNeural' : 'en-GB-OliverNeural';
-    const pm = read ? voice.speak(m.say || m.text, mine, lang, '+4%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
+    const pm = read ? voice.speak(audioText, mine, lang, '+4%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
     voiceChain = voiceChain.then(() => pm).then((buf) => send('tx', { msg, audio: buf ? buf.toString('base64') : null }));
     return;
   }
   const v = voiceFor(key, lang, country);
-  const p = voice.ready ? voice.speak(m.say || m.text, v, lang, busy ? '+15%' : '+6%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
+  const p = voice.ready ? voice.speak(audioText, v, lang, busy ? '+15%' : '+6%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
   if (ambient) {
     ambientChain = ambientChain.then(() => p).then(buf => {
       if (epoch !== radioEpoch || !settings.hearOthers || ctl.plan !== plan || ctl.station !== m.role ||
