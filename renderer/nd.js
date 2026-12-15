@@ -27,7 +27,7 @@ const AvionicsND = (() => {
 
   function draw(canvas, state, range = 20, showTraffic = true, weather = null) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    if (!w || !h || ![5, 10,20, 40, 80,160,200].includes(range)) return 'Radar indisponible';
+    if (!w || !h || ![5, 10, 20, 40, 80, 160, 200].includes(range)) return 'Radar indisponible';
     const dpi = Math.min(2, Math.max(1, globalThis.devicePixelRatio || 1));
     const W = Math.round(w * dpi), H = Math.round(h * dpi);
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
