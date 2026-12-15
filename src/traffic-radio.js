@@ -59,19 +59,20 @@ function exchange(c, user, traffic, now) {
       // collationnement. Ne pas utiliser le niveau de vol du pilote humain.
       const runway = c.depRwy?.name || c.plan?.origin?.runway || null;
       const destination = a.to && a.to !== a.from ? a.to : null;
+      const airportDestination = destination ? P.airport(destination, lang) : null;
       if (!runway || !destination) continue; // ne pas inventer une clairance incomplete
       let hash = 7;
       for (const char of String(a.callsign + a.from + destination)) hash = (hash * 33 + char.charCodeAt(0)) >>> 0;
       const squawk = String(1 + hash % 7) + [3, 6, 9].map(shift => String((hash >>> shift) & 7)).join('');
       const rwy = P.runway(runway, lang);
       const code = P.squawk(squawk, lang);
-      request(fr ? 'demandons clairance IFR pour' : 'request IFR clearance to', destination);
-      control(fr ? 'autorise vers' : 'cleared to', destination, ',',
+      request(fr ? 'demandons clairance IFR pour' : 'request IFR clearance to', airportDestination);
+      control(fr ? 'autorise vers' : 'cleared to', airportDestination, ',',
         fr ? 'depart radar' : 'radar vectors departure', ',',
         fr ? 'piste' : 'runway', rwy, ',',
         fr ? 'montee initiale 5000 pieds' : 'initial climb 5000 feet', ',',
         fr ? 'transpondeur' : 'squawk', code);
-      pilot(fr ? 'autorise vers' : 'cleared to', destination, ',',
+      pilot(fr ? 'autorise vers' : 'cleared to', airportDestination, ',',
         fr ? 'depart radar' : 'radar vectors departure', ',',
         fr ? 'piste' : 'runway', rwy, ',',
         fr ? 'montee initiale 5000 pieds' : 'initial climb 5000 feet', ',',
