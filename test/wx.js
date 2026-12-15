@@ -63,7 +63,8 @@ global.fetch=async (url)=>{
  }
  assert(nd.includes('[5, 10, 20, 40, 80, 160, 200]'));
  assert(nd.includes('ctx.drawImage(overlay'));
- assert(nd.includes('ctx.rotate(-own.hdg*RAD)'));\n assert(nd.includes('ctx.imageSmoothingEnabled=false'));
+ assert(nd.includes('ctx.rotate(-own.hdg*RAD)'));
+ assert(nd.includes('ctx.imageSmoothingEnabled=false'));
  assert(html.includes('https://www.rainviewer.com/'));
  console.log('ATC Test.20 : radar météo, cache, source et commandes TRAFIC/WX/MIXTE OK');
 })().catch(e=>{global.fetch=old;console.error(e);process.exitCode=1;});
