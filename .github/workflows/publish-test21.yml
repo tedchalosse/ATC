@@ -1,0 +1,46 @@
+name: Publier ATC 0.1.0-test.21 (canal test)
+on:
+  push:
+    branches: [test-clairance-ia-0.1.0-test.21]
+    paths: [.github/workflows/publish-test21.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier version et branche de test
+        shell: bash
+        run: |
+          test "$GITHUB_REF_NAME" = "test-clairance-ia-0.1.0-test.21"
+          test "$(node -p "require('./package.json').version")" = "0.1.0-test.21"
+      - name: Installer
+        run: npm ci
+      - name: Vérifier la clairance et les fonctionnalités
+        run: npm test
+      - name: Vérifier l'interface Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Construire l'installateur Windows
+        run: npm run dist
+      - name: Publier exclusivement la préversion Test.21
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V="0.1.0-test.21"
+          test -s "dist/ATC-Setup-$V.exe"
+          test -s "dist/ATC-Setup-$V.exe.blockmap"
+          test -s "dist/latest.yml"
+          test -s "dist/test.yml"
+          grep -q "version: $V" dist/test.yml
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "Version déjà publiée ; aucune modification."
+            exit 0
+          fi
+          gh release create "v$V" --prerelease --latest=false --target "$GITHUB_SHA" --title "ATC $V (test)" --notes "Correction de la clairance IFR des avions IA : autorisation simulée complète et collationnement, sans réponse répétitive « rappelez prêt à copier ». Design conservé. Uniquement pour les utilisateurs ayant activé le canal Test." "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/latest.yml dist/test.yml
