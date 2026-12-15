@@ -770,6 +770,25 @@ class Controller extends EventEmitter {
     [String(asAltitude ? ft : target.fl), ...(initial && rwy ? [rwy] : [])]);
   }
 
+  announceArrival(user, dArr) {
+    if (this.expect || this.flags.needCheckin || this.station !== 'center' || !this.arrRwy) return false;
+    const rwy = this.arrRwy.name;
+    const previous = this.flags.arrivalBriefRunway;
+    if (previous === rwy) return false;
+    const tod = descent.topOfDescent(this.plan);
+    const speed = Math.max(120, Number(user.gs) || 400);
+    const remaining = tod ? geo.nm(user, tod) : Math.max(0, dArr - Math.max(0, (user.ialt - (this.arr?.alt || 0)) / 1000 * 3) - 15);
+    if (!previous && (!this.phaseIs('cruise') || remaining > speed / 3)) return false;
+    const lang = this.lang(), fr = lang === 'fr';
+    const ils = this.arr?.ilsRunways?.includes(rwy);
+    const star = this.plan.star && this.plan.dest.runway === rwy ? this.plan.star : '';
+    this.flags.arrivalBriefRunway = rwy;
+    this.say('center', null, [previous ? (fr ? 'changement de piste prévue,' : 'change of expected runway,') : '',
+      fr ? 'attendez' : 'expect', star ? (fr ? 'arrivée ' : 'arrival ') + star + ',' : '',
+      ils ? (fr ? 'approche ILS piste' : 'ILS approach runway') : (fr ? 'approche piste' : 'approach runway'), P.runway(rwy, lang)]);
+    return true;
+  }
+
   continueDescent(user) {
     if (this.expect || this.flags.needCheckin || this.flags.ilsReady || this.flags.ilsPending || this.flags.goAroundAt ||
         this.now() - (this.flags.descentAt ?? -Infinity) < 45000) return false;
@@ -865,6 +884,7 @@ class Controller extends EventEmitter {
         break;
       case 'cruise': {
         if (this.centerHandoff(user)) break;
+        if (this.announceArrival(user, dArr)) break;
         const s = this.plan.steps[this.stepIdx];
         const fix = s && this.plan.fixes.find((f) => f.ident === s.fix);
         if (s && fix && !this.flags['step' + this.stepIdx] && geo.nm(user, fix) < 25 && !this.expect) {
@@ -879,6 +899,7 @@ class Controller extends EventEmitter {
         break;
       }
       case 'descent':
+        if (this.flags.arrivalBriefRunway && this.announceArrival(user, dArr)) break;
         if (dArr >= 45 && user.ialt >= 11000 && this.centerHandoff(user)) break;
         if (!this.expect && (dArr < 45 || user.ialt < 11000) && this.station !== 'approach') {
           const a = this.stationInfo('approach', 'arr');
