@@ -67,6 +67,27 @@ const wind = (w, lang) => {
     : { text: `wind ${dir} at ${kt}`, say: `wind ${digits(dir, 'en')} degrees, ${digits(kt, 'en')} knots` };
 };
 
+// Aéroports pour la phraséologie vocale : le code ICAO reste affiché,
+// mais la voix prononce la ville. Pour un code inconnu, épeler en alphabet OACI.
+const AIRPORT_NAMES = {
+  LEBL: ['Barcelone', 'Barcelona'], LEMD: ['Madrid', 'Madrid'],
+  LFPG: ['Paris Charles de Gaulle', 'Paris Charles de Gaulle'],
+  LFPO: ['Paris Orly', 'Paris Orly'], LFML: ['Marseille', 'Marseille'],
+  LFBD: ['Bordeaux', 'Bordeaux'], LFBO: ['Toulouse', 'Toulouse'],
+  EGLL: ['Londres Heathrow', 'London Heathrow'], EGKK: ['Londres Gatwick', 'London Gatwick'],
+  EHAM: ['Amsterdam', 'Amsterdam'], EDDF: ['Francfort', 'Frankfurt'],
+  LSZH: ['Zurich', 'Zurich'], LSGG: ['Genève', 'Geneva'],
+  KJFK: ['New York Kennedy', 'New York Kennedy'], KLAX: ['Los Angeles', 'Los Angeles'],
+  KSFO: ['San Francisco', 'San Francisco'], LIRF: ['Rome Fiumicino', 'Rome Fiumicino']
+};
+const ICAO_ALPHABET = { A:'Alpha',B:'Bravo',C:'Charlie',D:'Delta',E:'Echo',F:'Foxtrot',G:'Golf',H:'Hotel',I:'India',J:'Juliett',K:'Kilo',L:'Lima',M:'Mike',N:'November',O:'Oscar',P:'Papa',Q:'Quebec',R:'Romeo',S:'Sierra',T:'Tango',U:'Uniform',V:'Victor',W:'Whiskey',X:'X-ray',Y:'Yankee',Z:'Zulu' };
+function airport(icao, lang) {
+  const code = String(icao || '').toUpperCase();
+  const names = AIRPORT_NAMES[code];
+  return { text: code, say: names ? names[lang === 'fr' ? 0 : 1] :
+    [...code].map(c => ICAO_ALPHABET[c] || c).join(' ') };
+}
+
 // Assemble des morceaux { text, say } ou des chaînes en un message
 function join(parts, sep) {
   const s = sep == null ? ' ' : sep;
@@ -108,4 +129,4 @@ function pilotReadback(text, lang) {
     .replace(/^attendez\b/i, 'attendons')).join(', ');
 }
 
-module.exports = { TELEPHONY, digits, flightNumber, callsign, runway, level, altitude, freq, squawk, wind, join, stationBase, station, pilotReadback, ROLE };
+module.exports = { TELEPHONY, digits, flightNumber, callsign, runway, level, altitude, freq, squawk, wind, airport, join, stationBase, station, pilotReadback, ROLE };
