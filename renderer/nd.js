@@ -25,7 +25,7 @@ const AvionicsND = (() => {
   const inArc = (p, range) => p && p.forward > 0 && p.nm <= range && Math.abs(Math.atan2(p.right, p.forward)) < arcHalf;
   const info = 'WX indisponible · aucune source météo connectée';
 
-  function draw(canvas, state, range = 20, showTraffic = true) {
+  function draw(canvas, state, range = 20, showTraffic = true, weather = null) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h || ![10, 20, 40, 80].includes(range)) return 'Radar indisponible';
     const dpi = Math.min(2, Math.max(1, globalThis.devicePixelRatio || 1));
@@ -74,6 +74,23 @@ const AvionicsND = (() => {
     stroke([[ix-4,iy+7],[ix,iy+2],[ix+4,iy+7],[ix-4,iy+7]], '#74dcf0');
     // Keep the plan and all traffic inside the forward-facing scan.
     ctx.save(); ctx.beginPath(); ctx.moveTo(cx,cy); arc(radius-2); ctx.closePath(); ctx.clip();
+    // RainViewer fournit une mosaïque géoréférencée au sol orientée nord.
+    // On la projette à la même échelle que le trafic puis on tourne l'image
+    // en sens inverse du cap vrai, pour une vue ND ARC orientée vers l'avant.
+    if(weather?.enabled && weather?.payload?.ok && weather?.image?.complete &&
+       weather.image.naturalWidth>0 && Number.isFinite(weather.payload.metresParPixel)) {
+      const tile=weather.payload;
+      const offset=project({lat:tile.lat,lon:tile.lon},own,own.hdg);
+      if(offset){
+        const scale=radius/range, width=512*tile.metresParPixel/1852*scale;
+        if(Number.isFinite(width)&&width>1){
+          const imageX=cx+offset.right*scale,imageY=cy-offset.forward*scale;
+          ctx.save();ctx.translate(imageX,imageY);ctx.rotate(-own.hdg*RAD);
+          ctx.globalAlpha=.78;ctx.drawImage(weather.image,-width/2,-width/2,width,width);
+          ctx.restore();
+        }
+      }
+    }
     const points = (state.route || []).filter(p => !/^(TOC|TOD)$/.test(p.ident || '')).map(p=>project(p,own,own.hdg)).filter(Boolean);
     if (!own.onGround && points.length > 1) {
       // Draw only the filed polyline: never imply a direct-to that ATC did not clear.
@@ -102,11 +119,14 @@ const AvionicsND = (() => {
     stroke([[cx-9,cy],[cx+9,cy]],'#eee',1.4);
     stroke([[cx,cy-7],[cx,cy+6]],'#eee',1.4);
     stroke([[cx-4,cy+5],[cx+4,cy+5]],'#eee');
-    write('WX —',12,h-29,'#e6c27b',11);
+    write(weather?.enabled ? (weather?.payload?.ok?'WX SOL':'WX —'):'WX OFF',12,h-29,'#e6c27b',11);
     write(showTraffic ? 'TRAFIC SIM' : 'TRAFIC MASQUÉ',12,h-12,'#74dcf0',11);
     write('ARC',w-12,h-12,'#a8bac3',11,'right');
     const count = Math.min(plotted.length, full ? 35 : 12);
-    return (showTraffic ? count + (count > 1 ? ' appareils' : ' appareil') + ' affiché' + (count > 1 ? 's' : '') : 'Trafic masqué') + ' · ' + info;
+    const wxStatus=weather?.enabled
+      ? (weather?.payload?.ok ? 'Pluie sol RainViewer · '+weather.payload.ageMin+' min' : (weather?.status||info))
+      : 'WX masquée';
+    return (showTraffic ? count + (count > 1 ? ' appareils' : ' appareil') + ' affiché' + (count > 1 ? 's' : '') : 'Trafic masqué') + ' · ' + wxStatus;
   }
 
   return { draw, project, inArc, relativeAlt };
