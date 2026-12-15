@@ -11,3 +11,13 @@
 
 .radar-wx-mini-credit{font-size:9px!important;flex:none;color:#91B8CC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .radar-wx-mini-credit a{color:#61DDEC;text-decoration:underline}
+
+/* Zoom compact, même esthétique avionique que Remous. */
+.radar-zoom{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;flex:none}
+.radar-zoom button.btn{min-width:27px;min-height:26px;padding:3px 6px;font-size:16px;line-height:1;font-weight:700;color:#9FEDFA;border:1px solid #47778A;background:#102C3F}
+.radar-zoom select{font-size:10px!important;min-width:66px!important;padding:4px 2px!important;text-align:center}
+.radar-wx-row{gap:5px}
+.radar-wx-row #miniWxAge{max-width:100%;font-size:9px}
+#radar .nd-controls .radar-zoom{gap:4px}
+#radar .nd-controls .radar-zoom button{padding:3px 7px}
+@media(max-width:1020px){.radar-wx-row{flex-wrap:wrap}.radar-wx-row #miniWxAge{flex-basis:100%}}
