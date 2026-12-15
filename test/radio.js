@@ -47,12 +47,23 @@ const spanishMessages = speak(spanish);
 assert.deepEqual(spanishMessages.map(x=>x.kind),['ai','atc-ai','ai']);
 for(const message of spanishMessages){
   assert.match(message.text,/LEBL/,'le code reste visible');
-  assert.match(message.say,/Barcelone/,'le nom est prononcé correctement');
+  assert.match(message.say,/Barcelona/,'nom anglais sur fréquence anglaise');
   assert.doesNotMatch(message.say,/\bLEBL\b/,'la voix ne lit pas le code brut');
 }
 const madrid = setup('clearance', { ...dep, to: 'LEMD', onGround: true, gs: 0 });
 madrid.depRwy = {name:'27R'};
 assert(speak(madrid).every(m=>m.say.includes('Madrid')));
+const french = setup('clearance',{...dep,to:'LEBL',onGround:true,gs:0});
+french.dep={icao:'LFPG',name:'Paris Charles de Gaulle',lat:49.01,lon:2.55,freqs:[]};
+french.stationAptKey='dep';
+french.aircraft[0].from='LFPG';
+french.aircraft[0].lat=49.01;
+french.aircraft[0].lon=2.55;
+french.depRwy={name:'26R'};
+const frenchMessages=speak(french);
+assert.deepEqual(frenchMessages.map(x=>x.kind),['ai','atc-ai','ai']);
+assert(frenchMessages.every(m=>m.say.includes('Barcelone')),'nom français sur fréquence française');
+
 
 const missingRunway = setup('clearance', { ...dep, to: 'LFPG', onGround: true, gs: 0 });
 assert.equal(speak(missingRunway).length, 0, 'sans piste connue, ne pas inventer la clairance');
