@@ -1,4 +1,5 @@
 name: Publier ATC 0.1.0-test.25 (canal test)
+# Relance suite au test bilingue FR/EN corrigé.
 # Validation corrigée : préversion météo en couleur.
 on:
   push:
