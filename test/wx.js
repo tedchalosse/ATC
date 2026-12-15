@@ -50,7 +50,7 @@ global.fetch=async (url)=>{
  for (const range of [5,10,20,40,80,160,200]) {
   assert(html.includes('value="'+range+'"'), 'Portée manquante '+range);
  }
- assert(nd.includes('5, 10, 20, 40, 80,160,200'));
+ assert(nd.includes('[5, 10, 20, 40, 80, 160, 200]'));
  assert(nd.includes('ctx.drawImage(weather.image'));
  assert(nd.includes('ctx.rotate(-own.hdg*RAD)'));
  assert(html.includes('https://www.rainviewer.com/'));
