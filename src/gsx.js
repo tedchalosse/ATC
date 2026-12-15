@@ -45,32 +45,46 @@ class GsxRemote extends EventEmitter {
   stop() {
     this.stopped = true;
     clearTimeout(this._retry);
-    try { if (this.ws) this.ws.close(); } catch (e) { /* déjà fermé */ }
+    if (this.ws) this._disconnect(this.ws, false);
   }
 
   _connect() {
-    if (this.stopped) return;
+    if (this.stopped || this.ws) return;
+    clearTimeout(this._retry);
     const WS = this.o.WebSocket || globalThis.WebSocket;
     if (!WS) return;
     let ws;
     try { ws = new WS(`ws://127.0.0.1:${this.port()}/`); } catch (e) { return this._later(); }
     this.ws = ws; this.state = {};
+    // Une tentative CONNECTING peut ne produire ni message ni fermeture lorsque
+    // le serveur local redémarre. Libérer ce socket pour ne pas bloquer les essais.
+    this._opening = setTimeout(() => {
+      if (this.ws !== ws || this.connected) return;
+      this.log('GSX : délai de connexion dépassé, nouvel essai');
+      this._disconnect(ws);
+    }, this.o.connectMs ?? 4000);
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'subscribe', channels: ['state', 'prompts', 'toasts'] }));
+      if (this.ws !== ws || this.stopped) return;
+      clearTimeout(this._opening);
+      try { ws.send(JSON.stringify({ type: 'subscribe', channels: ['state', 'prompts', 'toasts'] })); }
+      catch (e) { return this._disconnect(ws); }
       if (!this.connected) { this.connected = true; this.log('GSX relié (serveur de contrôle à distance)'); this.emit('status', true); }
     };
     ws.onmessage = (ev) => { if (this.ws !== ws) return; try { this._msg(JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data))); } catch (e) { /* message illisible */ } };
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null; this.state = {};
-      if (this.connected) { this.connected = false; this.log('GSX non relié'); this.emit('status', false); }
-      for (const [, p] of this.pending) p(null);
-      this.pending.clear();
-      this._later();
-    };
-    ws.onerror = () => { try { ws.close(); } catch (e) { /* rien */ } };
+    ws.onclose = () => this._disconnect(ws, true, false);
+    ws.onerror = () => this._disconnect(ws);
   }
-  _later() { clearTimeout(this._retry); if (!this.stopped) this._retry = setTimeout(() => this._connect(), 10000); }
+  _disconnect(ws, retry = true, close = true) {
+    if (this.ws !== ws) return;
+    clearTimeout(this._opening);
+    this.ws = null; this.state = {};
+    if (this.connected) { this.connected = false; this.log('GSX non relié'); this.emit('status', false); }
+    for (const [, p] of this.pending) p(null);
+    this.pending.clear();
+    if (close) { try { ws.close(); } catch (e) { /* déjà fermé */ } }
+    if (retry && !this.ws) this._later();
+  }
+  _later() { clearTimeout(this._retry); if (!this.stopped) this._retry = setTimeout(() => this._connect(), this.o.retryMs ?? 3000); }
 
   _msg(m) {
     if (!m || typeof m !== 'object') return;

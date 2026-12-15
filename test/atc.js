@@ -296,6 +296,28 @@ const OFP = {
     assert.strictEqual(c.phase, 'cruise');
   });
 
+  await test('Manchester : descente en route au T/D sans altitude de STAR exploitable', () => {
+    const c = new Controller({ delay: 0 });
+    const pos = (lat, ialt = 34000) => ({ lat, lon: -2.27, ialt, onGround: false });
+    const egcc = { ...pos(53.35), icao: 'EGCC', runway: '23R', alt: 257 };
+    const fixes = [
+      { ...pos(51.5), ident: 'TOD', stage: 'DES', alt: 34000 },
+      { ...pos(52.4), ident: 'DAYNE', stage: 'DES', alt: 10000, sidstar: true }
+    ];
+    c.setPlan({ callsign: 'LAT5256', origin: { ...pos(49), icao: 'LFPG' }, dest: egcc, fixes, initialFl: 340, steps: [] });
+    c.setAirports(LFPG, egcc);
+    c.phase = 'cruise'; c.station = 'center'; c.centerCur = 'London'; c.clearedFt = 34000;
+    c.arrRwy = { name: '23L' };
+    c.lastUser = pos(51.3);
+    assert.strictEqual(c.descentTarget(), null, 'ne pas commencer avant le T/D');
+    c.lastUser = pos(51.5);
+    assert.match(c.giveDescent(true).text, /descend.*flight level 300/i);
+    assert.strictEqual(c.clearedFt, 30000);
+    assert.strictEqual(c.phase, 'descent');
+    c.station = 'approach';
+    assert.strictEqual(c.descentTarget(), null, 'ce mécanisme ne crée pas de clairance d’approche');
+  });
+
   await test('les autres avions parlent sur la fréquence de la Tour', async () => {
     let t = Date.UTC(2026, 11, 11, 16, 0);
     const c = new Controller({ delay: 0, now: () => t });

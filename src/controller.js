@@ -729,8 +729,11 @@ class Controller extends EventEmitter {
   descentTarget() {
     if (!this.descentProfile) return null;
     const plannedRunway = this.plan.dest.runway;
-    return descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt,
+    const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt,
       !!plannedRunway && (this.arrRwy?.name || plannedRunway) === plannedRunway, this.arr?.alt || 0);
+    return target || (this.station === 'center' && this.phaseIs('cruise', 'climb', 'descent')
+      ? descent.enrouteFallback(this.descentProfile, this.lastUser, this.clearedFt, this.arr)
+      : null);
   }
 
   giveDescent(asked, target = this.descentTarget()) {
@@ -742,12 +745,13 @@ class Controller extends EventEmitter {
     const distanceToAirport = Number.isFinite(arr.lat) && Number.isFinite(arr.lon) && this.lastUser ? geo.nm(this.lastUser, arr) : Infinity;
     const nearby = distanceToAirport <= 45;
     if (!target && !asked && !(initial && nearby)) return undefined;
-    if (initial && (target || nearby)) {
+    if (initial && (target || (nearby && !asked))) {
       this.flags.levelWanted = null; this.flags.pendingLevel = null;
       this.flags.descentGiven = true; this.phase = 'descent';
     }
     const role = this.station, aptKey = role === 'approach' ? 'arr' : null;
     if (!target) {
+      if (!asked) return undefined;
       return this.say(role, aptKey, [fr ? 'maintenez votre niveau, attendez la suite de la clairance' :
         'maintain present level, expect further clearance']);
     }
@@ -795,6 +799,7 @@ class Controller extends EventEmitter {
     const target = this.descentTarget();
     if (!target) return false;
     if (this.phase === 'approach' && !target.published) return false;
+    if (target.fallback && user.ialt > (this.clearedFt ?? user.ialt) + 600) return false;
     const needed = Math.max(0, user.ialt - target.fl * 100) / 300 + 8;
     if (user.ialt - (this.clearedFt ?? user.ialt) > 1200 && target.distance > needed) return false;
     return !!this.giveDescent(false, target);

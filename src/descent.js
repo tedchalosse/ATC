@@ -93,6 +93,23 @@ function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
   return null;
 }
 
+// MSFS uniquement : au T/D explicite, un palier en route modéré permet de
+// commencer la descente si le navlog ne donne aucun point exploitable.
+// Ne remplace jamais une STAR publiée, un guidage d'approche ou une MVA.
+function enrouteFallback(data, user, currentClearance, airport) {
+  if (!data?.tod || data.restrictions.length || !valid(airport) ||
+      !Number.isFinite(airport.alt) || !Number.isFinite(user?.ialt) || user.onGround) return null;
+  const at = progress(data.points, user);
+  if (at == null || at < data.tod.at - 3) return null;
+  const distance = geo.nm(user, airport);
+  if (distance < 45) return null;
+  const ceiling = Math.min(user.ialt, currentClearance ?? user.ialt);
+  const minimum = Math.max(10000, Math.ceil((airport.alt + 8000) / 1000) * 1000);
+  const ft = Math.max(minimum, Math.ceil((ceiling - 4000) / 1000) * 1000);
+  if (ft >= ceiling - 999) return null;
+  return { fl: ft / 100, at, distance, published: false, fallback: true };
+}
+
 function descentDue(data, user, target, distanceToAirport, elevation) {
   const at = target?.at ?? progress(data.points, user);
   const planningWindow = target ? Math.max(0, (user.ialt - target.fl * 100) / 300) + 8 : Infinity;
@@ -103,4 +120,4 @@ function descentDue(data, user, target, distanceToAirport, elevation) {
   return distanceToAirport <= distanceToGo;
 }
 
-module.exports = { profile, nextClearance, descentDue, topOfDescent, minimumAhead };
+module.exports = { profile, nextClearance, descentDue, topOfDescent, minimumAhead, enrouteFallback };

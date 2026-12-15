@@ -15,7 +15,7 @@ for(const id of ['miniRadarMode','fullRadarMode']){
 }
 
 const pkg=require('../package.json');
-assert.equal(pkg.version,'0.1.0-test.27');
+assert.equal(pkg.version,'0.1.0-test.28');
 assert(radar.validFrame({time:1770000000,path:'/v2/radar/1c0e5ba64837'}));
 assert(radar.validFrame({time:1770000000,path:'/v2/radar/1770000000'}));
 assert(!radar.validFrame({time:1770000000,path:'https://example.org/hack'}));
