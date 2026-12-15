@@ -38,6 +38,16 @@ assert.doesNotMatch(clearanceMessages[1].text, /ready to copy|advise ready to co
 assert.equal(speak(clear).length, 0, 'pas de deuxieme clairance pour le meme avion');
 
 assert.equal(require('../src/phrases').airport('LEBL','fr').say,'Barcelone');
+
+const PP = require('../src/phrases');
+assert.equal(PP.airport('LFMN','fr').say,'Nice');
+assert.equal(PP.airport('EBBR','fr').say,'Bruxelles');
+assert.equal(PP.airport('RJTT','fr').say,'Tokyo');
+assert.equal(PP.spokenAirports('Autorisé vers LFPG, puis LFMN et EBBR','fr'),'Autorisé vers Paris Charles de Gaulle, puis Nice et Bruxelles');
+assert.equal(PP.spokenAirports('Cleared to LEBL then RJTT','en'),'Cleared to Barcelona then Tokyo');
+assert.equal(PP.spokenAirports('SID MAXI, ALT 5000, vers ZZZZ','fr',[{icao:'ZZZZ',name:'Aéroport de Test'}]),'SID MAXI, ALT 5000, vers Aéroport de Test');
+assert.equal(PP.spokenAirports('SID MAXI, vers ZZZZ','fr'),'SID MAXI, vers ZZZZ','un code inconnu ne doit pas recevoir un nom inventé');
+
 assert.equal(require('../src/phrases').airport('LEMD','fr').say,'Madrid');
 assert.equal(require('../src/phrases').airport('LEBL','fr').text,'LEBL');
 assert.equal(require('../src/phrases').airport('ZZZZ','fr').say,'Zulu Zulu Zulu Zulu');
