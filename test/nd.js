@@ -1,7 +1,13 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {draw, project, inArc, relativeAlt} = require('../renderer/nd');
+const {draw, project, inArc, relativeAlt, radarPixel} = require('../renderer/nd');
+// Palette officielle Universal Blue : seuls les échos réels sont recolorés.
+assert.equal(radarPixel(53,53,53,255),null,'traces grises faibles supprimées');
+assert.deepEqual(radarPixel(136,221,238,255),[37,205,97,225],'15 dBZ : vert');
+assert.deepEqual(radarPixel(255,238,0,255),[255,205,35,235],'35 dBZ : jaune');
+assert.deepEqual(radarPixel(255,68,0,255),[245,61,57,245],'45 dBZ : rouge');
+assert.equal(radarPixel(255,68,0,0),null,'absence de donnée transparente');
 const own = {lat:0, lon:0, hdg:90, magHdg:87, alt:5000};
 const p = project({lat:0, lon:.1}, own, own.hdg);
 assert(Math.abs(p.right) < 1e-8 && Math.abs(p.forward - 6) < 1e-8);
