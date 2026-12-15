@@ -1,6 +1,6 @@
 {
   "name": "atc-lat",
-  "version": "0.1.0-test.24",
+  "version": "0.1.0-test.25",
   "description": "ATC Les Ailes Tricolores : contrôle aérien, voix de qualité et trafic pour Microsoft Flight Simulator 2024",
   "main": "src/main.js",
   "scripts": {
