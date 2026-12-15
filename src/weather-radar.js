@@ -32,7 +32,7 @@ async function get(url) {
 }
 async function load(lat,lon,range=20,now=Date.now()){
   if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>85||Math.abs(lon)>180)return status('Position avion indisponible');
-  if(![10,20,40,80].includes(range))return status('Portée radar invalide');
+  if(![5,10,20,40,80,160,200].includes(range))return status('Portée radar invalide');
   // Quantification spatiale pour éviter les requêtes à chaque rafraîchissement SimConnect.
   const centerLat=+(Math.round(lat*20)/20).toFixed(2);
   const centerLon=+(Math.round(lon*20)/20).toFixed(2);
