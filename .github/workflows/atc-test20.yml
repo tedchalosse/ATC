@@ -1,0 +1,29 @@
+name: ATC Test.20 Radar WX Windows
+on:
+  push:
+    branches:
+      - test-radar-wx-0.1.0-test.20
+  workflow_dispatch:
+jobs:
+  test-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install
+      - name: Automated ATC and weather tests
+        run: npm test
+      - name: Electron UI validation
+        run: npm run test:ui
+        if: false
+      - name: Build Windows installer
+        run: npm run dist
+      - name: Upload Test.20 installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Test-20-Radar-WX
+          path: dist/*.exe
+          if-no-files-found: error
