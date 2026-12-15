@@ -31,3 +31,18 @@
 #radio .nd-card #ndMini{min-height:0;display:block}
 #radio .nd-card #ndMiniStatus{margin:0;min-height:13px;font-size:10px}
 @media(max-width:1020px){#radio .radar-wx-row #miniWxAge{display:none}}
+
+/* Espace garanti au radar même sur écran compact : les détails de clairance
+   utilisent leur propre zone, le mini-radar reste utilisable. */
+#radio .radio-layout>.side{grid-template-rows:auto minmax(0,.65fr) minmax(190px,1.35fr)}
+@media(max-height:700px){
+ #radio .radio-layout>.side{grid-template-rows:auto minmax(0,.50fr) minmax(205px,1.50fr)}
+ #radio .nd-card{padding:5px 7px!important;gap:3px!important}
+ #radio .nd-card .radar-wx-row{height:25px}
+ #radio .nd-card #ndMiniStatus{font-size:9px}
+}
+@media(max-width:950px){
+ #radio #openTaxiMap{font-size:0!important;padding:4px 6px!important}
+ #radio #openTaxiMap::after{content:"Carte ↗";font-size:11px}
+ #radio .nd-top h2{white-space:nowrap;font-size:13px}
+}
