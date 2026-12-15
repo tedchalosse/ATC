@@ -1,0 +1,10 @@
+/* ATC Test.20 : météo intégrée aux instruments sans scrollbar. */
+.radar-wx-row{display:flex;align-items:center;gap:8px;flex:none;min-height:27px;color:#D0E8F0;font-size:11px}
+.radar-wx-row label{flex:none}
+.radar-wx-row select,#fullRadarMode{background:#102C3F;border:1px solid #47778A;border-radius:6px;color:#E5F8FF;font-size:11px;padding:4px 7px;min-width:76px}
+#miniWxAge{font-size:10px;color:#92DDE8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+#fullWxAge{flex:none;font-size:11px;color:#97DBE5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.radar-wx-credit{flex:none;color:#9CC1D1;font-size:10px!important;line-height:1.35}
+.radar-wx-credit a{color:#61DDEC;text-decoration:underline}
+#radar .nd-controls label{font-size:11px}
+@media(max-height:760px){.radar-wx-row{min-height:23px}.radar-wx-row select{padding:3px 5px}}
