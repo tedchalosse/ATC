@@ -12,6 +12,7 @@ const state = connected => ({
 });
 contextBridge.exposeInMainWorld('api',{
   radioBackground:()=>Promise.resolve(photo ? 'data:image/jpeg;base64,'+photo : null),
+  weatherRadar:()=>Promise.resolve({ok:false,status:'WX : données non disponibles dans les tests'}),
   onTx:()=>{}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
   state:()=>Promise.resolve(state(true)),
   testConnection:connected=>stateListener(state(connected))
