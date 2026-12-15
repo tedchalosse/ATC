@@ -24,6 +24,47 @@ const AvionicsND = (() => {
   const arcHalf = 60 * RAD;
   const inArc = (p, range) => p && p.forward > 0 && p.nm <= range && Math.abs(Math.atan2(p.right, p.forward)) < arcHalf;
   const info = 'WX indisponible · aucune source météo connectée';
+  // RainViewer public fournit uniquement la palette Universal Blue (schéma 2).
+  // Les couleurs exactes de la palette (dBZ 15 à 60) permettent de reclasser
+  // les échos mesurés sans inventer des précipitations à partir du fond.
+  // Les signaux faibles (< 15 dBZ), gris/beige sur l'image native, sont masqués.
+  const RADAR_GREEN = '88ddee 6cd1eb 51c5e8 36bae5 1baee2 00a3e0 009ad5 0091ca 0088bf 007fb4 0077aa 0070a3 00699c 006295 005b8e 005588 005180 004e78 004a70 004768'.split(' ');
+  const RADAR_YELLOW = 'ffee00 ffe000 ffd200 ffc500 ffb700 ffaa00 ff9f00 ff9500 ff8b00 ff8100'.split(' ');
+  const RADAR_RED = 'ff4400 f23600 e62800 d91b00 cd0d00 c10000 a80000 8f0000 760000 5d0000 ffaaff ff9fff ff95ff ff8bff ff81ff ff77ff'.split(' ');
+  const RADAR_PALETTE = new Map();
+  for (const [colors, band] of [[RADAR_GREEN,1],[RADAR_YELLOW,2],[RADAR_RED,3]]) {
+    for (const hex of colors) RADAR_PALETTE.set(parseInt(hex,16),band);
+  }
+  const RADAR_DISPLAY = { 1:[37,205,97,225], 2:[255,205,35,235], 3:[245,61,57,245] };
+  const radarImages = new WeakMap();
+  function radarPixel(r,g,b,a) {
+    if (a < 24) return null;
+    const band = RADAR_PALETTE.get((r<<16)|(g<<8)|b);
+    return RADAR_DISPLAY[band] || null;
+  }
+  function radarOverlay(img) {
+    if (radarImages.has(img)) return radarImages.get(img);
+    try {
+      const out = document.createElement('canvas');
+      out.width = img.naturalWidth; out.height = img.naturalHeight;
+      const paint = out.getContext('2d',{willReadFrequently:true});
+      paint.drawImage(img,0,0);
+      const frame = paint.getImageData(0,0,out.width,out.height);
+      const rgba = frame.data;
+      for(let i=0;i<rgba.length;i+=4) {
+        const color = radarPixel(rgba[i],rgba[i+1],rgba[i+2],rgba[i+3]);
+        if (!color) { rgba[i+3]=0; continue; }
+        rgba[i]=color[0];rgba[i+1]=color[1];rgba[i+2]=color[2];rgba[i+3]=color[3];
+      }
+      paint.putImageData(frame,0,0);
+      radarImages.set(img,out);
+      return out;
+    } catch (e) {
+      // Ne jamais afficher une météo de qualité inconnue en cas d'échec.
+      return null;
+    }
+  }
+
 
   function draw(canvas, state, range = 20, showTraffic = true, weather = null) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -86,7 +127,8 @@ const AvionicsND = (() => {
         if(Number.isFinite(width)&&width>1){
           const imageX=cx+offset.right*scale,imageY=cy-offset.forward*scale;
           ctx.save();ctx.translate(imageX,imageY);ctx.rotate(-own.hdg*RAD);
-          ctx.globalAlpha=.78;ctx.drawImage(weather.image,-width/2,-width/2,width,width);
+          const overlay=radarOverlay(weather.image);
+          if(overlay){ctx.imageSmoothingEnabled=false;ctx.globalAlpha=1;ctx.drawImage(overlay,-width/2,-width/2,width,width);}
           ctx.restore();
         }
       }
@@ -129,6 +171,6 @@ const AvionicsND = (() => {
     return (showTraffic ? count + (count > 1 ? ' appareils' : ' appareil') + ' affiché' + (count > 1 ? 's' : '') : 'Trafic masqué') + ' · ' + wxStatus;
   }
 
-  return { draw, project, inArc, relativeAlt };
+  return { draw, project, inArc, relativeAlt, radarPixel };
 })();
 if (typeof module !== 'undefined') module.exports = AvionicsND;
