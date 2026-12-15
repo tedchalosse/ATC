@@ -31,7 +31,7 @@ global.fetch=async (url)=>{
   hits++;
   if(url.endsWith('/public/weather-maps.json'))
     return {ok:true,json:async()=>({radar:{past:[{time:Math.floor(now/1000)-300,path:'/v2/radar/1c0e5ba64837'}]}})};
-  assert.match(url,/^https:\/\/tilecache\.rainviewer\.com\/v2\/radar\/[0-9a-f]+\/512\/\d\/43\.\d+\/-1\.\d+\/2\/1_1\.png$/i);
+  assert.match(url,/^https:\/\/tilecache\.rainviewer\.com\/v2\/radar\/[0-9a-f]+\/512\/\d\/43\.\d+\/-1\.\d+\/2\/0_0\.png$/i);
   return {ok:true,headers:{get:()=> 'image/png'},arrayBuffer:async()=>png};
 };
 (async()=>{
