@@ -25,7 +25,7 @@ app.whenReady().then(async () => {
     open('radar');
     out.push(getComputedStyle(elt('radioBackdrop')).display !== 'none');
     out.push(!elt('radar').hidden && elt('radio').hidden && elt('ndFullStatus').textContent.startsWith('1 appareil affiché'));
-    elt('ndTraffic').click();
+    elt('fullRadarMode').value = 'WX'; elt('fullRadarMode').dispatchEvent(new Event('change', {bubbles:true}));
     out.push(elt('ndFullStatus').textContent.includes('Trafic masqué'));
     window.api.testConnection(false);
     out.push(elt('ndFullStatus').textContent === 'En attente du simulateur');
