@@ -24,7 +24,20 @@ function speak(c) {
   return c.log.slice(n);
 }
 const dep = { lat: 51.47, lon: -0.46 };
-assert.match(speak(setup('clearance', { ...dep, onGround: true, gs: 0 }))[0].text, /request IFR/);
+const clear = setup('clearance', { ...dep, to: 'LFPG', onGround: true, gs: 0 });
+clear.depRwy = { name: '27R' };
+const clearanceMessages = speak(clear);
+assert.deepEqual(clearanceMessages.map(x => x.kind), ['ai','atc-ai','ai']);
+assert.match(clearanceMessages[0].text, /request IFR clearance to LFPG/);
+assert.match(clearanceMessages[1].text, /cleared to LFPG/);
+assert.match(clearanceMessages[1].text, /runway 27R/);
+assert.match(clearanceMessages[1].text, /initial climb 5000 feet/);
+assert.match(clearanceMessages[1].text, /squawk [0-7]{4}/);
+assert.match(clearanceMessages[2].text, /cleared to LFPG/);
+assert.doesNotMatch(clearanceMessages[1].text, /ready to copy|advise ready to copy/);
+assert.equal(speak(clear).length, 0, 'pas de deuxieme clairance pour le meme avion');
+const missingRunway = setup('clearance', { ...dep, to: 'LFPG', onGround: true, gs: 0 });
+assert.equal(speak(missingRunway).length, 0, 'sans piste connue, ne pas inventer la clairance');
 assert.match(speak(setup('ground', { onGround: true, gs: 10 }))[0].text, /parking/);
 assert.match(speak(setup('departure', { ...dep, cruise: 32000 }))[0].text, /request climb/);
 assert.match(speak(setup('departure', { ...dep, alt: 13000 }))[0].text, /contact London/);
