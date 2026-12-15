@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="avionics.css">
 <link rel="stylesheet" href="unified-layout.css">
+<link rel="stylesheet" href="radar-wx.css">
 </head>
 <body>
 <img id="radioBackdrop" alt="" aria-hidden="true" hidden>
@@ -116,6 +117,10 @@
         <div class="row nd-top"><h2>Mini-radar <small>ARC</small></h2>
           <button type="button" class="btn ghost" id="openTaxiMap">Carte de roulage ↗</button>
         </div>
+        <div class="radar-wx-row"><label for="miniRadarMode">Mode</label>
+          <select id="miniRadarMode" aria-label="Mode mini-radar">
+            <option value="TRAFFIC">TRAFIC</option><option value="WX">WX</option><option value="MIXED" selected>MIXTE</option>
+          </select><small id="miniWxAge">WX : en attente</small></div>
         <canvas id="ndMini" width="460" height="185" role="img" aria-describedby="ndMiniStatus" aria-label="Radar de trafic, vue dans le sens du cap"></canvas>
         <p id="ndMiniStatus" class="small">En attente du simulateur</p>
       </div>
@@ -130,14 +135,16 @@
       <div class="inline nd-controls">
         <label for="ndRange">Portée</label>
         <select id="ndRange"><option value="10">10 NM</option><option value="20" selected>20 NM</option><option value="40">40 NM</option><option value="80">80 NM</option></select>
-        <label class="check"><input type="checkbox" id="ndTraffic" checked> Trafic</label>
+        <label for="fullRadarMode">Mode</label>
+        <select id="fullRadarMode"><option value="TRAFFIC">TRAFIC</option><option value="WX">WX</option><option value="MIXED" selected>MIXTE</option></select>
         <button type="button" class="btn ghost" id="radarRadio">Ouvrir Radio</button>
         <button type="button" class="btn red ptt" id="radarPtt">Parler</button>
       </div>
     </div>
     <canvas id="ndFull" width="1050" height="530" role="img" aria-describedby="ndFullStatus" aria-label="Radar rapproché et route du plan de vol"></canvas>
     <p id="ndFullStatus" class="small">En attente du simulateur</p>
-    <p class="small"><strong>WX :</strong> aucune source de précipitations spatialisées connectée. Aucun écho météo n’est simulé.</p>
+    <p class="small" id="fullWxAge">WX : en attente</p>
+    <p class="small radar-wx-credit" id="wxSource">Précipitations au sol, observations différées : <a href="https://www.rainviewer.com/" target="_blank" rel="noopener noreferrer">RainViewer</a> · Ces images ne sont pas un radar embarqué ni une mesure des turbulences.</p>
   </div>
 </section>
 <!-- TRAFIC -->
