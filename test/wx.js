@@ -10,7 +10,7 @@ assert(radar.validFrame({time:1770000000,path:'/v2/radar/1770000000'}));
 assert(!radar.validFrame({time:1770000000,path:'https://example.org/hack'}));
 assert(!radar.validFrame({time:'1770000000',path:'/v2/radar/1c0e5ba64837'}));
 assert(!radar.validFrame({time:1770000000,path:'/v2/radar/../../hack'}));
-assert(radar.zoomFor(45,80)<radar.zoomFor(45,10));
+assert(radar.zoomFor(45,200)<=radar.zoomFor(45,5)); // La source RainViewer plafonne à z7.
 
 const now=Date.now();
 let hits=0;
@@ -41,9 +41,16 @@ global.fetch=async (url)=>{
  const html=fs.readFileSync(path.resolve(__dirname,'../renderer/index.html'),'utf8');
  const app=fs.readFileSync(path.resolve(__dirname,'../renderer/app.js'),'utf8');
  const nd=fs.readFileSync(path.resolve(__dirname,'../renderer/nd.js'),'utf8');
- for(const id of ['miniRadarMode','fullRadarMode','miniWxAge','fullWxAge'])
+ for(const id of ['miniRadarMode','fullRadarMode','miniWxAge','fullWxAge','miniRange','miniZoomIn','miniZoomOut','ndRange','fullZoomIn','fullZoomOut'])
    assert(html.includes('id="'+id+'"'),'élément WX manquant : '+id);
  assert(app.includes('window.api.weatherRadar(range)'));
+ assert(app.includes("RADAR_RANGES=[5,10,20,40,80,160,200]"));
+ assert(app.includes("adjustRadarZoom('miniRange',1)"));
+ assert(app.includes("adjustRadarZoom('ndRange',-1)"));
+ for (const range of [5,10,20,40,80,160,200]) {
+  assert(html.includes('value="'+range+'"'), 'Portée manquante '+range);
+ }
+ assert(nd.includes('5, 10, 20, 40, 80,160,200'));
  assert(nd.includes('ctx.drawImage(weather.image'));
  assert(nd.includes('ctx.rotate(-own.hdg*RAD)'));
  assert(html.includes('https://www.rainviewer.com/'));
