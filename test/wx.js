@@ -3,8 +3,19 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const radar=require('../src/weather-radar');
+// Le radar ouvre un fond net (TRAFIC). La couche WX reste facultative.
+const html=fs.readFileSync(path.join(__dirname,'../renderer/index.html'),'utf8');
+for(const id of ['miniRadarMode','fullRadarMode']){
+  const pos=html.indexOf('id="'+id+'"');
+  assert(pos>=0,id+' absent');
+  const select=html.slice(pos,html.indexOf('</select>',pos));
+  assert.match(select,/<option value="TRAFFIC" selected>/,'trafic par defaut : '+id);
+  assert.match(select,/<option value="WX">WX<\/option>/,'mode WX conservé');
+  assert.match(select,/<option value="MIXED">MIXTE<\/option>/,'mode mixte conservé');
+}
+
 const pkg=require('../package.json');
-assert.equal(pkg.version,'0.1.0-test.21');
+assert.equal(pkg.version,'0.1.0-test.23');
 assert(radar.validFrame({time:1770000000,path:'/v2/radar/1c0e5ba64837'}));
 assert(radar.validFrame({time:1770000000,path:'/v2/radar/1770000000'}));
 assert(!radar.validFrame({time:1770000000,path:'https://example.org/hack'}));
