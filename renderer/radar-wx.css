@@ -8,3 +8,6 @@
 .radar-wx-credit a{color:#61DDEC;text-decoration:underline}
 #radar .nd-controls label{font-size:11px}
 @media(max-height:760px){.radar-wx-row{min-height:23px}.radar-wx-row select{padding:3px 5px}}
+
+.radar-wx-mini-credit{font-size:9px!important;flex:none;color:#91B8CC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.radar-wx-mini-credit a{color:#61DDEC;text-decoration:underline}
