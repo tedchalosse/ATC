@@ -4,9 +4,31 @@ const assert = require('node:assert/strict');
 const {importCsv, fetchSchedule, flightsForSim, mergeFlights} = require('../src/real-schedule');
 const {phase} = require('../src/schedule');
 const base = require('../src/data/horaires-initiaux');
+const {Engine} = require('../src/engine');
 
 async function run() {
-  assert.equal(base.length, 269);
+  assert.equal(base.filter(f => f.from !== 'EGCC' && f.to !== 'EGCC').length, 269);
+  const airport = {icao:'EGCC',lat:53.35,lon:-2.27};
+  const since = Date.parse('2026-12-16T14:39Z');
+  const scheduled = base.filter(f => f.from === 'EGCC' || f.to === 'EGCC');
+  assert.equal(scheduled.length,78);
+  assert.equal(new Set(scheduled.map(f => f.id)).size,78);
+  assert.equal(scheduled.filter(f => new Date(f.from === 'EGCC' ? f.dep : f.arr).getUTCDate() === 16).length,46);
+  const winter = scheduled.find(f => f.callsign === 'EZY2281' && new Date(f.dep).getUTCDate() === 23);
+  assert.equal(new Date(winter.dep).toISOString(),'2026-12-23T07:40:00.000Z');
+  assert.equal(new Date(winter.arr).toISOString(),'2026-12-23T09:55:00.000Z');
+  assert(!scheduled.some(f => f.callsign.startsWith('EZY228') && new Date(f.dep).getUTCDate() === 25));
+  const created = [];
+  const live = new Map();
+  const engine = new Engine({airports:{EGCC:airport}, models:{usualType:()=> 'A320',pick:()=>({title:'fixture',type:'A320'})},
+    sim:{objects:()=>live,createParked:async (_title,cs,icao)=>{
+      assert.equal(icao,'EGCC'); created.push(cs);
+      live.set(created.length,{...airport,onGround:true,gs:0}); return created.length;
+    }}});
+  engine.setFlights(flightsForSim([],base,since,'LAT5324'));
+  await engine.tick(since,{...airport,onGround:true});
+  assert(created.length > 0, 'Au moins un avion à Manchester à 14 h 39 UTC, densité par défaut');
+  assert.equal(engine.aircraft().length,created.length);
   const glasgow = base.find(f => f.callsign === 'TOM1172' && new Date(f.dep).getUTCDate() === 14);
   assert.equal(new Date(glasgow.dep).toISOString(), '2026-12-14T09:35:00.000Z');
   assert.equal(new Date(glasgow.arr).toISOString(), '2026-12-14T14:20:00.000Z');

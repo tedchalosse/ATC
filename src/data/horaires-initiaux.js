@@ -1,6 +1,8 @@
 'use strict';
 // Horaires bloc publiés pour décembre 2026. Heures converties en UTC.
-const { importCsv } = require('../real-schedule');
+const fs = require('node:fs');
+const path = require('node:path');
+const { importCsv, mergeFlights } = require('../real-schedule');
 const everyDay = Array.from({length:31}, (_, i) => i+1);
 const rows = [
   ['AFR1680','LFPG','EGLL','06:25','07:55','BCS3',everyDay],
@@ -37,4 +39,5 @@ const date = day => '2026-12-' + String(day).padStart(2,'0');
 const csv = ['callsign,origin,destination,departure_utc,arrival_utc,aircraft_type', ...rows.flatMap(
   ([cs,from,to,dep,arr,type,days]) => days.map(day => [cs,from,to,`${date(day)}T${dep}:00Z`,`${date(day)}T${arr}:00Z`,type].join(','))
 )].join('\n');
-module.exports = importCsv(csv);
+const manchester = fs.readFileSync(path.join(__dirname, 'horaires-manchester.csv'), 'utf8');
+module.exports = mergeFlights(importCsv(csv), importCsv(manchester));
