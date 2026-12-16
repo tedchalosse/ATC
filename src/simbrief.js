@@ -68,7 +68,7 @@ function parse(j) {
   if (steps.length && steps[0].fl === initialFl) steps = steps.slice(1);
   steps = steps.filter((s) => s.fl > initialFl);
   return {
-    callsign, airline, flightNumber: fltnum,
+    callsign, airline, flightNumber: fltnum, generatedAt: (num(j.params?.time_generated) || 0) * 1000 || null,
     origin: { icao: str(j.origin.icao_code), runway: runway(j.origin.plan_rwy), name: str(j.origin.name), lat: num(j.origin.pos_lat), lon: num(j.origin.pos_long) },
     dest: { icao: str(j.destination.icao_code), runway: runway(j.destination.plan_rwy), name: str(j.destination.name), lat: num(j.destination.pos_lat), lon: num(j.destination.pos_long) },
     alternate: str(j.alternate && j.alternate.icao_code),

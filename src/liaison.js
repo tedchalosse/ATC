@@ -64,10 +64,23 @@ class Liaison {
     };
   }
 
+  trackerDeparture() {
+    const { plan, clearanceDeparture: c, clearancePlan: p, flags } = this.ctl;
+    // Never use an estimated runway or a clearance recorded for an earlier OFP.
+    const sameOfp = x => !!plan && !!x && (plan.generatedAt || null) === x.generatedAt &&
+      plan.callsign === x.callsign && plan.origin?.icao === x.origin && plan.dest?.icao === x.dest;
+    const a = flags?.trackerArrival;
+    return { app: 'ATC', schema: 1,
+      departure: sameOfp(p) && c?.rwy ? { ...p, rwy: c.rwy, sid: c.sid || '' } : null,
+      arrival: sameOfp(a) ? a : null,
+    };
+  }
+
   handle(req, res) {
     // pas d'accès depuis une page web (seul le logiciel Copilote appelle la liaison)
     if (req.headers.origin) return this.reply(res, 403, { error: 'refusé' });
     const url = (req.url || '').split('?')[0];
+    if (req.method === 'GET' && url === '/tracker/departure') return this.reply(res, 200, this.trackerDeparture());
     if (req.method === 'GET' && url === '/copilote/etat') {
       if (!this.connected) this.log('Copilote relié');
       this.lastSeen = Date.now();

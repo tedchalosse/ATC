@@ -35,6 +35,7 @@ function parse(raw) {
   const out = { text: raw, norm: t, intent: 'readback', level: requestedLevel(t), numbers: (t.match(/\d+/g) || []) };
   if (!t) { out.intent = 'none'; return out; }
   if (has(t, 'repetez', 'repeter', 'say again', 'repeat', 'pardon')) out.intent = 'sayagain';
+  else if (/\b(confirm(?:ez|er)?|confirmation)\b/.test(t) && /\b(niveau|altitude|level)\b/.test(t)) out.intent = 'confirmlevel';
   else if (has(t, 'radio check', 'essai radio')) out.intent = 'radiocheck';
   else if (/(clearance|clairance|autorisation|ifr|plan de vol)/.test(t) && has(t, 'demand\\w*', 'request\\w*', 'pret a copier', 'ready to copy', 'pour', 'to')) out.intent = 'clearance';
   else if (/(repouss|push ?back|mise en route|start ?up|startup|demarr)/.test(t) && !has(t, 'approved', 'approuve', 'autorise')) out.intent = 'pushback';

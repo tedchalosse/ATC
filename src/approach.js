@@ -5,7 +5,14 @@ const RW = require('./runways');
 
 // SIA LFBD IAC RWY 23 et 29 FNA ILS/LOC, cycle du 26 NOV 2026.
 // 3 000 ft au début de la finale ; distance du FAF au seuil sur les deux cartes.
-const profiles = { LFBD: { '23': { ft: 3000, fafNm: 8.8 }, '29': { ft: 3000, fafNm: 8.8 } } };
+const profiles = {
+  LFBD: { '23': { ft: 3000, fafNm: 8.8 }, '29': { ft: 3000, fafNm: 8.8 } },
+  // SIA, AD 2 LFPG IAC RWY27R FNA ILS CAT123 LOC, carte AMDT 10/26.
+  // https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_26_NOV_2026/FRANCE/AIRAC-2026-11-26/html/eAIP/Cartes/LFPG/AD_2_LFPG_IAC_RWY27R_FNA_ILS_CAT123_LOC.pdf
+  // IG27R est l'IF à 16,7 NM du seuil, à 5 000 ft QNH. Ce n'est pas le FAF LOC.
+  LFPG: { '27R': { ft: 5000, ifNm: 16.7 } }
+};
+const referenceNm = profile => profile.ifNm ?? profile.fafNm;
 const ilsProfile = (icao, runway) => profiles[icao]?.[runway] || null;
 
 function finalGeometry(runway, user) {
@@ -19,8 +26,15 @@ function finalGeometry(runway, user) {
 function interceptAltitude(profile, geometry, user) {
   if (!profile || !Number.isFinite(user.ialt) || geometry.heading == null || geometry.heading > 95) return null;
   const { ahead, cross } = geometry;
-  if (ahead < profile.fafNm + 2.5 || ahead > 36 || cross > 5) return null;
-  const available = ahead - profile.fafNm;
+  const ref = referenceNm(profile);
+  if (profile.ifNm != null) {
+    // L'IF impose un palier avant la finale. Le couloir et la pente de planification
+    // sont uniquement des garde-fous du simulateur, pas une MVA publiée.
+    if (ahead < ref + 2.5 || ahead > 45 || cross > 5) return null;
+    return user.ialt - profile.ft <= (ahead - ref - 1) * 350 ? profile.ft : null;
+  }
+  if (ahead < ref + 2.5 || ahead > 36 || cross > 5) return null;
+  const available = ahead - ref;
   if (ahead <= 25 && (cross <= 1.25 || ahead >= profile.fafNm + 6) &&
       user.ialt - profile.ft <= Math.max(0, available - 1) * 350) return profile.ft;
   // Palier intermédiaire conservateur jusqu'au couloir d'interception. Cette valeur
@@ -33,8 +47,8 @@ function readyForIls(profile, geometry, user) {
   const { ahead, cross, heading } = geometry;
   if (!Number.isFinite(ahead) || !Number.isFinite(cross) || ahead < 3 || ahead > 25 || cross >= 1.25 || heading != null && heading > 40) return false;
   if (!profile) return true;
-  return heading != null && ahead >= profile.fafNm - 0.1 && Number.isFinite(user.ialt) &&
+  return heading != null && ahead >= referenceNm(profile) - 0.1 && Number.isFinite(user.ialt) &&
     user.ialt >= profile.ft - 250 && user.ialt <= profile.ft + 200;
 }
 
-module.exports = { ilsProfile, finalGeometry, interceptAltitude, readyForIls };
+module.exports = { ilsProfile, finalGeometry, interceptAltitude, readyForIls, referenceNm };

@@ -567,6 +567,38 @@ const OFP = {
     assert.strictEqual(c.stationInfo('approach', 'arr').name, 'Aquitaine Approach');
   });
 
+  await test('LAT5324 : CDG 27R descend du FL130 vers l’IF publié puis autorise l’ILS', async () => {
+    const approach = require('../src/approach');
+    const cdg = { ...LFPG, runways: [{ lat: 49.02, lon: 2.56, hdg: 265.4, lengthM: 4200, primary: '27R', secondary: '09L' }] };
+    const plan = { callsign: 'LAT5324', origin: { icao: 'EGCC', lat: 53.35, lon: -2.27 }, dest: { ...cdg, runway: '27R' }, initialFl: 300, fixes: [], steps: [] };
+    const c = new Controller({ delay: 0, settings: { lang: 'fr' } });
+    c.setPlan(plan); c.setAirports(plan.origin, cdg); c.runways();
+    c.phase = 'approach'; c.station = 'approach'; c.stationAptKey = 'arr';
+    c.clearedFt = 13000; c.clearedLevel = 130;
+    const rwy = c.arrRwy;
+    const at = (nm, ialt) => ({ ...geo.dest(rwy.threshold, (rwy.hdg + 180) % 360, nm),
+      ialt, agl: ialt - 391, gs: 210, hdg: rwy.hdg, magHdg: 264, onGround: false });
+    const out = [];
+    c.on('tx', m => out.push(m));
+    c.tick(at(42,13000), []);
+    assert.match(out.at(-1).text, /descendez à 5000 ft/);
+    assert.strictEqual(c.clearedFt, 5000);
+    const pending = c.expect;
+    c.handle(pilot.parse('Confirmez le niveau autorisé'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.match(out.at(-1).text, /clairance en vigueur.*5000 ft/);
+    assert.strictEqual(c.expect, pending, 'une question de confirmation ne remplace pas le collationnement');
+    c.expect = null;
+    c.tick(at(22,8000), []);
+    assert(!c.flags.ilsPending && !c.flags.ilsReady, 'aucune autorisation ILS trop haut');
+    c.tick(at(22,5000), []);
+    assert.match(out.at(-1).text, /autorisé approche ILS piste 27R.*5000 ft/);
+    const p = approach.ilsProfile('LFPG', '27R');
+    assert.strictEqual(approach.interceptAltitude(p, { ahead: 22, cross: 0, heading: 0 }, { ialt: 13000 }), null);
+    assert(!approach.readyForIls(p, { ahead: 15, cross: 0, heading: 0 }, { ialt: 5000 }));
+    assert.strictEqual(pilot.parse('confirm assigned flight level').intent, 'confirmlevel');
+  });
+
   await test('Bordeaux ILS 23 : paliers d’interception et collationnement de Max', async () => {
     let now = 100000;
     const c = new Controller({ delay: 0, copilotDelay: 0, speechMsPerChar: 0, now: () => now, settings: { copilotMode: true } });
