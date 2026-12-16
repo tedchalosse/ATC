@@ -221,8 +221,44 @@ class Controller extends EventEmitter {
     }
     if (this.arr && this.arr.runways && (!this.arrRwy || !this.phaseIs('approach', 'final', 'landed', 'parking', 'done'))) {
       const w = this.weather('arr');
-      this.arrRwy = maxRunway(this.plan, this.arr, 'arr', w && w.wind && w.wind.dir != null ? w.wind : null, closed) || RW.chooseFor('arr', this.arr, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.arrRwy;
+      const wind = Number.isFinite(w?.wind?.dir) && Number.isFinite(w?.wind?.kt) ? w.wind : null;
+      const all = RW.ends(this.arr.runways);
+      const shut = RW.closedSet(closed, all);
+      const candidate = maxRunway(this.plan, this.arr, 'arr', wind, closed) ||
+        RW.chooseFor('arr', this.arr, wind, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime });
+      this.arrRwy = this.stableArrivalRunway(all, shut, candidate, wind);
     }
+  }
+
+  stableArrivalRunway(all, shut, candidate, wind) {
+    const next = candidate?.name && !shut.has(candidate.name) ? candidate : null;
+    const locked = this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway;
+    if (!locked) return next;
+    const current = all.find((end) => end.name === locked && !shut.has(end.name));
+    if (!current) {
+      // Fermeture explicite ou piste absente des données : ne pas attendre un délai météo.
+      delete this.flags.arrivalCandidate;
+      if (next) this.flags.arrivalCommittedRunway = next.name;
+      return next;
+    }
+    // Une préférence de trafic, une piste parallèle ou une fluctuation météo ne suffisent pas.
+    // Un changement de sens dû au vent doit rester favorable pendant deux minutes.
+    const windChange = next && next.name !== current.name && wind &&
+      RW.headwind(current, wind) <= -7 && RW.headwind(next, wind) >= 3;
+    if (!windChange) {
+      delete this.flags.arrivalCandidate;
+      return current;
+    }
+    const now = this.now();
+    const seen = this.flags.arrivalCandidate;
+    if (seen?.name !== next.name || now < seen.since) {
+      this.flags.arrivalCandidate = { name: next.name, since: now };
+      return current;
+    }
+    if (now - seen.since < 120000) return current;
+    delete this.flags.arrivalCandidate;
+    this.flags.arrivalCommittedRunway = next.name;
+    return next;
   }
 
   // ---------- ATIS ----------
@@ -803,7 +839,12 @@ class Controller extends EventEmitter {
     this.clearedFt = ft;
     this.flags.descentAt = this.now();
     const planned = this.plan.dest.runway;
-    const rwy = this.arrRwy?.name || planned;
+    const closed = RW.closedSet(this.settings.closed, RW.ends(this.arr?.runways || []));
+    const rwy = this.arrRwy?.name || (!this.flags.arrivalCommittedRunway && !closed.has(planned) ? planned : '');
+    if (initial && this.arrRwy?.name) {
+      this.flags.arrivalCommittedRunway = this.arrRwy.name;
+      this.flags.arrivalBriefRunway = this.arrRwy.name;
+    }
     const star = initial && this.plan.star && rwy === planned ? (fr ? ', attendez l’arrivée ' : ', expect arrival ') + this.plan.star : '';
     const atDiscretion = initial && (!asked || !descent.descentDue(this.descentProfile, this.lastUser, target, distanceToAirport, this.arr?.alt || 0));
     const instruction = atDiscretion ? (fr ? 'descendez à votre discrétion' : 'descend at your discretion') : (fr ? 'descendez' : 'descend');
@@ -828,6 +869,7 @@ class Controller extends EventEmitter {
     const ils = this.arr?.ilsRunways?.includes(rwy);
     const star = this.plan.star && this.plan.dest.runway === rwy ? this.plan.star : '';
     this.flags.arrivalBriefRunway = rwy;
+    this.flags.arrivalCommittedRunway = rwy;
     this.say('center', null, [previous ? (fr ? 'changement de piste prévue,' : 'change of expected runway,') : '',
       fr ? 'attendez' : 'expect', star ? (fr ? 'arrivée ' : 'arrival ') + star + ',' : '',
       ils ? (fr ? 'approche ILS piste' : 'ILS approach runway') : (fr ? 'approche piste' : 'approach runway'), P.runway(rwy, lang)]);

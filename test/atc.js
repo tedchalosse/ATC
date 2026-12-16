@@ -373,6 +373,57 @@ const OFP = {
     assert.strictEqual(closed.clearanceDeparture.rwy, '23L');
   });
 
+  await test('arrivée CDG : prévision stable malgré 27R → 26L → 27R, changement météo confirmé ou fermeture', () => {
+    const apt = { ...LFPG, ilsRunways: ['27R','26L','09L'], runways: [
+      { lat: 49.0255, lon: 2.5570, hdg: 90, lengthM: 4200, primary: '09L', secondary: '27R' },
+      { lat: 48.9960, lon: 2.5610, hdg: 90, lengthM: 4200, primary: '08R', secondary: '26L' },
+    ] };
+    let t = Date.UTC(2026, 11, 16, 15, 19);
+    const c = new Controller({ delay: 0, now: () => t });
+    const out = [];
+    c.on('tx', m => out.push(m));
+    c.setPlan({ callsign: 'LAT5324', origin: { ...LFML, runway: '31R' }, dest: { ...apt, runway: '27R' }, star: 'BIBA9W', initialFl: 330, fixes: [], steps: [] });
+    c.setAirports(LFML, apt);
+    c.phase = 'cruise'; c.station = 'center'; c.centerCur = 'London';
+    const user = { gs: 420, ialt: 24000 };
+    const sel = RW.chooseFor;
+    let estimate = '27R';
+    RW.chooseFor = (role, data, ...rest) => role === 'arr' ? RW.ends(data.runways).find(r => r.name === estimate) :
+      sel(role, data, ...rest);
+    const metar = (dir, kt) => c.setMetar('LFPG', { wind: { dir, kt } });
+    const refresh = (advance) => { t += advance; c.runways(); return c.announceArrival(user, 70); };
+    try {
+      metar(270, 10);
+      assert(refresh(0));
+      assert.match(out.at(-1).text, /BIBA9W.*27R/);
+      estimate = '26L';
+      assert.equal(refresh(3 * 60000), false);
+      assert.equal(c.arrRwy.name, '27R');
+      estimate = '27R';
+      assert.equal(refresh(10 * 60000), false);
+      assert.equal(out.length, 1);
+      estimate = '09L'; metar(90, 12);
+      assert.equal(refresh(0), false);
+      assert.equal(refresh(119000), false);
+      metar(270, 10); estimate = '27R';
+      assert.equal(refresh(1000), false, 'une rafale interrompue ne provoque aucune bascule');
+      metar(90, 12); estimate = '09L';
+      assert.equal(refresh(0), false);
+      assert(refresh(120000));
+      assert.equal(c.arrRwy.name, '09L');
+      assert.match(out.at(-1).text, /09L/);
+      assert(!out.at(-1).text.includes('BIBA9W'));
+      // Fermeture de l’autre extrémité de la piste active, sans attendre deux minutes.
+      c.setSettings({ closed: '27R' });
+      estimate = '26L'; metar(270, 10);
+      assert(refresh(0));
+      assert.equal(c.arrRwy.name, '26L');
+      c.setSettings({ closed: '' });
+      estimate = '27R';
+      assert.equal(refresh(5 * 60000), false, 'la réouverture ne force pas un retour');
+    } finally { RW.chooseFor = sel; }
+  });
+
   await test('les autres avions parlent sur la fréquence de la Tour', async () => {
     let t = Date.UTC(2026, 11, 11, 16, 0);
     const c = new Controller({ delay: 0, now: () => t });
