@@ -318,6 +318,61 @@ const OFP = {
     assert.strictEqual(c.descentTarget(), null, 'ce mécanisme ne crée pas de clairance d’approche');
   });
 
+  await test('départ Manchester : la clairance 23R reste la piste du roulage et du décollage', () => {
+    const egcc = { icao: 'EGCC', name: 'Manchester', lat: 53.35, lon: -2.27, alt: 257,
+      runways: [
+        { lat: 53.36, lon: -2.27, hdg: 230, lengthM: 3048, primary: '23R', secondary: '05L' },
+        { lat: 53.34, lon: -2.28, hdg: 230, lengthM: 3050, primary: '23L', secondary: '05R' }
+      ], freqs: [] };
+    const plan = { callsign: 'LAT5324', origin: { ...egcc, runway: '23R' }, dest: LFPG, fixes: [], initialFl: 300, steps: [] };
+    const c = new Controller({ delay: 0 });
+    const map = [], out = [];
+    c.on('map', (m) => map.push(m)); c.on('tx', (m) => out.push(m));
+    c.setPlan(plan);
+    c.setAirports(egcc, LFPG);
+    // Forecasts disagree after Delivery. Stub just the runway-selection layer.
+    let estimate = '23R';
+    const chooseFor = RW.chooseFor;
+    RW.chooseFor = (role, data, ...rest) => role === 'dep' ? RW.ends(data.runways).find(r => r.name === estimate) :
+      chooseFor(role, data, ...rest);
+    try {
+      c.giveClearance();
+      assert.match(out.at(-1).text, /runway 23R/);
+      estimate = '23L';
+      c.runways();
+      assert.strictEqual(c.depRwy.name, '23R');
+      c.expect = null;
+      c.givePushback();
+      c.expect = null;
+      assert.match(c.giveTaxi().text, /runway 23R/);
+      assert.match(map.at(-1), /LAT5324, taxi to holding point runway 23R/);
+      c.expect = null;
+      c.phase = 'holding';
+      assert.match(c.tryTakeoff(true).text, /runway 23R, cleared for takeoff/);
+    } finally { RW.chooseFor = chooseFor; }
+
+    const closed = new Controller({ delay: 0 });
+    const noRoute = [];
+    closed.on('map', (m) => noRoute.push(m));
+    closed.setPlan(plan); closed.setAirports(egcc, LFPG);
+    closed.giveClearance(); closed.expect = null;
+    closed.setSettings({ closed: '05L' }); // la fermeture vaut dans les deux sens
+    assert.match(closed.givePushback().text, /runway 23R closed/);
+    assert.match(closed.giveTaxi().text, /runway 23R closed/);
+    assert.strictEqual(closed.phase, 'cleared');
+    assert.deepStrictEqual(noRoute, []);
+    closed.phase = 'holding';
+    assert.match(closed.tryTakeoff(true).text, /hold position.*runway 23R closed/);
+    assert.strictEqual(closed.phase, 'holding');
+    closed.phase = 'cleared';
+    closed.expect = null;
+    const amended = [];
+    closed.on('tx', (m) => amended.push(m));
+    closed.giveClearance(); // une demande explicite au Prévol peut réattribuer la piste
+    assert.match(amended.at(-1).text, /runway 23L/);
+    assert.strictEqual(closed.clearanceDeparture.rwy, '23L');
+  });
+
   await test('les autres avions parlent sur la fréquence de la Tour', async () => {
     let t = Date.UTC(2026, 11, 11, 16, 0);
     const c = new Controller({ delay: 0, now: () => t });

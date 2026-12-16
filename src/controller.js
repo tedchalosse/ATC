@@ -195,7 +195,7 @@ class Controller extends EventEmitter {
   }
   current(pos) { return this.stationInfo(this.station, this.stationAptKey || 'dep', this.station === 'center' && this.centerCur ? null : pos); }
 
-  // pistes en service : celle du départ est figée dès le roulage, celle de l'arrivée dès l'approche
+  // pistes en service : celle du départ est figée dès la clairance, celle de l'arrivée dès l'approche
   // météo d'un aéroport : celle du simu si vous y êtes (au sol ou très près et bas), sinon le METAR réel
   setMetar(icao, m) { if (icao) this.metars[String(icao).toUpperCase()] = m || null; }
   weather(which) {
@@ -207,10 +207,15 @@ class Controller extends EventEmitter {
     if (m) return Object.assign({ source: 'metar' }, m);
     return null;
   }
-  // pistes en service : celle du départ est figée dès le roulage, celle de l'arrivée dès l'approche
+  // pistes en service : celle du départ est figée dès la clairance, celle de l'arrivée dès l'approche
   runways() {
     const closed = this.settings.closed;
-    if (this.dep && this.dep.runways && (!this.depRwy || this.phaseIs('gate', 'cleared', 'push'))) {
+    const cleared = this.clearanceDeparture?.rwy;
+    if (cleared) {
+      // La prévision (vent/Max) n'est plus une source d'affectation après clairance.
+      this.depRwy = RW.ends(this.dep?.runways || []).find(r => r.name === cleared) ||
+        (this.depRwy?.name === cleared ? this.depRwy : null);
+    } else if (this.dep && this.dep.runways && (!this.depRwy || this.phaseIs('gate', 'cleared', 'push'))) {
       const w = this.weather('dep');
       this.depRwy = maxRunway(this.plan, this.dep, 'dep', w && w.wind && w.wind.dir != null ? w.wind : null, closed) || RW.chooseFor('dep', this.dep, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
     }
@@ -476,8 +481,24 @@ class Controller extends EventEmitter {
   }
   levelPart(c, lang) { return c.kind === 'fl' ? P.level(c.fl, lang) : P.altitude(c.ft, lang); }
 
+  departureRunway() {
+    return this.clearanceDeparture?.rwy || this.depRwy?.name || this.plan?.origin.runway;
+  }
+
+  departureClosed() {
+    const rwy = this.departureRunway();
+    return !!rwy && RW.closedSet(this.settings.closed, RW.ends(this.dep?.runways || [])).has(rwy);
+  }
+
+  holdForClosure(role) {
+    const lang = this.lang(this.plan.origin.icao);
+    const rwy = this.departureRunway();
+    return this.say(role, 'dep', [lang === 'fr' ? 'maintenez position, piste' : 'hold position, runway',
+      P.runway(rwy, lang), lang === 'fr' ? 'fermée, attendez une nouvelle clairance' : 'closed, expect an amended clearance']);
+  }
+
   departureInfo() {
-    const rwy = runway(this.depRwy?.name || this.plan?.origin.runway);
+    const rwy = runway(this.departureRunway());
     const manual = !!rwy && this.manualSid?.rwy === rwy;
     const sid = manual ? this.manualSid.sid : (rwy && rwy === runway(this.plan?.origin.runway) ? procedure(this.plan?.sid) : '');
     return { rwy, sid, manual };
@@ -494,9 +515,16 @@ class Controller extends EventEmitter {
 
   giveClearance() {
     if (!this.phaseIs('gate', 'cleared')) return;
+    if (this.clearanceDeparture?.rwy && this.departureClosed()) {
+      const available = RW.ends(this.dep?.runways || []);
+      const closed = RW.closedSet(this.settings.closed, available);
+      if (!available.some(r => !closed.has(r.name))) return this.holdForClosure('clearance');
+      this.clearanceDeparture = null;
+      this.depRwy = null;
+    }
     this.runways();
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
-    const rwy = this.depRwy ? this.depRwy.name : this.plan.origin.runway;
+    const rwy = this.departureRunway();
     const c = this.initialClimb(); this.initialAlt = c; this.clearedFt = c.kind === 'fl' ? c.fl * 100 : c.ft;
     const dest = this.city('dest');
     this.clearanceDeparture = this.departureInfo();
@@ -518,6 +546,8 @@ class Controller extends EventEmitter {
   givePushback(requested = true) {
     if (this.phaseIs('gate')) return this.say('clearance', 'dep', [this.lang() === 'fr' ? 'demandez d’abord votre clearance' : 'request your clearance first']);
     if (!this.phaseIs('cleared')) return undefined;
+    if (this.departureClosed()) return this.holdForClosure('ground');
+    this.runways();
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     this.phase = 'push';
     const dir = this.pushDirection(lang);
@@ -598,8 +628,9 @@ class Controller extends EventEmitter {
     if (this.phaseIs('gate')) return this.say('clearance', 'dep', [this.lang() === 'fr' ? 'demandez d’abord votre clearance' : 'request your clearance first']);
     if (!this.phaseIs('cleared', 'push')) return undefined;
     this.runways();
+    if (this.departureClosed()) return this.holdForClosure('ground');
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
-    const rwy = this.depRwy ? this.depRwy.name : this.plan.origin.runway;
+    const rwy = this.departureRunway();
     const t = this.nearbyGroundTraffic();
     this.phase = 'taxi';
     this.taxiRoute = null; this.mapInstruction = null; this.taxiRunway = rwy;
@@ -625,6 +656,7 @@ class Controller extends EventEmitter {
   onReady() {
     if (this.flags.taxiHold) return;
     if (this.phaseIs('taxi', 'push', 'cleared') && this.station !== 'tower') {
+      if (this.departureClosed()) return this.holdForClosure('ground');
       const tw = this.stationInfo('tower', 'dep');
       const fr = tw.lang === 'fr';
       this.phase = 'holding';
@@ -637,10 +669,19 @@ class Controller extends EventEmitter {
   }
 
   tryTakeoff(asked) {
+    if (this.departureClosed()) {
+      if (asked || !this.flags.departureClosureHold) {
+        this.flags.departureClosureHold = true;
+        this.flags.waitTakeoff = false;
+        return this.holdForClosure('tower');
+      }
+      return undefined;
+    }
+    this.flags.departureClosureHold = false;
     const e = this.depRwy;
     const st = this.runwayStatus(e, 'dep', 4);
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
-    const rwy = e ? e.name : this.plan.origin.runway;
+    const rwy = this.departureRunway();
     if (!st.free || st.final.length) {
       if (asked || !this.flags.toldHold) {
         this.flags.toldHold = true; this.flags.waitTakeoff = true;
@@ -850,7 +891,16 @@ class Controller extends EventEmitter {
       else if (dDep > 5 && this.arr && geo.nm(user, this.arr) < 5) { this.phase = 'parking'; this.station = 'ground'; this.stationAptKey = 'arr'; }
     }
     this.runways();
-    if (busy || this.monitorTaxi(user)) return;
+    if (busy) return;
+    if (user.onGround && this.phaseIs('taxi', 'holding') && this.departureClosed()) {
+      if (!this.expect && !this.flags.departureClosureHold) {
+        this.flags.departureClosureHold = true;
+        this.holdForClosure(this.station === 'tower' ? 'tower' : 'ground');
+      }
+      return;
+    }
+    this.flags.departureClosureHold = false;
+    if (this.monitorTaxi(user)) return;
     const dDep = this.dep ? geo.nm(user, this.dep) : 999;
     const dArr = this.arr ? geo.nm(user, this.arr) : 999;
 
