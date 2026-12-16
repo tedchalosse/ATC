@@ -77,7 +77,7 @@ class Controller extends EventEmitter {
 
   reset() {
     for (const t of this.timers || []) clearTimeout(t); // réponses en attente du vol précédent : annulées
-    this.manualSid = null; this.clearanceDeparture = null; this.plan = null; this.descentProfile = null; this.dep = null; this.arr = null;
+    this.manualSid = null; this.clearanceDeparture = null; this.clearancePlan = null; this.plan = null; this.descentProfile = null; this.dep = null; this.arr = null;
     this.centerCur = null; this.centerChannel = null; this.centerAt = 0;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
     clearTimeout(this.copilotTimer);
@@ -564,6 +564,7 @@ class Controller extends EventEmitter {
     const c = this.initialClimb(); this.initialAlt = c; this.clearedFt = c.kind === 'fl' ? c.fl * 100 : c.ft;
     const dest = this.city('dest');
     this.clearanceDeparture = this.departureInfo();
+    this.clearancePlan = { callsign: this.plan.callsign, origin: this.plan.origin.icao, dest: this.plan.dest.icao, generatedAt: this.plan.generatedAt || null };
     const id = this.clearanceDeparture.sid;
     const format = name => fr ? `départ ${name}` : `${name} departure`;
     const sid = id ? { text: format(id), say: format(speakSid(id, lang)) } : (fr ? 'départ radar' : 'radar vectors departure');

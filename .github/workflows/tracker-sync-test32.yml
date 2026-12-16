@@ -1,0 +1,23 @@
+name: Vérifier et construire ATC Test.32
+on:
+  push:
+    branches: [test-liaison-briefing-0.1.0-test.32]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Test.32-Windows
+          path: dist/ATC-Setup-0.1.0-test.32.exe
+          if-no-files-found: error
+          retention-days: 7
