@@ -439,8 +439,13 @@ class Controller extends EventEmitter {
         add('taxi', fr ? `${st}, ${cs}, demandons le roulage` : `${st}, ${cs}, request taxi`); break;
       case 'push': add('taxi', fr ? `${st}, ${cs}, demandons le roulage` : `${st}, ${cs}, request taxi`); break;
       case 'taxi': case 'holding': add('ready', fr ? `${st}, ${cs}, point d’arrêt piste ${this.depRwy ? this.depRwy.name : ''}, prêt au départ` : `${st}, ${cs}, holding point runway ${this.depRwy ? this.depRwy.name : ''}, ready for departure`); break;
-      case 'departure': case 'climb': case 'approach': case 'final': case 'landed': case 'parking':
+      case 'departure': case 'climb': case 'final': case 'landed': case 'parking':
         if (this.flags.needCheckin) add('checkin', this.checkinText()); break;
+      case 'approach':
+        if (this.flags.needCheckin) add('checkin', this.checkinText());
+        else if (!this.expect && !this.flags.ilsReady && !this.flags.ilsPending)
+          add('descent', fr ? `${st}, ${cs}, demandons la poursuite de la descente` : `${st}, ${cs}, request further descent`);
+        break;
       case 'cruise': {
         if (this.flags.needCheckin) add('checkin', this.checkinText());
         const s = this.plan.steps[this.stepIdx];
@@ -449,7 +454,7 @@ class Controller extends EventEmitter {
       }
       case 'descent':
         if (this.flags.needCheckin) add('checkin', this.checkinText());
-        else if (!this.expect && this.station === 'center') add('descent', fr ? `${st}, ${cs}, demandons la poursuite de la descente` : `${st}, ${cs}, request further descent`);
+        else if (!this.expect && ['center', 'approach'].includes(this.station)) add('descent', fr ? `${st}, ${cs}, demandons la poursuite de la descente` : `${st}, ${cs}, request further descent`);
         break;
       default: break;
     }
@@ -789,7 +794,8 @@ class Controller extends EventEmitter {
       return this.say('center', null, [fr ? 'identifié' : 'radar contact']);
     }
     if (this.phaseIs('descent') && this.station === 'center') return this.say('center', null, [fr ? 'identifié' : 'radar contact']);
-    if (this.phaseIs('descent') && this.station === 'approach') {
+    if (this.station === 'approach' && (this.phaseIs('descent') || this.flags.approachCheckin)) {
+      delete this.flags.approachCheckin;
       this.phase = 'approach';
       const rwy = this.arrRwy ? this.arrRwy.name : this.plan.dest.runway;
       this.recordTrackerArrival(rwy, 'expected');
@@ -845,11 +851,36 @@ class Controller extends EventEmitter {
   descentTarget() {
     if (!this.descentProfile) return null;
     const plannedRunway = this.plan.dest.runway;
-    const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt,
-      !!plannedRunway && (this.arrRwy?.name || plannedRunway) === plannedRunway, this.arr?.alt || 0);
-    return target || (this.station === 'center' && this.phaseIs('cruise', 'climb', 'descent')
-      ? descent.enrouteFallback(this.descentProfile, this.lastUser, this.clearedFt, this.arr)
-      : null);
+    const matches = !!plannedRunway && (this.arrRwy?.name || plannedRunway) === plannedRunway;
+    const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt, matches, this.arr?.alt || 0);
+    if (target) return target;
+    const profile = this.arrRwy && approach.ilsProfile(this.plan.dest.icao, this.arrRwy.name);
+    const enroute = this.station === 'center' && this.phaseIs('cruise', 'climb', 'descent');
+    const beforeApproach = !!profile && this.station === 'approach' && this.phaseIs('descent', 'approach') &&
+      !this.flags.ilsPending && !this.flags.ilsReady;
+    return enroute || beforeApproach
+      ? descent.enrouteFallback(this.descentProfile, this.lastUser, this.clearedFt, this.arr,
+        { runwayMatches: !plannedRunway || !this.arrRwy?.name || matches, profileFt: profile?.ft })
+      : null;
+  }
+
+  handoffForDescent(noLevel = false) {
+    if (this.station === 'approach' || this.expect || this.flags.needCheckin) return undefined;
+    const a = this.stationInfo('approach', 'arr');
+    const fr = a.lang === 'fr';
+    if (noLevel) {
+      // Changer de fréquence est permis sans niveau calculé, mais jamais
+      // laisser croire qu'une descente a été autorisée.
+      this.phase = 'approach';
+      this.flags.approachCheckin = true;
+    }
+    const tx = this.say(this.station, this.stationAptKey, [
+      noLevel ? (fr ? 'maintenez votre niveau' : 'maintain present level') : '',
+      noLevel ? ',' : '', fr ? 'contactez' : 'contact', a.name,
+      a.freq ? P.freq(a.freq, a.lang) : '', ',', fr ? 'au revoir' : 'good day'
+    ]);
+    this.handoff('approach', 'arr');
+    return tx;
   }
 
   giveDescent(asked, target = this.descentTarget()) {
@@ -859,9 +890,8 @@ class Controller extends EventEmitter {
     const initial = this.phaseIs('cruise', 'climb');
     const arr = this.arr || this.plan.dest;
     const distanceToAirport = Number.isFinite(arr.lat) && Number.isFinite(arr.lon) && this.lastUser ? geo.nm(this.lastUser, arr) : Infinity;
-    const nearby = distanceToAirport <= 45;
-    if (!target && !asked && !(initial && nearby)) return undefined;
-    if (initial && (target || (nearby && !asked))) {
+    if (!target && !asked) return undefined;
+    if (initial && target) {
       this.flags.levelWanted = null; this.flags.pendingLevel = null;
       this.flags.descentGiven = true; this.phase = 'descent';
     }
@@ -932,7 +962,7 @@ class Controller extends EventEmitter {
         this.now() - (this.flags.descentAt ?? -Infinity) < 45000) return false;
     const target = this.descentTarget();
     if (!target) return false;
-    if (this.phase === 'approach' && !target.published) return false;
+    if (this.phase === 'approach' && !target.published && !target.approachBridge) return false;
     if (target.fallback && user.ialt > (this.clearedFt ?? user.ialt) + 600) return false;
     const needed = Math.max(0, user.ialt - target.fl * 100) / 300 + 8;
     if (user.ialt - (this.clearedFt ?? user.ialt) > 1200 && target.distance > needed) return false;
@@ -1033,7 +1063,7 @@ class Controller extends EventEmitter {
         this.centerHandoff(user);
         break;
       case 'cruise': {
-        if (this.centerHandoff(user)) break;
+        if (dArr > 45 && this.centerHandoff(user)) break;
         const s = this.plan.steps[this.stepIdx];
         const fix = s && this.plan.fixes.find((f) => f.ident === s.fix);
         if (s && fix && !this.flags['step' + this.stepIdx] && geo.nm(user, fix) < 25 && !this.expect) {
@@ -1043,7 +1073,8 @@ class Controller extends EventEmitter {
         if (this.flags.levelWanted && !this.flags.needCheckin && !this.expect && this.now() - (this.flags.levelAskedAt || 0) > 120000) { this.flags.levelAskedAt = this.now(); this.onLevelRequest(this.flags.levelWanted); }
         if (!this.expect && !this.flags.needCheckin) {
           const target = this.descentTarget();
-          if (dArr <= 45 || descent.descentDue(this.descentProfile, user, target, dArr, this.arr?.alt || 0)) this.giveDescent(false, target);
+          if (target && (dArr <= 45 || descent.descentDue(this.descentProfile, user, target, dArr, this.arr?.alt || 0))) this.giveDescent(false, target);
+          else if (dArr <= 45 && !user.onGround) this.handoffForDescent(true);
           else if (!this.flags.levelWanted && !this.stepOffer()) this.announceArrival(user, dArr);
         }
         break;
@@ -1075,7 +1106,7 @@ class Controller extends EventEmitter {
           const geometry = approach.finalGeometry(e, user);
           const altitude = approach.interceptAltitude(profile, geometry, user);
           const starMinimum = this.plan.dest.runway === e.name && this.descentProfile ? descent.minimumAhead(this.descentProfile, user) : null;
-          const beforeIf = profile?.ifNm != null && geometry.ahead >= profile.ifNm &&
+          const beforeIf = profile && geometry.ahead >= approach.referenceNm(profile) &&
             geometry.ahead <= 25 && geometry.cross < 5 && geometry.heading != null && geometry.heading <= 95;
           const readyAltitude = !profile || (Number.isFinite(user.ialt) && user.ialt <= profile.ft + 200);
           const starBlocks = starMinimum != null && profile && starMinimum > profile.ft;

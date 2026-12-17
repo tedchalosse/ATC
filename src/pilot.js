@@ -41,7 +41,7 @@ function parse(raw) {
   else if (/(repouss|push ?back|mise en route|start ?up|startup|demarr)/.test(t) && !has(t, 'approved', 'approuve', 'autorise')) out.intent = 'pushback';
   else if (/(rouler|roulage|taxi)/.test(t) && has(t, 'demand\\w*', 'request\\w*', 'pret\\w*', 'ready', 'pour rouler', 'for taxi')) out.intent = 'taxi';
   else if (/(pret au depart|pret pour le depart|pret au decollage|ready for departure|ready for take ?off|ready to go|pret pour decoller)/.test(t)) out.intent = 'ready';
-  else if (/(demand\w*|request\w*) (la |une )?(descente|descent|descendre)|(prets? (a|pour) (la )?descen)|ready for descent|request descent/.test(t)) out.intent = 'descent';
+  else if (/(demand\w*|request\w*) (la |une )?(descente|descent|descendre)|(prets? (a|pour) (la )?descen)|ready for descent|request (?:further )?descent|demand\w* (?:la )?poursuite de (?:la )?descente/.test(t)) out.intent = 'descent';
   else if (out.level && has(t, 'demand\\w*', 'request\\w*', 'requesting', 'souhait\\w*', 'aimerions')) out.intent = 'level';
   else if (/(avec vous|with you|bonjour|hello|good (morning|afternoon|evening)|bonsoir)/.test(t) && !/(roulons|taxi to|monte|climb|descend)/.test(t)) out.intent = 'checkin';
   else if (/(degageons|piste degagee|runway vacated|vacated)/.test(t)) out.intent = 'vacated';

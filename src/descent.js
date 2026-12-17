@@ -96,23 +96,37 @@ function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
 // MSFS uniquement : au T/D explicite, un palier en route modéré permet de
 // commencer la descente si le navlog ne donne aucun point exploitable.
 // Ne remplace jamais une STAR publiée, un guidage d'approche ou une MVA.
-function enrouteFallback(data, user, currentClearance, airport) {
-  if (!data?.tod || data.restrictions.length || !valid(airport) ||
-      !Number.isFinite(airport.alt) || !Number.isFinite(user?.ialt) || user.onGround) return null;
+function enrouteFallback(data, user, currentClearance, airport, options = {}) {
+  if (!data || !valid(airport) || !Number.isFinite(airport.alt) ||
+      !Number.isFinite(user?.ialt) || user.onGround) return null;
   const at = progress(data.points, user);
-  if (at == null || at < data.tod.at - 3) return null;
+  if (at == null) return null; // pas de descente estimée hors de la route connue
+  // Lorsqu'une STAR compatible a encore une contrainte à venir, cette couche
+  // ne la remplace pas, y compris si l'altitude en question est déjà autorisée.
+  const active = data.restrictions.some(p => p.at >= at - 0.5);
+  if (active && options.runwayMatches !== false) return null;
   const distance = geo.nm(user, airport);
-  if (distance < 45) return null;
   const ceiling = Math.min(user.ialt, currentClearance ?? user.ialt);
-  const minimum = Math.max(10000, Math.ceil((airport.alt + 8000) / 1000) * 1000);
+  const knownApproach = Number.isFinite(options.profileFt) && options.profileFt >= airport.alt;
+  if (distance < (knownApproach ? 20 : 45)) return null;
+  if (data.tod) {
+    if (at < data.tod.at - 3) return null;
+  } else {
+    // Sans T/D explicite, estimation en route seulement si la finale publiée
+    // est connue. Pas de nouvel obstacle/minimum inventé pour les autres terrains.
+    if (!knownApproach || distance > Math.max(0, (ceiling - options.profileFt) / 300) + 15) return null;
+  }
+  const minimum = Math.max(10000, Math.ceil((airport.alt + 8000) / 1000) * 1000,
+    Math.ceil((options.profileFt || 0) / 1000) * 1000);
   const ft = Math.max(minimum, Math.ceil((ceiling - 4000) / 1000) * 1000);
   if (ft >= ceiling - 999) return null;
-  return { fl: ft / 100, at, distance, published: false, fallback: true };
+  return { fl: ft / 100, at, distance, published: false, fallback: true, approachBridge: knownApproach };
 }
 
 function descentDue(data, user, target, distanceToAirport, elevation) {
   const at = target?.at ?? progress(data.points, user);
   const planningWindow = target ? Math.max(0, (user.ialt - target.fl * 100) / 300) + 8 : Infinity;
+  if (target?.fallback) return true; // enrouteFallback a déjà contrôlé sa fenêtre
   if (target?.published && target.distance <= planningWindow) return true;
   if (data.tod && at != null) return at >= data.tod.at - 3;
   if (target) return target.distance <= planningWindow;
