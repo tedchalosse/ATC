@@ -8,6 +8,13 @@ app.whenReady().then(async () => {
     additionalArguments:['--lat-test-photo='+require('./fond-radio-fixture.cjs').replace(/=+$/,'')]
   }});
   await win.loadFile(path.join(__dirname,'../renderer/index.html'));
+  // Certains écrans virtuels Windows plafonnent la fenêtre native à 1008x655.
+  // Tester les dimensions CSS exactes sans dépendre de la taille de cet écran.
+  const devtools = win.webContents.debugger;
+  devtools.attach('1.3');
+  const viewport = (width,height) => devtools.sendCommand('Emulation.setDeviceMetricsOverride',
+    {width,height,screenWidth:width,screenHeight:height,deviceScaleFactor:1,mobile:false});
+
   await win.webContents.executeJavaScript(`(async () => {
     const photo = document.getElementById('radioBackdrop');
     await photo.decode();
@@ -51,7 +58,7 @@ app.whenReady().then(async () => {
     document.getElementById('copPill').hidden = false;
   })()`);
   for (const [width,height] of [[1440,900],[1280,720],[920,590],[768,550]]) {
-    win.setContentSize(width,height);
+    await viewport(width,height);
     const layout = await win.webContents.executeJavaScript(`new Promise(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const fullyVisible = id => {
@@ -80,7 +87,7 @@ app.whenReady().then(async () => {
     assert.ok(layout.fit && layout.visible && layout.radarHeight >= 95 && layout.chatScrolls &&
       layout.tools.every(Boolean), JSON.stringify(layout));
   }
-  win.setContentSize(768,550);
+  await viewport(768,550);
   const automatic = await win.webContents.executeJavaScript(`(() => {
     const e = id => document.getElementById(id);
     const test = (phase, gs, cart, onGround = true) => {
@@ -99,7 +106,7 @@ app.whenReady().then(async () => {
   // Nouveau cahier des charges : les trois pages utilisent le même fond et
   // aucun document ne défile, même lorsque la fenêtre devient plus compacte.
   for (const [width,height] of [[1440,900],[1280,720],[920,590]]) {
-    win.setContentSize(width,height);
+    await viewport(width,height);
     for(const tab of ['trafic','radar','reglages']){
       const result=await win.webContents.executeJavaScript(`new Promise(resolve => {
         document.querySelector('[data-tab="${tab}"]').click();
