@@ -103,6 +103,18 @@ app.whenReady().then(async () => {
       test('takeoff',150,false,false),test('landed',85,false),test('parking',12,true),test('done',0,false)];
   })()`);
   assert.ok(automatic.every(Boolean),JSON.stringify(automatic));
+  const runwayInfo=await win.webContents.executeJavaScript(`(() => {
+    window.api.testLiveRunway();
+    document.querySelectorAll('.radio-tools summary')[2].click();
+    const e=document.getElementById('liveRunwayInfo');
+    const active=e.checkVisibility() && e.textContent.includes('23L estimée (ADS-B, 3 observations distinctes)') &&
+      e.textContent.includes('Arrivée : choix habituel');
+    window.api.testConnection(true);
+    const inactive=e.hidden;
+    document.querySelectorAll('.radio-tools summary')[2].click();
+    return active && inactive;
+  })()`);
+  assert.ok(runwayInfo,'Radio distingue la piste estimée du choix habituel');
   // Nouveau cahier des charges : les trois pages utilisent le même fond et
   // aucun document ne défile, même lorsque la fenêtre devient plus compacte.
   for (const [width,height] of [[1440,900],[1280,720],[920,590]]) {

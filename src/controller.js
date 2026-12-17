@@ -14,6 +14,7 @@ function speakSid(id, lang) {
   return id.replace(/(\d+)([A-Z]?)$/, (_, n, l) => ' ' + P.digits(n, lang) + (l ? ' ' + ATIS.LETTERS[l.charCodeAt(0)-65] : ''));
 }
 const RW = require('./runways');
+const { eligibleRunway } = require('./live-runway-evidence');
 const maxRunwayFile = require('path').join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'max-runways.json');
 function maxRunway(plan, apt, role, wind, closed) {
   try {
@@ -68,6 +69,7 @@ class Controller extends EventEmitter {
     super();
     const o = opts || {};
     this.settings = Object.assign({ lang: 'auto', closed: '', hearOthers: true, copilotMode: false }, o.settings || {});
+    this.liveRunwayEvidence = o.liveRunwayEvidence || null;
     this.now = o.now || (() => Date.now());
     this.delay = o.delay == null ? 2500 : o.delay; // temps de réponse du contrôleur (ms)
     this.copilotDelay = o.copilotDelay == null ? 900 : o.copilotDelay; // temps de réaction du copilote après la fin du message (ms)
@@ -81,7 +83,7 @@ class Controller extends EventEmitter {
     this.centerCur = null; this.centerChannel = null; this.centerAt = 0;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
     clearTimeout(this.copilotTimer);
-    this.depRwy = null; this.arrRwy = null; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
+    this.depRwy = null; this.arrRwy = null; this.observedSelection = {}; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
     this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];
     this.holds = new Map(); this.log = []; this.taxiRoute = null; this.mapInstruction = null;
@@ -208,6 +210,25 @@ class Controller extends EventEmitter {
     return null;
   }
   // pistes en service : celle du départ est figée dès la clairance, celle de l'arrivée dès l'approche
+  observedRunway(apt, role, wind, closed) {
+    if (!this.settings.followRealRunways || !apt || !this.liveRunwayEvidence) return null;
+    const obs = this.liveRunwayEvidence.get(apt.icao, role, this.now());
+    const end = eligibleRunway(apt, obs, wind, closed);
+    return end ? { end, obs } : null;
+  }
+  explainObservedRunways() {
+    if (!this.settings.followRealRunways) return null;
+    return Object.fromEntries(['dep', 'arr'].map(role => {
+      const used = this.observedSelection[role];
+      const locked = role === 'dep' ? !!this.clearanceDeparture?.rwy
+        : !!(this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway);
+      const selected = (role === 'dep' ? this.depRwy : this.arrRwy)?.name;
+      const recent = used && this.now() - used.at <= 4 * 60 * 1000;
+      return [role, used?.runway === selected && (recent || locked)
+        ? { source: 'observed', runway: used.runway, count: used.count, at: used.at, locked }
+        : { source: 'default', locked }];
+    }));
+  }
   runways() {
     const closed = this.settings.closed;
     const cleared = this.clearanceDeparture?.rwy;
@@ -216,17 +237,24 @@ class Controller extends EventEmitter {
       this.depRwy = RW.ends(this.dep?.runways || []).find(r => r.name === cleared) ||
         (this.depRwy?.name === cleared ? this.depRwy : null);
     } else if (this.dep && this.dep.runways && (!this.depRwy || this.phaseIs('gate', 'cleared', 'push'))) {
-      const w = this.weather('dep');
-      this.depRwy = maxRunway(this.plan, this.dep, 'dep', w && w.wind && w.wind.dir != null ? w.wind : null, closed) || RW.chooseFor('dep', this.dep, w && w.wind && w.wind.dir != null ? w.wind : null, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
+      const w = this.weather('dep'), wind = w?.wind?.dir != null ? w.wind : null;
+      const observed = this.observedRunway(this.dep, 'dep', wind, closed);
+      this.depRwy = observed?.end || maxRunway(this.plan, this.dep, 'dep', wind, closed) ||
+        RW.chooseFor('dep', this.dep, wind, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
+      this.observedSelection.dep = observed?.obs || null;
     }
     if (this.arr && this.arr.runways && (!this.arrRwy || !this.phaseIs('approach', 'final', 'landed', 'parking', 'done'))) {
       const w = this.weather('arr');
       const wind = Number.isFinite(w?.wind?.dir) && Number.isFinite(w?.wind?.kt) ? w.wind : null;
       const all = RW.ends(this.arr.runways);
       const shut = RW.closedSet(closed, all);
-      const candidate = maxRunway(this.plan, this.arr, 'arr', wind, closed) ||
+      const observed = this.observedRunway(this.arr, 'arr', wind, closed);
+      const candidate = observed?.end || maxRunway(this.plan, this.arr, 'arr', wind, closed) ||
         RW.chooseFor('arr', this.arr, wind, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime });
+      const wasLocked = this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway;
       this.arrRwy = this.stableArrivalRunway(all, shut, candidate, wind);
+      if (observed && this.arrRwy?.name === observed.end.name) this.observedSelection.arr = observed.obs;
+      else if (!wasLocked || wasLocked !== this.arrRwy?.name) this.observedSelection.arr = null;
     }
   }
 
@@ -1256,6 +1284,7 @@ class Controller extends EventEmitter {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
       phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
       departureInfo: this.departureInfo(), clearanceDeparture: this.clearanceDeparture,
+      liveRunway: this.explainObservedRunways(),
       depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel, clearedFt: this.clearedFt, stepOffer: this.stepOffer(),
       taxi: this.taxiRoute && this.phaseIs('taxi', 'holding', 'push', 'landed', 'parking') ? this.taxiRoute : null,
       stepIdx: this.stepIdx, expect: !!this.expect, copilotMode: !!this.settings.copilotMode, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),

@@ -21,6 +21,9 @@ const { topOfDescent } = require('./descent');
 const { Voice, voiceFor } = require('./voice');
 const P = require('./phrases');
 const { Metar } = require('./metar');
+const { RunwayEvidence } = require('./live-runway-evidence');
+const { LiveRunwaySource } = require('./live-runway-source');
+const { observe } = require('./live-runway-infer');
 const weatherRadar=require('./weather-radar');
 const { Liaison } = require('./liaison');
 const { GsxRemote, bindPushback } = require('./gsx');
@@ -49,6 +52,7 @@ async function loadRadioBackground() {
 }
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
+  followRealRunways: false,
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
   community: '', latTitles: { A320: '', B77W: '' }
@@ -74,6 +78,10 @@ let win = null;
 let pushStatus = '';
 let sim, engine, company, ctl, voice, liaison, gsx;
 const metar = new Metar();
+const liveRunwaySource = new LiveRunwaySource();
+const liveRunwayEvidence = new RunwayEvidence();
+let runwayPolling = false;
+let runwayEpoch = 0;
 let models = new fsltl.Models([]);
 let fsltlInfo = { found: false, files: [] };
 let program = { list: schedule.BUNDLED.flights, source: 'intégré', at: 0 };
@@ -227,11 +235,33 @@ async function trafficLoop() {
     lastTraffic = u && settings.traffic ? await engine.tick(now, u, Date.now()) : engine.view(now, u || null);
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
 }
+async function refreshLiveRunways() {
+  if (runwayPolling || settings.followRealRunways !== true || !sim?.connected || !sim.user || !ctl?.plan) return;
+  const { phase, dep, arr, plan } = ctl;
+  const airports = [];
+  if (dep?.runways?.length && !ctl.clearanceDeparture && ['gate', 'cleared', 'push'].includes(phase)) airports.push(dep);
+  if (arr?.runways?.length && ['gate', 'cleared', 'push', 'taxi', 'holding', 'takeoff', 'departure', 'climb', 'cruise', 'descent'].includes(phase) &&
+      geo.nm(sim.user, arr) <= 320 && !airports.some(a => a.icao === arr.icao)) airports.push(arr);
+  if (!airports.length) return;
+  runwayPolling = true;
+  const epoch = runwayEpoch;
+  try {
+    for (const apt of airports) {
+      if (!settings.followRealRunways || !sim.connected || epoch !== runwayEpoch || plan !== ctl.plan) break;
+      const r = await liveRunwaySource.sample(apt);
+      if (r.status !== 'ok' || !Number.isFinite(r.observedAt) ||
+          !settings.followRealRunways || !sim.connected || epoch !== runwayEpoch || plan !== ctl.plan) continue;
+      liveRunwayEvidence.ingest(apt.icao, observe(apt, r.aircraft, r.observedAt), Math.min(r.observedAt, Date.now()));
+    }
+  } catch { /* Pas de données fiables : conserver le moteur de pistes existant. */ }
+  finally { runwayPolling = false; }
+}
 function atcLoop() {
   try {
     if (sim.connected && ctl.plan && (!ctl.dep || !ctl.arr)) loadAirports().catch(() => {});
     else if (sim.connected && ctl.plan) loadTaxi();
     if (sim.user) ctl.tick(sim.user, engine.aircraft());
+    refreshLiveRunways();
   } catch (e) { log('contrôle : ' + (e.message || e)); }
   push();
 }
@@ -311,7 +341,7 @@ app.whenReady().then(async () => {
   const airports = {};
   for (const [icao, a] of Object.entries(schedule.BUNDLED.airports)) airports[icao] = { icao, name: a.name, lat: a.lat, lon: a.lon, alt: 0 };
   engine = new Engine({ sim, models, settings, airports, log, plans: (f, A, B) => plan.write(path.join(dataDir(), 'plans'), f.callsign, A, B) });
-  ctl = new Controller({ settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode } });
+  ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true } });
   ctl.on('tx', onTx);
   const mapFile = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-instructions.log');
   function sendMap(line) {
@@ -427,7 +457,8 @@ app.whenReady().then(async () => {
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
-    for (const k of ['hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
+    const wasFollowing = settings.followRealRunways;
+    for (const k of ['followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
@@ -436,14 +467,18 @@ app.whenReady().then(async () => {
     if (n.latTitles) for (const t of ['A320', 'B77W']) if (typeof n.latTitles[t] === 'string') settings.latTitles[t] = txt(n.latTitles[t], 200);
     voice.setKey(settings.azureKey, settings.azureRegion);
     engine.setSettings(settings);
-    ctl.setSettings({ lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode });
+    ctl.setSettings({ lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true });
+    if (wasFollowing !== settings.followRealRunways) {
+      runwayEpoch++;
+      if (!settings.followRealRunways) { liveRunwayEvidence.reset(); ctl.observedSelection = {}; }
+    }
     if (!settings.traffic) engine.removeAll().catch(() => {});
     saveSettings();
     return state();
   });
 
   createWindow();
-  sim.on('status', (s) => { if (!s.connected) { engine.state.clear(); lastTraffic=[]; } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (!s.connected) { engine.state.clear(); lastTraffic=[]; runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.start();
   company.watchPilots().catch(() => {});
   refreshProgram().catch(() => {});

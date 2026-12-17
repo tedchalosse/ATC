@@ -102,6 +102,7 @@
           <div class="card pad stack radio-tool-panel">
             <h2 id="qTitle">File d’attente piste</h2>
             <div id="queue" class="q"></div>
+            <p class="small" id="liveRunwayInfo" hidden></p>
           </div>
         </details>
       </div>
@@ -230,6 +231,7 @@
       <label class="col">Identifiant SimBrief (nom d'utilisateur ou numéro) <input type="text" id="sSimbrief" autocomplete="off"></label>
       <label class="row">Langue des contrôleurs <select id="sLang"><option value="auto">Français en France, anglais ailleurs</option><option value="en">Toujours en anglais</option><option value="fr">Toujours en français</option></select></label>
       <label class="col">Pistes fermées (ex. 09R/27L, 26L) <input type="text" id="sClosed" autocomplete="off"></label>
+      <label class="check"><input type="checkbox" id="sRealRunways">Suivre les pistes du trafic réel (ADS-B, adsb.lol, en ligne)</label>
       <label class="check"><input type="checkbox" id="sHear">Entendre les échanges des autres avions</label>
       <label class="check"><input type="checkbox" id="sMyVoice">Lire mes messages avec une voix de pilote (quand je clique ou j'écris)</label>
       <label class="check"><input type="checkbox" id="sTestChannel">Recevoir les versions test (mises à jour en avant-première, pour les essais)</label>

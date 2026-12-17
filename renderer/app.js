@@ -306,6 +306,15 @@ function render(s) {
   $('kSq').textContent = a.phase !== 'gate' && a.squawk ? a.squawk : '—'; $('kLvl').textContent = a.clearedLevel ? 'FL' + a.clearedLevel : '—';
   $('steps').innerHTML = p ? [`<div><span>Croisière initiale</span><b>FL${esc(p.initialFl)}</b></div>`].concat((p.steps || []).map((x, i) =>
     `<div><span>FL${esc(x.fl)} vers ${esc(x.fix)}</span><b style="color:${i < a.stepIdx ? '#17663A' : '#8A5A00'}">${i < a.stepIdx ? 'fait' : 'à demander'}</b></div>`)).join('') : '<div class="small">—</div>';
+  const runwayInfo = $('liveRunwayInfo');
+  runwayInfo.hidden = !a.liveRunway;
+  if (a.liveRunway) {
+    const explain = (r) => r?.source === 'observed'
+      ? r.runway + ' estimée (ADS-B, ' + r.count + ' observations distinctes)' + (r.locked ? ' · conservée' : '')
+      : 'choix habituel' + (r?.locked ? ' · conservé' : '');
+    runwayInfo.textContent = 'Départ : ' + explain(a.liveRunway.dep) + ' · Arrivée : ' + explain(a.liveRunway.arr) +
+      '. Source : adsb.lol, temps réel ; choix habituel si données insuffisantes ou incompatibles.';
+  } else runwayInfo.textContent = '';
   $('qTitle').textContent = 'File d’attente piste ' + (['approach', 'final', 'landed'].includes(a.phase) ? (a.arrRwy || '') : (a.depRwy || ''));
   $('queue').innerHTML = (a.queue || []).length ? a.queue.map((x, i) => `<div><span><b>${i + 1}.</b> ${esc(x.callsign)}</span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Piste libre.</div>';
   const vw = !s.voice.ready ? 'Pas de clé Azure : les messages s’affichent sans voix. Ajoutez votre clé dans les Réglages.' : s.voice.error;
@@ -339,6 +348,7 @@ function render(s) {
 function fillForm(st) {
   formLoaded = true;
   $('sGsxPushback').checked = st.gsxPushback !== false;
+  $('sRealRunways').checked = st.followRealRunways === true;
   $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false; $('sCopilot').checked = !!st.copilotMode; $('sGsxStand').checked = st.gsxStand !== false; $('sLowMem').checked = st.lowMemory === true; $('sTestChannel').checked = !!st.testChannel;
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
@@ -347,7 +357,7 @@ function fillForm(st) {
 }
 $('save').addEventListener('click', async () => {
   const s = await window.api.save({
-    gsxPushback: $('sGsxPushback').checked,
+    gsxPushback: $('sGsxPushback').checked, followRealRunways: $('sRealRunways').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
     traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,
