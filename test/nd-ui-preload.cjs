@@ -12,8 +12,17 @@ const state = connected => ({
 });
 contextBridge.exposeInMainWorld('api',{
   radioBackground:()=>Promise.resolve(photo ? 'data:image/jpeg;base64,'+photo : null),
+  airportMap:()=>Promise.resolve({paths:[],stands:[]}),
   weatherRadar:()=>Promise.resolve({ok:false,status:'WX : données non disponibles dans les tests'}),
   onTx:()=>{}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
   state:()=>Promise.resolve(state(true)),
-  testConnection:connected=>stateListener(state(connected))
+  testConnection:connected=>stateListener(state(connected)),
+  testPhase:(phase,gs,onGround=true)=>{
+    const s = state(true);
+    Object.assign(s.sim.user,{gs,onGround});
+    Object.assign(s.atc,{phase,taxi:{to:phase==='parking'?'poste A1':'piste 23R',
+      points:[{lat:44.82,lon:-0.72},{lat:44.82,lon:-0.715}]}});
+    s.mapAirports = {LFBD:'ready'};
+    stateListener(s);
+  }
 });

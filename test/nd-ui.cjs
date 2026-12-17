@@ -80,6 +80,22 @@ app.whenReady().then(async () => {
     assert.ok(layout.fit && layout.visible && layout.radarHeight >= 95 && layout.chatScrolls &&
       layout.tools.every(Boolean), JSON.stringify(layout));
   }
+  win.setContentSize(768,550);
+  const automatic = await win.webContents.executeJavaScript(`(() => {
+    const e = id => document.getElementById(id);
+    const test = (phase, gs, cart, onGround = true) => {
+      window.api.testPhase(phase,gs,onGround);
+      const canvas = e(cart?'groundMini':'ndMini');
+      const box = canvas.getBoundingClientRect();
+      return !e('radio').hidden && e('ndMini').hidden === cart && e('groundMini').hidden === !cart &&
+        box.height >= 95 && box.bottom <= innerHeight && document.scrollingElement.scrollHeight <= innerHeight &&
+        (!cart || canvas.getContext('2d').getImageData(Math.floor(canvas.width/2),Math.floor(canvas.height/2),1,1).data[3]>0);
+    };
+    return [test('push',4,false),test('taxi',12,true),test('holding',0,true),
+      test('takeoff',8,true),test('takeoff',23,false),test('takeoff',20,false),
+      test('takeoff',150,false,false),test('landed',85,false),test('parking',12,true),test('done',0,false)];
+  })()`);
+  assert.ok(automatic.every(Boolean),JSON.stringify(automatic));
   // Nouveau cahier des charges : les trois pages utilisent le même fond et
   // aucun document ne défile, même lorsque la fenêtre devient plus compacte.
   for (const [width,height] of [[1440,900],[1280,720],[920,590]]) {

@@ -1,6 +1,7 @@
 'use strict';
 
 const mapView = { mode: 'follow', auto: true, zoom: 4, lat: null, lon: null, width: 0, height: 0 };
+const miniMapView = { mode: 'follow', auto: true, zoom: 4, lat: null, lon: null, width: 0, height: 0 };
 const NM_M = 1852;
 const wrapLon = lon => ((lon + 180) % 360 + 360) % 360 - 180;
 const validPos = p => p && Number.isFinite(p.lat) && Number.isFinite(p.lon);
@@ -28,7 +29,7 @@ function nearbyAirport(user) {
   const nearest = airports.sort((a, b) => distance(user, a) - distance(user, b))[0];
   return nearest && distance(user, nearest) <= 8 ? nearest : null;
 }
-function centerMap(p) { mapView.lat = p.lat; mapView.lon = p.lon; }
+function centerMap(p, view = mapView) { view.lat = p.lat; view.lon = p.lon; }
 function fitRoute(points, w, h) {
   const lat = points.map(p => p.lat), lon = [points[0].lon];
   for (let i = 1; i < points.length; i++) lon.push(lon[i - 1] + wrapLon(points[i].lon - points[i - 1].lon));
@@ -37,9 +38,9 @@ function fitRoute(points, w, h) {
   mapView.zoom = clampZoom(Math.min((w - 64) / Math.max(1, (maxLon - minLon) * 60 * lonScale(mapView.lat)),
     (h - 64) / Math.max(1, (maxLat - minLat) * 60)));
 }
-function mapPixel(p) {
-  const [x, y] = offset(p, mapView);
-  return [mapView.width / 2 + x * mapView.zoom, mapView.height / 2 - y * mapView.zoom];
+function mapPixel(p, view) {
+  const [x, y] = offset(p, view);
+  return [view.width / 2 + x * view.zoom, view.height / 2 - y * view.zoom];
 }
 function mapGeo(x, y) {
   return { lon: mapView.lon + (x - mapView.width / 2) / (60 * lonScale(mapView.lat) * mapView.zoom),
@@ -59,7 +60,9 @@ function getAirportLayer(apt) {
       layer.geometry = geometry;
       layer.failed = !geometry;
     }).catch(() => { layer.failed = true; }).finally(() => {
-      if (airportLayer === layer && !$('trafic').hidden) drawGround();
+      if (airportLayer !== layer) return;
+      if (!$('trafic').hidden) drawGround();
+      if (!$('radio').hidden && !$('groundMini').hidden) drawGround(true);
     });
   }
   return airportLayer;
@@ -126,40 +129,55 @@ function updateMapHeader(user, apt, surface, layer, showRoute, taxi, hasCenter) 
   }
 }
 
-function drawGround() {
-  const cv = $('ground'), w = cv.clientWidth, h = cv.clientHeight;
+function drawGround(mini = false) {
+  const view = mini ? miniMapView : mapView;
+  const pixel = p => mapPixel(p, view);
+  const cv = $(mini ? 'groundMini' : 'ground'), w = cv.clientWidth, h = cv.clientHeight;
   if (!w || !h || !S) return;
   const dpr = window.devicePixelRatio || 1;
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   const c = cv.getContext('2d');
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  mapView.width = w; mapView.height = h;
+  view.width = w; view.height = h;
   const user = validPos(S.sim.user) ? S.sim.user : null;
   const apt = nearbyAirport(user), route = routePts(), tod = S.tod;
-  const surface = !!apt && mapView.mode !== 'route' && (mapView.mode === 'airport' || !user || user.onGround);
-  const showRoute = route.length > 1 && (mapView.mode === 'route' || (!surface && !user?.onGround));
+  const surface = !!apt && view.mode !== 'route' && (view.mode === 'airport' || !user || user.onGround);
+  const showRoute = route.length > 1 && (view.mode === 'route' || (!surface && !user?.onGround));
   const layer = surface ? getAirportLayer(apt) : null;
-  const taxi = surface && S.atc?.taxi?.points?.length > 1 ? S.atc.taxi : null;
+  const assigned = S.atc?.taxi;
+  // Une route de départ peut encore être mémorisée si MSFS ne fournit pas
+  // de trajet vers le poste à l’arrivée : ne pas la réafficher dans Radio.
+  const relevant = !mini || (S.atc?.phase === 'parking'
+    ? assigned?.to?.startsWith('poste ') : assigned?.to?.startsWith('piste '));
+  const taxi = surface && relevant && assigned?.points?.length > 1 ? assigned : null;
   const zoom = Math.min(w, h);
-  if (mapView.mode === 'follow' && user) {
-    centerMap(user);
-    if (mapView.auto) mapView.zoom = surface ? zoom / 1.15 : (zoom / 2 - 25) / (S.settings?.radiusNm || 80);
+  if (view.mode === 'follow' && user) {
+    centerMap(user, view);
+    if (view.auto) view.zoom = surface ? zoom / (mini ? 1.6 : 1.15) : (zoom / 2 - 25) / (S.settings?.radiusNm || 80);
   }
-  if (apt && mapView.auto && (mapView.mode === 'airport' || (!user && mapView.mode === 'follow'))) {
-    centerMap(apt);
+  if (apt && view.auto && (view.mode === 'airport' || (!user && view.mode === 'follow'))) {
+    centerMap(apt, view);
     let extent = 1.2;
     for (const r of apt.runways || []) extent = Math.max(extent, distance(r, apt) + r.lengthM / (2 * NM_M));
-    mapView.zoom = (zoom / 2 - 25) / extent;
+    view.zoom = (zoom / 2 - 25) / extent;
   }
-  if (mapView.mode === 'route' && mapView.auto && route.length) fitRoute(route, w, h);
-  if (mapView.lat == null && (apt || route[0])) centerMap(apt || route[0]);
-  const hasCenter = mapView.lat != null && !!(user || apt || route.length);
-  updateMapHeader(user, apt, surface, layer, showRoute, taxi, hasCenter);
+  if (view.mode === 'route' && view.auto && route.length) fitRoute(route, w, h);
+  if (view.lat == null && (apt || route[0])) centerMap(apt || route[0], view);
+  const hasCenter = view.lat != null && !!(user || apt || route.length);
+  if (mini) {
+    const hint = !apt ? 'Plan d’aéroport indisponible'
+      : layer?.geometry ? localReference(user, layer.geometry) || 'Plan au sol MSFS'
+      : layer?.failed || S.mapAirports?.[apt.icao] === 'missing' ? 'Voies et postes indisponibles'
+      : 'Chargement du plan au sol MSFS…';
+    const status = [apt?.icao, taxi?.to, hint].filter(Boolean).join(' · ');
+    const el = $('miniTaxiStatus');
+    if (el.textContent !== status) { el.textContent = status; el.title = status; }
+  } else updateMapHeader(user, apt, surface, layer, showRoute, taxi, hasCenter);
   if (!hasCenter) return;
 
-  const ppn = mapView.zoom;
+  const ppn = view.zoom;
   const visible = (x, y, margin = 0) => x >= -margin && x <= w + margin && y >= -margin && y <= h + margin;
-  const own = user && mapPixel(user);
+  const own = user && pixel(user);
   const ownVisible = own && visible(...own, 8);
   const occupied = [[0, h - 40, 165, h], [w - 45, 0, w, 51]];
   const label = (text, x, y, fg, bg, font = '600 12px Segoe UI', priority = false) => {
@@ -181,11 +199,11 @@ function drawGround() {
     c.strokeStyle = color; c.lineWidth = width; c.lineJoin = 'round'; c.lineCap = 'round';
     c.setLineDash(dashed ? [7,5] : []);
     c.beginPath();
-    pts.forEach((p, i) => { const [x,y] = mapPixel(p); if (i) c.lineTo(x,y); else c.moveTo(x,y); });
+    pts.forEach((p, i) => { const [x,y] = pixel(p); if (i) c.lineTo(x,y); else c.moveTo(x,y); });
     c.stroke(); c.setLineDash([]);
   };
 
-  if (ownVisible && !user.onGround && mapView.mode !== 'route') {
+  if (ownVisible && !user.onGround && view.mode !== 'route') {
     const [x,y] = own;
     const ring = [1,2,5,10,20,50,100,200,500].find(n => n * ppn >= 100);
     if (ring) {
@@ -205,7 +223,7 @@ function drawGround() {
       c.beginPath();
       for (const p of geometry.paths) {
         if (p.parking !== parking) continue;
-        const [ax,ay] = mapPixel(p.a), [bx,by] = mapPixel(p.b);
+        const [ax,ay] = pixel(p.a), [bx,by] = pixel(p.b);
         if (Math.max(ax,bx) < -10 || Math.min(ax,bx) > w + 10 || Math.max(ay,by) < -10 || Math.min(ay,by) > h + 10) continue;
         c.moveTo(ax,ay); c.lineTo(bx,by);
         const x = (ax + bx) / 2, y = (ay + by) / 2, length = Math.hypot(bx - ax, by - ay);
@@ -218,7 +236,7 @@ function drawGround() {
     if (ppn >= 100) {
       c.fillStyle = '#9FB7C3';
       for (const p of geometry.stands) {
-        const [x,y] = mapPixel(p);
+        const [x,y] = pixel(p);
         if (!visible(x,y,4)) continue;
         c.fillRect(x - 2, y - 2, 4, 4);
         stands.push({ ...p, x,y });
@@ -228,7 +246,7 @@ function drawGround() {
 
   for (const a of mapAirports()) {
     for (const r of a.runways || []) {
-      const [x,y] = mapPixel(r), len = r.lengthM / NM_M * ppn;
+      const [x,y] = pixel(r), len = r.lengthM / NM_M * ppn;
       if (!Number.isFinite(len) || len < 3 || !visible(x,y,len)) continue;
       const width = Math.max(5, (r.widthM || 45) / NM_M * ppn);
       const closed = a.icao === apt?.icao && (S.atc?.closed || []).some(id => id === r.primary || id === r.secondary);
@@ -250,7 +268,7 @@ function drawGround() {
       }
     }
     if (!surface) {
-      const [x,y] = mapPixel(a);
+      const [x,y] = pixel(a);
       label(a.icao, x + 6, y - 10, '#E7EDF5', '#1A364C');
     }
   }
@@ -259,13 +277,13 @@ function drawGround() {
     polyline(route, '#F478AC', 2, true);
     for (const p of route) {
       if (!p.ident) continue;
-      const [x,y] = mapPixel(p);
+      const [x,y] = pixel(p);
       if (!visible(x,y)) continue;
       c.fillStyle = '#F478AC'; c.fillRect(x - 2, y - 2, 4, 4);
       label(p.ident, x + 4, y - 10, '#F8C5DC', '#302D48', '11px Consolas');
     }
     if (validPos(tod)) {
-      const [x,y] = mapPixel(tod);
+      const [x,y] = pixel(tod);
       if (visible(x,y)) {
         c.fillStyle = '#FFCC56'; c.save(); c.translate(x,y); c.rotate(Math.PI / 4); c.fillRect(-4,-4,8,8); c.restore();
         label('T/D' + (tod.estimated ? ' estimé' : '') + (tod.alt ? ' · ' + fmtAlt(tod.alt) : ''), x + 8, y - 10, '#FFDD85', '#302D32');
@@ -276,7 +294,7 @@ function drawGround() {
   if (taxi) {
     polyline(taxi.points, '#102C36', 8);
     polyline(taxi.points, '#54E9D1', 4);
-    const [x,y] = mapPixel(taxi.points.at(-1));
+    const [x,y] = pixel(taxi.points.at(-1));
     if (taxi.to) label(taxi.to, x + 8, y - 10, '#102C36', '#54E9D1');
   }
   if (ppn >= 100) for (const [id, {x,y,length}] of named) {
@@ -288,7 +306,7 @@ function drawGround() {
 
   for (const a of S.aircraft || []) {
     if (a.onGround && ppn < 25 || !validPos(a)) continue;
-    const [x,y] = mapPixel(a);
+    const [x,y] = pixel(a);
     if (!visible(x,y,5)) continue;
     const color = a.isLat ? '#FF798A' : '#8CBFFF';
     c.fillStyle = color; c.beginPath(); c.arc(x,y,4,0,Math.PI * 2); c.fill();

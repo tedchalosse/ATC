@@ -7,6 +7,8 @@ let S = null;
 let formLoaded = false;
 let lastSugg = '';
 let lastRadioPlan = null;
+const taxiMiniActive = TaxiMini.create();
+let showTaxiMini = false;
 let ptt = { kind: 'key', code: 'Space', pad: -1, button: -1 };
 bindMap();
 window.api.radioBackground().then((url) => {
@@ -77,7 +79,8 @@ function refreshWeather(range){
 }
 function renderND() {
   const full=!$('radar').hidden;
-  if(!full && $('radio').hidden)return;
+  if (!full && $('radio').hidden) return;
+  if (!full && showTaxiMini) { drawGround(true); return; }
   const range=Number($(full?'ndRange':'miniRange').value);
   const mode=$(full?'fullRadarMode':'miniRadarMode').value;
   const wxEnabled=mode!=='TRAFFIC';
@@ -256,6 +259,9 @@ function render(s) {
   const t = s.sim.user ? s.sim.user.simTime : Date.now();
   $('clock').textContent = hm(t) + ' UTC' + (s.sim.user ? '' : ' (PC)');
   const a = s.atc || {};
+  showTaxiMini = taxiMiniActive(s.sim, a.phase);
+  for (const id of ['miniTaxiTitle','miniTaxiHint','groundMini','miniTaxiStatus']) $(id).hidden = !showTaxiMini;
+  for (const id of ['miniRadarTitle','miniRadarControls','ndMini','ndMiniStatus']) $(id).hidden = showTaxiMini;
   const p = a.plan;
   const radioPlan = p ? [p.callsign, p.origin.icao, p.dest.icao].join('/') : null;
   if (radioPlan !== lastRadioPlan) {
