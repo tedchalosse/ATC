@@ -179,23 +179,39 @@ async function say(text, intent, byVoice) {
 $('sendForm').addEventListener('submit', (e) => { e.preventDefault(); say($('msg').value); $('msg').value = ''; });
 
 // ---------- bouton « Parler » ----------
-let recording = false;
+let recording = false, pttBusy = false, startingMic = null;
 async function pttDown() {
-  if (recording) return;
-  recording = true; showPtt(true);
-  try { await Radio.startRec(); } catch (e) { recording = false; showPtt(false); $('pttHint').textContent = 'Micro inaccessible : ' + e.message; }
+  if (recording || pttBusy) return;
+  recording = true; pttBusy = true; showPtt(true);
+  Radio.beginPtt();
+  startingMic=Radio.startRec();
+  try { await startingMic; }
+  catch (e) {
+    if (recording) {
+      recording=false; pttBusy=false; startingMic=null; showPtt(false); Radio.releasePtt();
+      $('pttHint').textContent='Micro inaccessible : '+e.message;
+    }
+  }
 }
 async function pttUp() {
   if (!recording) return;
-  recording = false; showPtt(false);
-  const wav = Radio.stopRec();
-  if (!wav) { $('pttHint').textContent = 'Message trop court : maintenez le bouton pendant que vous parlez.'; return; }
-  $('pttHint').textContent = 'Transcription…';
-  const r = await window.api.listen(wav);
-  if (r.error) { $('pttHint').textContent = r.error; return; }
-  if (!r.text) { $('pttHint').textContent = 'Je n’ai pas compris, recommencez.'; return; }
-  $('pttHint').textContent = '';
-  say(r.text, null, true);
+  recording=false; showPtt(false);
+  try {
+    await startingMic;
+    const wav=Radio.stopRec();
+    Radio.endPttCapture();
+    if (!wav) { $('pttHint').textContent='Message trop court : maintenez le bouton pendant que vous parlez.'; return; }
+    $('pttHint').textContent='Transcription…';
+    const r=await window.api.listen(wav);
+    if (r.error) { $('pttHint').textContent=r.error; return; }
+    if (!r.text) { $('pttHint').textContent='Je n’ai pas compris, recommencez.'; return; }
+    $('pttHint').textContent='';
+    await say(r.text,null,true);
+  } catch (e) {
+    $('pttHint').textContent='Radio : '+e.message;
+  } finally {
+    pttBusy=false; startingMic=null; Radio.releasePtt();
+  }
 }
 function showPtt(active) {
   for (const id of ['ptt', 'radarPtt']) {
@@ -213,7 +229,8 @@ document.addEventListener('keydown', (e) => {
   if (learning) { e.preventDefault(); learnDone({ kind: 'key', code: e.code, pad: -1, button: -1 }); return; }
   if (ptt.kind === 'key' && e.code === ptt.code && !typing() && !e.repeat) { e.preventDefault(); pttDown(); }
 });
-document.addEventListener('keyup', (e) => { if (ptt.kind === 'key' && e.code === ptt.code && !typing()) { e.preventDefault(); pttUp(); } });
+document.addEventListener('keyup', (e) => { if (ptt.kind === 'key' && e.code === ptt.code && recording) { e.preventDefault(); pttUp(); } });
+window.addEventListener('blur',pttUp);
 // bouton du joystick (lu quand la fenêtre d'ATC est au premier plan)
 let padPrev = {};
 function pollPads() {

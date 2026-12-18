@@ -130,6 +130,8 @@ const OFP = {
       const levelText=lang==='fr'?'niveau 70':'7000 ft';
       await ask(c.readbackText().replace(levelText,lang==='fr'?'niveau 80':'8000 ft'));
       assert.match(last().text,/négatif|negative/);
+      assert.match(last().text,/collationnez la montée initiale|read back initial climb/);
+      assert.doesNotMatch(last().text,/transpondeur|squawk|OPALE5A/);
       assert.equal(c.station,'clearance');
       // Appliquer la même vérification après une correction : un indicatif ne remplace pas l'altitude.
       await ask(c.readbackText().replace(levelText,''));
@@ -147,6 +149,43 @@ const OFP = {
     assert(!pilot.initialClimbReadbackOk(pilot.parse('flight level seven zero'),{kind:'alt',ft:7000}));
     assert(!pilot.initialClimbReadbackOk(pilot.parse('niveau 70 puis niveau 80'),{kind:'fl',fl:70}));
     assert(!pilot.initialClimbReadbackOk(pilot.parse('piste 07, transpondeur 7070'),{kind:'fl',fl:70}));
+  });
+
+  await test('radio FR/EN : vitesse impossible, direct demandé et piste demandée', async () => {
+    const f=[
+      ['impossible de maintenir cette vitesse','unablespeed'],
+      ['unable to maintain 180 knots','unablespeed'],
+      ['demandons direct OPALE','requestdirect','fix','OPALE'],
+      ['could we go direct to Alpha Bravo Charlie','requestdirect','fix','ABC'],
+      ['request direct','requestdirect','fix',null],
+      ['demandons une autre piste','requestrunway','runway',null],
+      ['possible d’avoir la piste neuf droite','requestrunway','runway','09R'],
+      ['request runway two six left','requestrunway','runway','26L']
+    ];
+    for(const [text,intent,key,value] of f){const msg=pilot.parse(text);assert.equal(msg.intent,intent,text);if(key)assert.equal(msg[key],value,text);}
+    assert.equal(pilot.parse('maintenons deux six droite').intent,'readback');
+    for (const lang of ['fr','en']) {
+      const c=new Controller({delay:0,settings:{lang}});
+      c.setPlan(simbrief.parse(OFP));c.setAirports(LFPG,LFML);
+      c.tick({lat:49.004,lon:2.571,onGround:true,gs:0,ialt:392,agl:0,engines:false,parkingBrake:true,wind:{dir:260,kt:12}},[]);
+      const ask=async phrase=>{c.pilotSays(phrase); await new Promise(resolve=>setTimeout(resolve,5)); return c.lastToUser.text;};
+      await ask('request IFR clearance');
+      const pending=c.expect, runway=c.clearanceDeparture.rwy;
+      assert.match(await ask(lang==='fr'?'demandons direct OPALE':'request direct OPALE'),/direct non disponible|unable direct/);
+      assert.match(await ask(lang==='fr'?'est il possible d’avoir une autre piste':'could we get a different runway'),/précisez la piste|say requested runway/);
+      assert.match(await ask(lang==='fr'?'demandons piste 27 gauche':'request runway 27 left'),/changement de piste non disponible|unable runway change/);
+      assert.match(await ask(lang==='fr'?'impossible de maintenir la vitesse':'unable speed'),/vitesse non réalisable|unable speed/);
+      assert.equal(c.expect,pending);
+      assert.equal(c.clearanceDeparture.rwy,runway);
+      const hooks=[];
+      c.trySpacingVector=()=>{hooks.push('speed');return true;};
+      c.tryDirectRequest=fix=>{hooks.push(fix);return true;};
+      c.tryRequestedRunway=rwy=>{hooks.push(rwy);return true;};
+      const last=c.lastToUser;
+      await ask('unable speed');await ask('request direct OPALE');await ask('request runway 27 left');
+      assert.deepEqual(hooks,['speed','OPALE','27L']);
+      assert.equal(c.lastToUser,last,'les réponses du contrôle compétent ne sont pas suivies du refus par défaut');
+    }
   });
 
   // ---------- un vol complet, de la porte à la porte ----------

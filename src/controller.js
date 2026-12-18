@@ -582,6 +582,11 @@ class Controller extends EventEmitter {
   readbackText() {
     const e = this.expect; if (!e) return '';
     const cs = P.callsign(this.plan.callsign, this.lang()).text;
+    if (e.climbOnly) {
+      const phrase=P.pilotReadback('climb '+this.levelPart(e.initialClimb,this.lang()).text,this.lang());
+      return this.lang()==='fr' ? `Montons ${this.levelPart(e.initialClimb,'fr').text}, ${cs}` :
+        `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}, ${cs}`;
+    }
     let t = e.msg.text.replace(new RegExp('^' + cs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ',\\s*'), '');
     if (this.phase === 'cleared') t = t.replace(/^(?:negative, I say again:|négatif, je répète :)\s*/i, '').replace(/^information [^,]+,\s*/i, '');
     t = t.replace(/^(bonjour|hello),?\s*/i, '');
@@ -589,10 +594,37 @@ class Controller extends EventEmitter {
     return `${t.charAt(0).toUpperCase()}${t.slice(1).replace(/[.]$/, '')}, ${cs}`;
   }
 
+  radioReply(parts) {
+    const current=this.current(this.lastUser);
+    return this.tx('atc',current,P.join([P.callsign(this.plan.callsign,current.lang),',',...parts]));
+  }
+
+  onUnableSpeed() {
+    if(this.trySpacingVector?.()) return;
+    return this.radioReply([this.lang()==='fr' ? 'reçu, vitesse non réalisable' : 'roger, unable speed']);
+  }
+
+  onDirectRequest(fix) {
+    if(this.tryDirectRequest?.(fix)) return;
+    const fr=this.lang()==='fr';
+    return this.radioReply([fix ? (fr ? 'direct non disponible, clairance inchangée' : 'unable direct, clearance unchanged') :
+      (fr ? 'précisez le point demandé' : 'say requested waypoint')]);
+  }
+
+  onRunwayRequest(runway) {
+    if(this.tryRequestedRunway?.(runway)) return;
+    const fr=this.lang()==='fr';
+    return this.radioReply([runway ? (fr ? 'changement de piste non disponible, clairance inchangée' : 'unable runway change, clearance unchanged') :
+      (fr ? 'précisez la piste demandée' : 'say requested runway')]);
+  }
+
   handle(p) {
     const fr = this.lang() === 'fr';
     if (p.intent === 'none') return;
     if (p.intent === 'sayagain') return this.repeatInstruction();
+    if (p.intent === 'unablespeed') return this.respond(() => this.onUnableSpeed());
+    if (p.intent === 'requestdirect') return this.respond(() => this.onDirectRequest(p.fix || null));
+    if (p.intent === 'requestrunway') return this.respond(() => this.onRunwayRequest(p.runway || null));
     if (p.intent === 'confirmlevel') {
       const ft = this.clearedFt, fl = this.clearedLevel;
       return this.respond(() => this.tx('atc', this.current(this.lastUser), P.join([
@@ -617,8 +649,26 @@ class Controller extends EventEmitter {
       const side = readbackRunway?.slice(2);
       const variants = { L: ['l','left','gauche'], R: ['r','right','droite'], C: ['c','center','centre'] };
       const wrongSide = side && !variants[side].some(s => compact.includes(readbackRunway.slice(0,2)+s));
-      if (wrongSid || wrongSide || (approachRunway && (!compact.includes('ils') || !compact.includes(approachRunway.slice(0,2)))) || !pilot.readbackOk(p, e.required) || !pilot.initialClimbReadbackOk(p,e.initialClimb)) {
-        this.respond(() => this.say(this.station, this.stationAptKey || 'dep', [fr ? 'négatif, je répète :' : 'negative, I say again:', { text: e.msg.text.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, ''), say: e.msg.say.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, '') }], e.required, e.then, e.initialClimb ? {purpose:'initial-clearance-correction'} : null));
+      const otherItemsCorrect = !wrongSid && !wrongSide &&
+        (!approachRunway || (compact.includes('ils') && compact.includes(approachRunway.slice(0,2)))) &&
+        pilot.readbackOk(p, e.required);
+      const climbCorrect = pilot.initialClimbReadbackOk(p,e.initialClimb);
+      // Si les autres éléments sont confirmés, ne redemander que la montée initiale.
+      const onlyClimb = e.climbOnly && !/\b(?:piste|runway|transpondeur|squawk|sid|depart|departure)\b/.test(p.norm);
+      if ((otherItemsCorrect && !climbCorrect) || onlyClimb) {
+        if (!climbCorrect) {
+          e.climbOnly = true;
+          return this.respond(() => {
+            if (this.expect !== e) return;
+            this.radioReply([fr ? 'négatif, montée initiale' : 'negative, initial climb',
+              this.levelPart(e.initialClimb,this.lang()),',',fr ? 'collationnez la montée initiale' : 'read back initial climb']);
+          });
+        }
+      } else if (!otherItemsCorrect) {
+        this.respond(() => {
+          if (this.expect !== e) return;
+          this.say(this.station, this.stationAptKey || 'dep', [fr ? 'négatif, je répète :' : 'negative, I say again:', { text: e.msg.text.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, ''), say: e.msg.say.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, '') }], e.required, e.then, e.initialClimb ? {purpose:'initial-clearance-correction'} : null);
+        });
         return;
       }
       this.expect = null;

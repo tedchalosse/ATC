@@ -8,7 +8,16 @@ window.Radio = (() => {
   const queue = [];
   let generation = 0;
   const ambient = item => item.kind === 'ai' || item.kind === 'atc-ai';
-  let playing = false;
+  let playing = false, currentItem = null;
+  let pttCapture = false, pttPriority = false;
+  function cancelAmbient() {
+    generation++;
+    for (let i=queue.length-1;i>=0;i--) if (ambient(queue[i])) queue.splice(i,1);
+    if (currentItem && ambient(currentItem)) {
+      currentItem.cancelled=true;
+      currentItem.abort?.();
+    }
+  }
   let onStart = null;
   // pause entre deux messages, comme en vrai : celui qui répond prend une seconde ou deux avant d'appuyer sur l'alternat
   let lastEnd = 0, lastWho = null;
@@ -30,7 +39,7 @@ window.Radio = (() => {
     const src = c.createBufferSource(); src.buffer = noiseBuffer(c, 0.035);
     const g = c.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
     const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800;
-    src.connect(bp).connect(g).connect(window.OutputVolume.output(c)); src.start(t);
+    src.connect(bp).connect(g).connect(window.OutputVolume.output(c)); src.start(t); return src;
   }
   function curve(amount) {
     const n = 1024, k = amount, out = new Float32Array(n);
@@ -42,9 +51,17 @@ window.Radio = (() => {
     const c = ac();
     const bytes = Uint8Array.from(atob(item.audio), (ch) => ch.charCodeAt(0));
     const buf = await c.decodeAudioData(bytes.buffer.slice(0));
+    if (item.cancelled) return;
     const t0 = c.currentTime + 0.05;
     const src = c.createBufferSource(); src.buffer = buf;
-    if (!effect) { src.connect(window.OutputVolume.output(c)); src.start(t0); return new Promise((r) => { src.onended = r; }); }
+    if (!effect) {
+      src.connect(window.OutputVolume.output(c));
+      return new Promise(r=> {
+        src.onended=r;
+        item.abort=()=>{try { src.stop(); } catch (_) {} r();};
+        src.start(t0);
+      });
+    }
     const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 380;
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3000;
     const sh = c.createWaveShaper(); sh.curve = curve(item.kind === 'ai' ? 14 : 8);
@@ -55,21 +72,28 @@ window.Radio = (() => {
     const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 2200; nf.Q.value = 0.6;
     const ng = c.createGain(); ng.gain.value = item.kind === 'ai' ? 0.05 : 0.03;
     n.connect(nf).connect(ng).connect(window.OutputVolume.output(c));
-    click(c, t0 - 0.03, 0.25); n.start(t0); src.start(t0 + 0.08);
-    click(c, t0 + 0.1 + buf.duration, 0.3);
-    return new Promise((r) => { src.onended = () => { try { n.stop(); } catch (e) { /* rien */ } setTimeout(r, 350); }; });
+    const startClick=click(c, t0 - 0.03, 0.25); n.start(t0); src.start(t0 + 0.08);
+    const endClick=click(c, t0 + 0.1 + buf.duration, 0.3);
+    return new Promise(r=>{
+      item.abort=()=>{for(const sound of [src,n,startClick,endClick]){try { sound.stop(); } catch (_) {}} r();};
+      src.onended=()=>{try { n.stop(); } catch (_) {} setTimeout(r,350);};
+    });
   }
 
   async function pump() {
-    if (playing) return;
+    if (playing || pttCapture) return;
     playing = true;
-    while (queue.length) {
+    while (queue.length && !pttCapture) {
       const item = queue.shift();
+      currentItem=item;
       const w = who(item);
       // on n'attend que si le message arrive juste après le précédent (s'il arrive plus tard, la pause a déjà eu lieu)
       const wait = gapFor(lastWho, w) - (Date.now() - lastEnd);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      if (ambient(item) && item.generation !== generation) continue;
+      if (ambient(item) && (pttPriority || item.cancelled || item.generation!==generation)) {
+        currentItem=null; continue;
+      }
+      if (pttCapture) { queue.unshift(item); currentItem=null; break; }
       let result = 'failed';
       try {
         if (onStart) onStart(item);
@@ -77,10 +101,11 @@ window.Radio = (() => {
         if (item.audio) { await playOne(item); result = 'audio'; }
         else { await new Promise(r => setTimeout(r, 400)); result = 'text'; }
       } catch (e) { console.log('[radio]', e.message); }
-      if (item.done) item.done(result);
-      lastEnd = Date.now(); lastWho = w;
+      if (item.done) item.done(item.cancelled?'failed':result);
+      if (!item.cancelled) { lastEnd=Date.now(); lastWho=w; }
+      currentItem=null;
     }
-    duck(false);
+    duck(pttCapture);
     playing = false;
   }
 
@@ -141,7 +166,8 @@ window.Radio = (() => {
     atisStart, atisStop, duck, get atisOn() { return !!atisSrc; },
     setEffect: (on) => { effect = !!on; },
     play: (item) => {
-      // Finir la phrase en cours, puis passer directement à la communication du pilote.
+      if (ambient(item) && pttPriority) return;
+      // Un message du pilote ou du contrôleur passe devant le trafic radio ambiant.
       if (!ambient(item)) {
         generation++;
         for (let i = queue.length - 1; i >= 0; i--) if (ambient(queue[i])) queue.splice(i, 1);
@@ -154,6 +180,9 @@ window.Radio = (() => {
     onStart: (cb) => { onStart = cb; },
     playRaw: (b64) => playOne({ audio: b64, kind: 'atc' }),
     unlock: () => ac(),
+    beginPtt:()=>{pttPriority=true;pttCapture=true;cancelAmbient();duck(true);},
+    endPttCapture:()=>{pttCapture=false;if(!playing)duck(false);pump();},
+    releasePtt:()=>{pttPriority=false;pttCapture=false;if(!playing)duck(false);pump();},
     startRec, stopRec,
     get busy() { return playing; }
   };

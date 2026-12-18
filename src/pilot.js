@@ -29,6 +29,30 @@ function requestedLevel(t) {
 
 const has = (t, ...words) => words.some((w) => new RegExp('\\b' + w + '\\b').test(t));
 
+function runwayRequested(t) {
+  const match=/\b(?:piste|runway) (?:la )?(0?[1-9]|[12]\d|3[0-6])(?: *(left|right|centre|center|gauche|droite|[lcr]))?(?=\b)/.exec(t);
+  if (!match) return null;
+  const side={left:'L',right:'R',centre:'C',center:'C',gauche:'L',droite:'R',l:'L',c:'C',r:'R'}[match[2]] || '';
+  return String(+match[1]).padStart(2,'0')+side;
+}
+
+function directRequested(t) {
+  // Accepte un identifiant écrit par le pilote ou épelé (lettres seules ou OACI).
+  const m=/\b(?:direct(?:e|ement)?(?: vers| to| sur)?)[ ,]+(.+)$/.exec(t);
+  if (!m) return null;
+  // Seul le début de la requête est un identifiant ; jamais le reste de la phrase.
+  const nato='alpha bravo charlie delta echo foxtrot golf hotel india juliet juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey whisky xray yankee zulu'.split(' ');
+  const words=m[1].split(' '), letters=[];
+  for(const word of words){
+    if(nato.includes(word) || /^[a-z0-9]$/.test(word)) letters.push(word[0]);
+    else break;
+  }
+  if(letters.length>=2 && letters.length<=7) return letters.join('').toUpperCase();
+  const word=words[0];
+  return /^[a-z][a-z0-9]{1,6}$/.test(word) && !/^(?:merci|please|autorise|cleared|tricolore|air|airport|point|waypoint)$/.test(word)
+    ? word.toUpperCase() : null;
+}
+
 function parse(raw) {
   const t0 = norm(raw);
   const t = wordsToDigits(t0);
@@ -37,6 +61,15 @@ function parse(raw) {
   if (has(t, 'repetez', 'repeter', 'redis(?:ez)?', 'say again', 'repeat', 'pardon')) out.intent = 'sayagain';
   else if (/\b(confirm(?:ez|er)?|confirmation)\b/.test(t) && /\b(niveau|altitude|level)\b/.test(t)) out.intent = 'confirmlevel';
   else if (has(t, 'radio check', 'essai radio')) out.intent = 'radiocheck';
+  else if (/\b(unable|cannot|can t|impossible|incapable|ne (?:pouvons|peux|peut) pas)\b/.test(t) &&
+    /\b(speed|vitesse|knots?|noeuds?)\b/.test(t)) out.intent='unablespeed';
+  else if (/\b(?:demand\w*|request\w*|est il possible|possible d avoir|peut on|pouvons nous|can we|could we|would like)\b/.test(t) &&
+    /\b(?:direct|directe|directement)\b/.test(t)) {
+    out.intent='requestdirect'; out.fix=directRequested(t);
+  } else if (/\b(?:demand\w*|request\w*|est il possible|possible d avoir|peut on|pouvons nous|can we|could we|would like|prefererions)\b/.test(t) &&
+    /\b(?:piste|runway)\b/.test(t) && (runwayRequested(t) || /\b(?:autre|different|another|alternate|changer|change)\b/.test(t))) {
+    out.intent='requestrunway'; out.runway=runwayRequested(t);
+  }
   else if (/(clearance|clairance|autorisation|ifr|plan de vol)/.test(t) && has(t, 'demand\\w*', 'request\\w*', 'pret a copier', 'ready to copy', 'pour', 'to')) out.intent = 'clearance';
   else if (/(repouss|push ?back|mise en route|start ?up|startup|demarr)/.test(t) && !has(t, 'approved', 'approuve', 'autorise')) out.intent = 'pushback';
   else if (/(rouler|roulage|taxi)/.test(t) && has(t, 'demand\\w*', 'request\\w*', 'pret\\w*', 'ready', 'pour rouler', 'for taxi')) out.intent = 'taxi';
