@@ -58,7 +58,7 @@ async function loadRadioBackground() {
 }
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
-  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, airportTraffic: false,
+  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, airportTraffic: false,
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
   community: '', latTitles: { A320: '', B77W: '' }
@@ -272,6 +272,7 @@ async function trafficLoop() {
     await terminal.tick({user:sim.user,airport,end,now:Date.now(),maxAi:settings.maxAi,scheduled:active.length+cruise.count(),
       enabled:!!(flight && settings.liveTerminalTraffic && settings.traffic && sim.connected),density:settings.density,radiusNm:settings.radiusNm,
       blocked:new Set([...blocked,...cruise.claimed()]),contacts:engine.aircraft().concat(cruise.aircraft()),currentUser:()=>sim.user,
+      nativeEnabled:settings.liveTerminalNative===true,nativeAllowed:()=>settings.liveTerminalNative===true,scheduledFlights:scheduled,airportDb:engine.airports,
       isCurrent:()=>!quitting && sim.connected && sim.user && settings.liveTerminalTraffic && settings.traffic && ctl.plan===flight &&
         airport && end && geo.nm(sim.user,airport)<=32 && chooseEnd()?.name===end.name});
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
@@ -403,7 +404,8 @@ app.whenReady().then(async () => {
   };
   engine = new Engine({ sim, models, settings, airports, log, extraCount:()=> (cruise?.count()||0)+(terminal?.count()||0),extraClaimed:()=>new Set([...(cruise?.claimed()||[]),...(terminal?.claimed()||[])]), plans: (f, A, B) => plan.write(path.join(dataDir(), 'plans'), f.callsign, A, B, localRunway(f)) });
   ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true } });
-  terminal = new TerminalTraffic({sim,source:liveRunwaySource,model:c=>engine.titleFor(c),log});
+  terminal = new TerminalTraffic({sim,source:liveRunwaySource,model:c=>engine.titleFor(c),
+    nativePlan:(c,origin,airport,end)=>plan.writeTerminal(path.join(dataDir(),'plans'),c.callsign,origin,airport,end,c),log});
   cruise = new CruiseTraffic({sim,source:liveRunwaySource,model:c=>engine.titleFor(c),log,
     announce:(callsign,target,current)=>{
       if(ctl.station!=='center' || !ctl.settings.hearOthers || ctl.expect || ctl.flags.needCheckin)return;
@@ -539,7 +541,7 @@ app.whenReady().then(async () => {
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
     const wasFollowing = settings.followRealRunways;
-    for (const k of ['liveTerminalTraffic', 'airportTraffic', 'liveCruiseTraffic', 'followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['liveTerminalNative', 'liveTerminalTraffic', 'airportTraffic', 'liveCruiseTraffic', 'followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
