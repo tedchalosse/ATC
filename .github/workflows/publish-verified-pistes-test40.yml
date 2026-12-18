@@ -1,0 +1,70 @@
+name: Publier l’installateur ATC Test.40 déjà validé
+on:
+  push:
+    branches: ['publication-archive-pistes-0.1.0-test.40']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publication-archive-pistes-0.1.0-test.40'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Récupérer l’installateur validé sous Windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '464b619aecd98f936ff0403a7ab7d568ec4fbbff'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/publish-verified-pistes-test40.yml'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.40'
+          gh api repos/tedchalosse/ATC/actions/runs/50375929798 | jq -e '.conclusion=="success" and .head_sha=="464b619aecd98f936ff0403a7ab7d568ec4fbbff"'
+          gh api repos/tedchalosse/ATC/actions/artifacts/17260924228 | jq -e '.expired==false and .name=="ATC-Pistes-0.1.0-test.40" and .workflow_run.id==50375929798'
+          curl --retry 3 --fail --location --silent --show-error -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/tedchalosse/ATC/actions/artifacts/17260924228/zip" -o atc-windows.zip
+          echo 'c278e1524cb703ae947b30f9859c76ee798b4ff30e32b06975b451370d4d56f6  atc-windows.zip' | sha256sum --check
+          test "$(unzip -Z -1 atc-windows.zip | tr -d '\r')" = 'ATC-Setup-0.1.0-test.40.exe'
+          unzip -q atc-windows.zip -d dist
+      - name: Créer et contrôler le manifeste Test
+        run: |
+          npm ci --ignore-scripts
+          node <<'NODE'
+          const fs = require('node:fs'), crypto = require('node:crypto'), assert = require('node:assert/strict');
+          const {gunzipSync} = require('node:zlib');
+          const {buildBlockMap} = require('./node_modules/app-builder-lib/out/targets/blockmap/blockmap.js');
+          (async () => {
+            const version = '0.1.0-test.40', file = 'ATC-Setup-' + version + '.exe', full = 'dist/' + file;
+            const data = fs.readFileSync(full);
+            assert.equal(data.subarray(0,2).toString(), 'MZ');
+            const {size, sha512} = await buildBlockMap(full,'gzip',full+'.blockmap');
+            assert.equal(size,data.length);
+            assert.equal(sha512,crypto.createHash('sha512').update(data).digest('base64'));
+            const map=JSON.parse(gunzipSync(fs.readFileSync(full+'.blockmap')));
+            assert.equal(map.version,'2');
+            assert.equal(map.files[0].sizes.reduce((a,b)=>a+b,0),size);
+            const manifest={version,files:[{url:file,sha512,size}],path:file,sha512,releaseDate:new Date().toISOString()};
+            fs.writeFileSync('dist/test.yml',require('js-yaml').dump(manifest));
+            assert.deepEqual(require('js-yaml').load(fs.readFileSync('dist/test.yml','utf8')),manifest);
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          NODE
+      - name: Publier uniquement en Test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V=0.1.0-test.40
+          if gh release view "v$V" >/dev/null 2>&1; then echo "La release existe déjà"; exit 0; fi
+          cat > notes.md <<'NOTES'
+          - Radio → Votre vol : choisis ta piste de départ et d’arrivée avant leur annonce.
+          - Affichage du vent de face, de dos et de travers pour chaque piste ouverte.
+          - Auto reste le réglage par défaut. Vérifié sous Windows et dans Electron, pas en vol MSFS.
+          NOTES
+          gh release create "v$V" --draft --prerelease --latest=false --target '464b619aecd98f936ff0403a7ab7d568ec4fbbff' --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --draft=false --prerelease --latest=false
+          gh release view "v$V" --json isDraft,isPrerelease,assets | jq -e '.isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==["ATC-Setup-0.1.0-test.40.exe","ATC-Setup-0.1.0-test.40.exe.blockmap","test.yml"]'
