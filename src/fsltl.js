@@ -54,7 +54,7 @@ class Models {
 
   // → { title, exact: true si la vraie livrée de la compagnie existe, type utilisé } ou null
   // bad : titres refusés par le simulateur (modèle listé par FSLTL mais pas installé) → on en prend un autre
-  pick(airline, type, seed, bad) {
+  pick(airline, type, seed, bad, {allowForeign=true} = {}) {
     const T = String(type || '').toUpperCase(), A = String(airline || '').toUpperCase();
     const types = [T].concat(SIMILAR[T] || []);
     const ok = (l) => (l || []).filter((x) => !bad || !bad.has(x));
@@ -62,7 +62,7 @@ class Models {
     let known = false; // la compagnie (ou un modèle générique) existe : on ne prendra jamais la livrée d'une autre compagnie
     for (const t of types) { const raw = this.byKey.get(A + '|' + t); if (raw && raw.length) known = true; const l = ok(raw); if (l.length) return { title: choose(l), exact: t === T, livery: true, type: t }; }
     for (const t of types) { const raw = this.generic.get(t); if (raw && raw.length) known = true; const l = ok(raw); if (l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
-    if (known) return null;
+    if (known || !allowForeign) return null;
     for (const t of types) { const l = ok(this.byType.get(t)); if (l.length) return { title: choose(l), exact: false, livery: false, type: t }; }
     return null;
   }

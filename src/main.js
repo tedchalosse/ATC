@@ -260,7 +260,7 @@ async function trafficLoop() {
     const flight = ctl.plan;
     const enabled = !!(flight && settings.liveCruiseTraffic && settings.traffic && sim.connected);
     const active = [...engine.state.values()].filter(st=>st.objectId!=null);
-    const blocked = new Set([flight?.callsign,...engine.booked,...active.map(st=>st.flight?.callsign)].filter(Boolean));
+    const blocked = new Set([flight?.callsign,...engine.booked,...engine.liveClaims()].filter(Boolean));
     await cruise.tick({user:sim.user,now:Date.now(),maxAi:settings.maxAi,scheduled:active.length+terminal.count(),blocked:new Set([...blocked,...terminal.claimed()]),enabled,
       radiusNm:settings.radiusNm,density:settings.density,
       allowRadio:ctl.station==='center' && ctl.phaseIs('cruise','climb') && ctl.settings.hearOthers && !ctl.expect && !ctl.flags.needCheckin,
@@ -403,8 +403,19 @@ app.whenReady().then(async () => {
   };
   engine = new Engine({ sim, models, settings, airports, log, extraCount:()=> (cruise?.count()||0)+(terminal?.count()||0),extraClaimed:()=>new Set([...(cruise?.claimed()||[]),...(terminal?.claimed()||[])]), plans: (f, A, B) => plan.write(path.join(dataDir(), 'plans'), f.callsign, A, B, localRunway(f)) });
   ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true } });
-  terminal = new TerminalTraffic({sim,source:liveRunwaySource,model:c=>engine.titleFor(c),log});
-  cruise = new CruiseTraffic({sim,source:liveRunwaySource,model:c=>engine.titleFor(c),log,
+  // Réutilise les lectures ADS-B déjà activées, sans requête supplémentaire.
+  const sourceWithScheduleMatch={
+    sampleCruise:async (...args)=>{
+      const sample=await liveRunwaySource.sampleCruise(...args);
+      engine.reconcileLive(sample); return sample;
+    },
+    sampleTerminal:async (...args)=>{
+      const sample=await liveRunwaySource.sampleTerminal(...args);
+      engine.reconcileLive(sample); return sample;
+    }
+  };
+  terminal = new TerminalTraffic({sim,source:sourceWithScheduleMatch,model:c=>engine.titleFor(c),log});
+  cruise = new CruiseTraffic({sim,source:sourceWithScheduleMatch,model:c=>engine.titleFor(c),log,
     announce:(callsign,target,current)=>{
       if(ctl.station!=='center' || !ctl.settings.hearOthers || ctl.expect || ctl.flags.needCheckin)return;
       const s=ctl.current(sim.user), fr=s.lang==='fr';

@@ -4,6 +4,7 @@
 // leur plan de vol au bon moment, et retire ceux qui sont arrivés, trop loin ou bloqués.
 // Il ne parle au simulateur qu'à travers l'objet « sim » (voir sim.js), ce qui permet de le tester sans MSFS.
 const geo = require('./geo');
+const { flightKey, claimForms } = require('./flight-identity');
 const { phase, progress, PHASE_LABEL } = require('./schedule');
 const { supplementalPhase, ARRIVAL_WINDOW_NM } = require('./airport-traffic');
 const phaseFor = (f,now,lon) => f.airportRole ? supplementalPhase(f,now) : phase(f,now,lon);
@@ -53,9 +54,50 @@ class Engine {
     this.log = opts.log || (() => {});
     this.extraCount=opts.extraCount || (()=>0);
     this.extraClaimed=opts.extraClaimed || (()=>new Set());
+    this.workClock=opts.workClock || (()=>performance.now());
+    this.workload={level:0,heavy:0,light:0};
   }
 
   setFlights(list) { this.flights = list || []; }
+
+  // Retient les deux formes connues d'un indicatif tant que l'objet est détenu
+  // par le programme, même avant sa première télémétrie.
+  liveClaims() {
+    return new Set([...this.state.values()].filter(st=>st.objectId!=null)
+      .flatMap(st=>claimForms(st.flight?.callsign)).filter(Boolean));
+  }
+
+  reconcileLive(sample, now=Date.now()) {
+    if (sample?.status!=='ok' || !Number.isFinite(sample.observedAt) ||
+        now-sample.observedAt < -1000 || now-sample.observedAt > 30000) return;
+    const live=this.sim.objects?.() || new Map();
+    const byKey=new Map();
+    for(const a of sample.aircraft || []) {
+      const key=flightKey(a?.flight);
+      if(!key || ![a.lat,a.lon,a.seen_pos].every(Number.isFinite) || Math.abs(a.lat)>90 ||
+         Math.abs(a.lon)>180 || a.seen_pos<0 || a.seen_pos>12) continue;
+      byKey.set(key,byKey.has(key)?null:a); // aucune correspondance ambiguë
+    }
+    for(const st of this.state.values()) {
+      if (st.objectId==null || st.flight?.source!=='schedule') continue;
+      const o=live.get(st.objectId), a=byKey.get(flightKey(st.flight.callsign));
+      const alt=Number.isFinite(a?.alt_geom)?a.alt_geom:a?.alt_baro;
+      if (o?.onGround!==false || !a || ![o.lat,o.lon,o.alt,o.at,alt].every(Number.isFinite) ||
+          now-o.at<0 || now-o.at>10000 || Math.abs(o.alt-alt)>2200 || geo.nm(o,a)>18) continue;
+      if(!st.observedAt || now-st.observedAt>120000) this.log('ADS-B concordant avec le vol programmé '+st.flight.callsign+' (objet MSFS conservé)');
+      st.observedAt=sample.observedAt;
+    }
+  }
+
+  observeWorkload(ms) {
+    const w=this.workload, before=w.level;
+    if(!this.settings.lowMemory) { w.level=0; w.heavy=0; w.light=0; return; }
+    w.heavy=ms>=3200 ? w.heavy+1 : 0;
+    w.light=ms<=900 ? w.light+1 : 0;
+    if(w.heavy>=3 && w.level<2) { w.level++; w.heavy=0; }
+    if(w.light>=6 && w.level>0) { w.level--; w.light=0; }
+    if(before!==w.level) this.log('Économie mémoire : charge du trafic '+(w.level ? 'élevée, avions lointains limités ('+w.level+')' : 'revenue à la normale'));
+  }
   setSettings(s) { Object.assign(this.settings, s || {}); }
   // le contrôle retient les départs IA d'un aéroport (piste réservée pour vous)
   hold(icao, ms, rt) { this.holds.set(String(icao).toUpperCase(), (rt ?? Date.now()) + ms); }
@@ -113,7 +155,7 @@ class Engine {
     if (own && !this.badTitles.has(own)) return { title: own, livery: true, exact: true, type: f.type };
     if (!this.models) return null;
     const type = f.type || this.models.usualType(f.airline) || 'A320';
-    return this.models.pick(f.lat ? '' : f.airline, type, f.callsign, this.badTitles);
+    return this.models.pick(f.lat ? '' : f.airline, type, f.callsign, this.badTitles, {allowForeign:f.source!=='schedule'});
   }
 
   // Uniquement les objets créés par ce moteur. Aucun ordre aux autres injecteurs.
@@ -131,6 +173,7 @@ class Engine {
 
   // Un tour de décision. simNow : heure UTC du simu (ms) ; user : { lat, lon } ; realNow : heure du PC (ms)
   async tick(simNow, user, realNow) {
+    const start=this.workClock();
     const now = simNow, rt = realNow ?? Date.now();
     const R = this.settings.radiusNm;
     const live = this.sim.objects ? this.sim.objects() : new Map(); // objectId → { lat, lon, alt, gs, onGround, seen }
@@ -193,22 +236,35 @@ class Engine {
     }
     const active = [...this.state.values()].filter(st=>st.objectId != null).length;
     let room = Math.max(0, this.settings.maxAi - active - this.extraCount());
-    const claimed = this.extraClaimed();
+    const claimed = new Set([...this.extraClaimed()].map(flightKey));
+    const owned = new Set([...this.liveClaims()].map(flightKey));
+    const nearDeparture=r=>user?.onGround===true && r.dist<=8 && r.f.source==='schedule' &&
+      (r.ph==='parking'||r.ph==='embarquement') && r.f.dep>=now && r.f.dep-now<=25*60000;
+    const adaptive=this.settings.lowMemory && this.workload.level;
+    if(adaptive && current.length>=Math.max(1,Math.floor(this.settings.maxAi*(1-adaptive*.15)))) {
+      const far=current.find(r=>r.dist>25 && !r.f.lat && r.st.objectId!=null);
+      if(far) await this.remove(far.f,far.st,'charge trafic',rt);
+    }
     const want = rows.filter((r) => (!r.st || r.st.objectId == null) && !(r.st && r.st.noRetryUntil > rt)
       && (r.ph === 'parking' || r.ph === 'embarquement' || r.ph === 'vol' || r.ph === 'arrive') && r.dist != null && r.dist <= R
       && (!r.f.airportRole || this.canSpawnAirport(r,rt))
-      && !claimed.has(r.f.callsign) && !(this.settings.skipBooked && this.booked.has(r.f.callsign)))
-      .sort((a, b) => (Number(!!b.f.lat) - Number(!!a.f.lat)) || (Number(!!a.f.airportRole) - Number(!!b.f.airportRole)) || (a.dist - b.dist));
+      && !claimed.has(flightKey(r.f.callsign)) && !(this.settings.skipBooked && this.booked.has(r.f.callsign)))
+      .sort((a, b) => (Number(!!nearDeparture(b)) - Number(!!nearDeparture(a))) || (Number(!!b.f.lat) - Number(!!a.f.lat)) || (Number(!!a.f.airportRole) - Number(!!b.f.airportRole)) || (a.dist - b.dist));
     let created = 0, attempts = 0, airportAttempt = false;
     for (const r of want) {
       if (room <= 0 || created >= MAX_CREATE_PER_TICK || attempts >= 5) break;
+      const key=flightKey(r.f.callsign);
+      if(!key || owned.has(key)) continue;
+      if(adaptive && !r.f.lat && r.dist>25 &&
+         active+created>=Math.max(1,Math.floor(this.settings.maxAi*(1-adaptive*.15)))) continue;
       if (r.f.airportRole && airportAttempt) continue;
       if (r.f.airportRole) airportAttempt = true;
       attempts++;
       const ok = await this.spawn(r.f, r.ph, now, rt);
-      if (ok) { room--; created++; }
+      if (ok) { room--; created++; owned.add(key); }
     }
-    return this.view(now, user);
+    this.observeWorkload(this.workClock()-start);
+    return this.view(now, user, rt);
   }
 
   canSpawnAirport(r, rt) {
@@ -230,7 +286,7 @@ class Engine {
     this.state.set(f.id, st); st.flight=f;
     const m = this.titleFor(f);
     if (!m) { st.status = 'model'; st.error = 'aucun modèle FSLTL pour ' + (f.type || '?'); st.noRetryUntil = rt + 30 * 60000; return false; }
-    st.modelType = m.type; st.title = m.title; st.livery = m.livery; st.error = '';
+    st.modelType = m.type; st.title = m.title; st.livery = m.livery; st.error = ''; st.observedAt=undefined;
     try {
       if (ph === 'vol') {
         const p = this.plan(f);
@@ -274,7 +330,7 @@ class Engine {
     }
   }
 
-  async remove(f, st, why) {
+  async remove(f, st, why, rt=Date.now()) {
     if (st.removing || st.objectId == null) return;
     st.removing = true;
     try { await this.sim.remove(st.objectId); } catch (e) {
@@ -284,7 +340,7 @@ class Engine {
     }
     this.log('retiré ' + f.callsign + ' : ' + why);
     st.objectId = null; st.removing = false; st.status = 'removed'; st.removedWhy = why;
-    st.noRetryUntil = why === 'trop loin' ? (st.seenAt ?? Date.now()) + 60000 : Number.MAX_SAFE_INTEGER;
+    st.noRetryUntil = why === 'trop loin' ? (st.seenAt ?? rt) + 60000 : why==='charge trafic' ? rt+120000 : Number.MAX_SAFE_INTEGER;
   }
 
   async removeAll() {
@@ -293,7 +349,7 @@ class Engine {
   }
 
   // Ce que l'interface affiche
-  view(now, user) {
+  view(now, user, rt=Date.now()) {
     const live = this.sim.objects ? this.sim.objects() : new Map();
     const out = [];
     for (const f of this.flights) {
@@ -312,11 +368,13 @@ class Engine {
       } else if (this.booked.has(f.callsign) && f.lat) { status = 'Pris par un pilote'; kind = 'booked'; }
       else if (st && st.status === 'removed') { status = PHASE_LABEL[ph] + ' · retiré (' + st.removedWhy + ')'; kind = 'removed'; }
       else if (st && (st.status === 'model' || st.status === 'error')) { status = st.error; kind = 'error'; }
+      const matchedLive=!!o && !o.onGround && Number.isFinite(st?.observedAt) && rt-st.observedAt>=0 && rt-st.observedAt<=120000;
+      if (matchedLive) status += ' · ADS-B concordant';
       const w = this.where(f, now);
       const pos = o ? { lat: o.lat, lon: o.lon } : w.pos;
       out.push({
         id: f.id, callsign: f.callsign, source:f.source, airportRole:f.airportRole, airline: f.airline, lat: f.lat, from: f.from, to: f.to, dep: f.dep, arr: f.arr,
-        type: f.type, typeName: (f.airportRole && st?.modelType) || f.typeName || f.type || st?.modelType, phase: ph, status, kind, title: st && st.title, livery: st && st.livery,
+        type: f.type, matchedLive, typeName: (f.airportRole && st?.modelType) || f.typeName || f.type || st?.modelType, phase: ph, status, kind, title: st && st.title, livery: st && st.livery,
         pos, alt: o ? o.alt : null, dist: pos && user ? Math.round(geo.nm(user, pos)) : null, cruise: st && st.cruise
       });
     }
