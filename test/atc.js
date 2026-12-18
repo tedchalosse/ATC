@@ -284,12 +284,12 @@ const OFP = {
     assert.strictEqual(c.descentTarget(), null, 'STAR du plan désactivée après changement de piste');
   });
 
-  await test('sans profil exploitable, aucune altitude de descente inventée', () => {
+  await test('hors route connue, aucune altitude de descente estimée', () => {
     const c = new Controller({ delay: 0 });
     const plan = simbrief.parse({ ...OFP, navlog: { fix: [] } });
     c.setPlan(plan); c.setAirports(LFPG, LFML);
     c.phase = 'cruise'; c.station = 'center'; c.centerCur = 'Marseille'; c.clearedFt = 28000;
-    c.lastUser = { ...geo.dest(LFML, 340, 90), ialt: 28000, onGround: false };
+    c.lastUser = { ...geo.dest(LFML, 90, 90), ialt: 28000, onGround: false };
     const reply = c.giveDescent(true);
     assert.match(reply.text, /maintenez votre niveau/);
     assert.strictEqual(c.clearedFt, 28000);

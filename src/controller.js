@@ -878,15 +878,16 @@ class Controller extends EventEmitter {
   }
 
   descentTarget() {
-    if (!this.descentProfile) return null;
+    if (!this.descentProfile || !this.lastUser || this.lastUser.onGround || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt) return null;
     const plannedRunway = this.plan.dest.runway;
     const matches = !!plannedRunway && (this.arrRwy?.name || plannedRunway) === plannedRunway;
     const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt, matches, this.arr?.alt || 0);
     if (target) return target;
     const profile = this.arrRwy && approach.ilsProfile(this.plan.dest.icao, this.arrRwy.name);
     const enroute = this.station === 'center' && this.phaseIs('cruise', 'climb', 'descent');
-    const beforeApproach = !!profile && this.station === 'approach' && this.phaseIs('descent', 'approach') &&
-      !this.flags.ilsPending && !this.flags.ilsReady;
+    const beforeApproach = this.station === 'approach' && this.phaseIs('descent', 'approach') &&
+      !this.flags.ilsPending && !this.flags.ilsReady && !this.flags.goAroundAt &&
+      this.arr && this.lastUser && geo.nm(this.lastUser, this.arr) <= 45;
     return enroute || beforeApproach
       ? descent.enrouteFallback(this.descentProfile, this.lastUser, this.clearedFt, this.arr,
         { runwayMatches: !plannedRunway || !this.arrRwy?.name || matches, profileFt: profile?.ft })
@@ -927,6 +928,9 @@ class Controller extends EventEmitter {
     const role = this.station, aptKey = role === 'approach' ? 'arr' : null;
     if (!target) {
       if (!asked) return undefined;
+      this.emit('descentDiagnostic', { airport: this.plan.dest.icao, runway: this.arrRwy?.name || '?',
+        ft: null, source: this.descentProfile?.tod ? 'aucun palier, T/D navlog présent' : 'aucun palier, T/D navlog absent',
+        distance: distanceToAirport });
       return this.say(role, aptKey, [fr ? 'maintenez votre niveau, attendez la suite de la clairance' :
         'maintain present level, expect further clearance']);
     }
@@ -936,6 +940,9 @@ class Controller extends EventEmitter {
     this.clearedLevel = asAltitude ? null : target.fl;
     this.clearedFt = ft;
     this.flags.descentAt = this.now();
+    if (target.fallback) this.flags.estimatedDescent = true;
+    this.emit('descentDiagnostic', { airport: this.plan.dest.icao, runway: this.arrRwy?.name || '?',
+      ft, source: target.basis || (target.published ? 'STAR' : 'navlog'), distance: target.distance });
     const planned = this.plan.dest.runway;
     const closed = RW.closedSet(this.settings.closed, RW.ends(this.arr?.runways || []));
     const rwy = this.arrRwy?.name || (!this.flags.arrivalCommittedRunway && !closed.has(planned) ? planned : '');
@@ -991,7 +998,7 @@ class Controller extends EventEmitter {
         this.now() - (this.flags.descentAt ?? -Infinity) < 45000) return false;
     const target = this.descentTarget();
     if (!target) return false;
-    if (this.phase === 'approach' && !target.published && !target.approachBridge) return false;
+    if (this.phase === 'approach' && !target.published && !target.fallback) return false;
     if (target.fallback && user.ialt > (this.clearedFt ?? user.ialt) + 600) return false;
     const needed = Math.max(0, user.ialt - target.fl * 100) / 300 + 8;
     if (user.ialt - (this.clearedFt ?? user.ialt) > 1200 && target.distance > needed) return false;
@@ -1153,7 +1160,10 @@ class Controller extends EventEmitter {
                 (fr ? 'interceptez le localizer' : 'intercept the localizer') :
                 (fr ? 'attendez le guidage ILS' : 'expect ILS vectors')
             ], vector ? [vector, String(altitude)] : [String(altitude)]);
-          } else if (!starBlocks && approach.readyForIls(profile, geometry, user)) {
+          } else if (!starBlocks && (profile || !this.flags.estimatedDescent ||
+            Number.isFinite(this.arr?.alt) && Number.isFinite(user.ialt) &&
+            user.ialt <= this.arr.alt + Math.max(0, geometry.ahead) * 320 + 200) &&
+            approach.readyForIls(profile, geometry, user)) {
             const lang = this.lang();
             this.recordTrackerArrival(e.name, 'approach');
             this.flags.ilsPending = true;

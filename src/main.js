@@ -364,6 +364,7 @@ app.whenReady().then(async () => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
     if (clearanceAudio.finish(id, result)) log('[radio] Clairance départ : ' + ({audio:'fin audio',text:'texte affiché',failed:'lecture non confirmée'}[result]));
   });
+  ctl.on('descentDiagnostic', d => log(`Descente ${d.airport}/${d.runway} : ${d.ft == null ? 'maintien' : d.ft + ' ft'} (${d.source}${Number.isFinite(d.distance) ? ', ' + Math.round(d.distance) + ' NM' : ''})`));
   ctl.on('tx', onTx);
   const mapFile = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-instructions.log');
   function sendMap(line) {

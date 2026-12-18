@@ -20,6 +20,7 @@ const LFBD_STAR = {
 const valid = p => Number.isFinite(p?.lat) && Number.isFinite(p?.lon);
 const procedureId = s => String(s || '').trim().toUpperCase().split('.')[0].replace(/\s/g, '');
 const descendFix = f => /^(DES|DESCENT|ARR|APP)$/.test(f.stage);
+const arrivalBuffer = (elevation, buffer) => Math.ceil((elevation + buffer) / 1000) * 1000;
 
 function topOfDescent(plan) {
   const fixes = (plan?.fixes || []).filter(valid);
@@ -93,8 +94,8 @@ function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
   return null;
 }
 
-// MSFS uniquement : au T/D explicite, un palier en route modéré permet de
-// commencer la descente si le navlog ne donne aucun point exploitable.
+// MSFS uniquement : palier haut en route, même sans modèle de finale.
+// Le T/D importé reste prioritaire ; sinon on estime la fenêtre de descente.
 // Ne remplace jamais une STAR publiée, un guidage d'approche ou une MVA.
 function enrouteFallback(data, user, currentClearance, airport, options = {}) {
   if (!data || !valid(airport) || !Number.isFinite(airport.alt) ||
@@ -108,19 +109,22 @@ function enrouteFallback(data, user, currentClearance, airport, options = {}) {
   const distance = geo.nm(user, airport);
   const ceiling = Math.min(user.ialt, currentClearance ?? user.ialt);
   const knownApproach = Number.isFinite(options.profileFt) && options.profileFt >= airport.alt;
-  if (distance < (knownApproach ? 20 : 45)) return null;
+  if (!Number.isFinite(distance) || distance < (knownApproach ? 20 : 15)) return null;
+  const publishedFloor = knownApproach ? options.profileFt : 0;
+  // Les terrains non documentés ne reçoivent qu'une descente haute. Le
+  // plancher surélevé est un garde-fou de simulation, pas une MVA.
+  const minimum = Math.max(10000, arrivalBuffer(airport.alt, 8000), publishedFloor,
+    knownApproach ? 0 : 12000);
   if (data.tod) {
     if (at < data.tod.at - 3) return null;
   } else {
-    // Sans T/D explicite, estimation en route seulement si la finale publiée
-    // est connue. Pas de nouvel obstacle/minimum inventé pour les autres terrains.
-    if (!knownApproach || distance > Math.max(0, (ceiling - options.profileFt) / 300) + 15) return null;
+    const reference = knownApproach ? publishedFloor : airport.alt;
+    if (distance > Math.max(0, (ceiling - reference) / 300) + 15) return null;
   }
-  const minimum = Math.max(10000, Math.ceil((airport.alt + 8000) / 1000) * 1000,
-    Math.ceil((options.profileFt || 0) / 1000) * 1000);
   const ft = Math.max(minimum, Math.ceil((ceiling - 4000) / 1000) * 1000);
   if (ft >= ceiling - 999) return null;
-  return { fl: ft / 100, at, distance, published: false, fallback: true, approachBridge: knownApproach };
+  return { fl: ft / 100, at, distance, published: false, fallback: true, approachBridge: knownApproach,
+    basis: data.tod ? 'tod-navlog' : 'distance' };
 }
 
 function descentDue(data, user, target, distanceToAirport, elevation) {

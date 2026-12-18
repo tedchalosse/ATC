@@ -67,7 +67,7 @@ for(const tod of [false,true]) {
 {
   const {c,out}=fixture(false);
   c.plan.dest.icao='LZZZ'; // simulateur : aucun profil d’approche connu
-  c.tick(point(42),[]);
+  c.tick({...point(42), ...geo.dest(arr,90,42)},[]);
   assert.equal(c.clearedFt,30000);
   assert.equal(c.station,'approach');
   assert.equal(c.phase,'approach');
