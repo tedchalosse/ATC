@@ -86,6 +86,7 @@ class Controller extends EventEmitter {
     clearTimeout(this.copilotTimer);
     this.depRwy = null; this.arrRwy = null; this.observedSelection = {}; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
+    this.departureTrafficWatch = { runway: null, blocked: new Map(), lost: new Set() };
     this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];
     this.holds = new Map(); this.log = []; this.taxiRoute = null; this.mapInstruction = null;
     this.taxiNets = this.taxiNets || new Map(); // réseau de roulage par aéroport (gardé d'un vol à l'autre)
@@ -819,12 +820,49 @@ class Controller extends EventEmitter {
       t ? (fr ? `, attention ${P.callsign(t.callsign, lang).text} qui roule à proximité` : `, caution ${P.callsign(t.callsign, lang).text} taxiing nearby`) : ''], [rwy]);
   }
 
+  runwayContacts(aptKey, now = this.now()) {
+    const elev = this.aptFor(aptKey)?.alt || 0;
+    return (this.aircraft || []).filter(a => Number.isFinite(a.lat) && Number.isFinite(a.lon) &&
+      typeof a.onGround === 'boolean' &&
+      (!Number.isFinite(a.at ?? a.seenAt) || now - (a.at ?? a.seenAt) <= 8000))
+      .map(a => ({...a, agl:Number.isFinite(a.alt) ? a.alt - elev : null}));
+  }
+
   runwayStatus(e, aptKey, finalNm) {
     if (!e) return { free: true, on: [], final: [] };
-    const apt = this.aptFor(aptKey);
-    const elev = (apt && apt.alt) || 0;
-    const list = (this.aircraft || []).map((a) => Object.assign({}, a, { agl: a.alt != null ? a.alt - elev : null }));
-    return RW.traffic(e, list, { finalNm: finalNm || 4 });
+    return RW.traffic(e, this.runwayContacts(aptKey), { finalNm: finalNm || 4 });
+  }
+
+  departureTraffic(e) {
+    const now = this.now(), runway = e ? this.plan.origin.icao + '/' + e.name : null;
+    const watch = this.departureTrafficWatch;
+    if (runway !== watch.runway) { watch.runway = runway; watch.blocked.clear(); watch.lost.clear(); }
+    if (!e) return { free: true, on: [], final: [], uncertain: [], lost: false };
+    const list = this.runwayContacts('dep', now);
+    const st = RW.traffic(e, list, { finalNm: 4 });
+    const keyOf = a => a.objectId != null ? 'obj:' + a.objectId : a.callsign ? 'cs:' + a.callsign : null;
+    const keys = new Set(list.map(keyOf).filter(Boolean));
+    for (const key of keys) watch.lost.delete(key);
+    const obstructing = new Set();
+    for (const a of [...st.on, ...st.final]) {
+      const key = keyOf(a);
+      if (!key) continue;
+      obstructing.add(key);
+      const at = a.at ?? a.seenAt;
+      watch.blocked.set(key, { contact:a, at:Number.isFinite(at) ? at : now, live:Number.isFinite(at) });
+    }
+    const uncertain = [];
+    for (const [key, prev] of watch.blocked) {
+      if (obstructing.has(key)) continue;
+      // Une position récente hors de la zone libère immédiatement. Un trou radio
+      // seul ne libère pas la piste ; passé le délai, on ne libère pas automatiquement.
+      if (keys.has(key)) watch.blocked.delete(key);
+      else if (now - prev.at > 20000) {
+        watch.blocked.delete(key);
+        if (prev.live) watch.lost.add(key);
+      } else uncertain.push(prev.contact);
+    }
+    return {...st, uncertain, lost:watch.lost.size > 0};
   }
 
   onReady() {
@@ -853,19 +891,31 @@ class Controller extends EventEmitter {
     }
     this.flags.departureClosureHold = false;
     const e = this.depRwy;
-    const st = this.runwayStatus(e, 'dep', 4);
+    const st = this.departureTraffic(e);
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     const rwy = this.departureRunway();
-    if (!st.free || st.final.length) {
+    if (!st.free || st.final.length || st.uncertain.length) {
       if (asked || !this.flags.toldHold) {
         this.flags.toldHold = true; this.flags.waitTakeoff = true;
-        const who = st.on[0] || st.final[0];
-        const reason = st.on.length ? (fr ? 'trafic sur la piste' : 'traffic on the runway') : (fr ? `trafic en finale à ${st.final[0].distNm} nautiques` : `traffic on final, ${st.final[0].distNm} miles`);
+        const who = st.on[0] || st.final[0] || st.uncertain[0];
+        const reason = st.on.length ? (st.on[0].lowPass
+          ? (fr ? 'trafic au-dessus de la piste' : 'traffic over the runway')
+          : (fr ? 'trafic sur la piste' : 'traffic on the runway')) : st.final.length
+          ? (fr ? `trafic en finale à ${st.final[0].distNm} nautiques` : `traffic on final, ${st.final[0].distNm} miles`)
+          : (fr ? 'confirmation de piste libre en attente' : 'waiting to confirm runway clear');
         return this.say('tower', 'dep', [fr ? 'maintenez avant piste' : 'hold short runway', P.runway(rwy, lang), ',', reason, who && who.callsign ? `, ${P.callsign(who.callsign, lang).text}` : ''], [rwy]);
       }
       return undefined;
     }
+    if (!asked && st.lost) {
+      this.flags.waitTakeoff = false; this.flags.toldHold = false;
+      this.departureTrafficWatch.lost.clear();
+      return this.say('tower', 'dep', [fr ? 'maintenez avant piste' : 'hold short runway', P.runway(rwy, lang), ',',
+        fr ? 'contact trafic perdu, rappelez prêt au départ' : 'traffic contact lost, report ready for departure again'], [rwy]);
+    }
     this.flags.waitTakeoff = false; this.flags.toldHold = false;
+    this.departureTrafficWatch.blocked.clear();
+    this.departureTrafficWatch.lost.clear();
     this.phase = 'takeoff';
     this.emit('hold', { icao: this.plan.origin.icao, ms: 3 * 60000 });
     const w = this.lastUser && this.lastUser.wind;
@@ -1118,6 +1168,7 @@ class Controller extends EventEmitter {
       else if (dDep > 5 && this.arr && geo.nm(user, this.arr) < 5) { this.phase = 'parking'; this.station = 'ground'; this.stationAptKey = 'arr'; }
     }
     this.runways();
+    if (this.phaseIs('holding') && this.flags.waitTakeoff) this.departureTraffic(this.depRwy);
     if (busy) return;
     if (user.onGround && this.phaseIs('taxi', 'holding') && this.departureClosed()) {
       if (!this.expect && !this.flags.departureClosureHold) {
