@@ -11,7 +11,7 @@ function trackLevel(previous, value, verticalSpeed, now) {
   const recent=previous && now>previous.at && now-previous.at<=4500;
   let anchor=recent ? previous.anchor : {alt,at:now};
   const elapsed=now-anchor.at;
-  const trend=elapsed>=2500 ? (alt-anchor.alt)*60000/elapsed : null;
+  const trend=elapsed>=2500 ? (alt-anchor.alt)*60000/elapsed : (recent ? previous.trend : null);
   if(elapsed>=5500)anchor={alt,at:now};
   const rate=Number.isFinite(verticalSpeed) && Math.abs(verticalSpeed)<=10000 ? verticalSpeed : null;
   const corroborated=trend!==null ? trend : rate;
@@ -22,7 +22,7 @@ function trackLevel(previous, value, verticalSpeed, now) {
   const nominal=Math.round(alt/1000)*1000;
   const stableSince=motion==='holding' && Math.abs(alt-nominal)<=120
     ? (recent && previous.nominal===nominal && previous.stableSince!=null ? previous.stableSince : now) : null;
-  return {alt,at:now,anchor,motion,nominal,stableSince,
+  return {alt,at:now,anchor,trend,motion,nominal,stableSince,
     stableLevel:stableSince!==null && now-stableSince>=8000 ? nominal : null};
 }
 
