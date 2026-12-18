@@ -173,13 +173,15 @@ app.whenReady().then(async () => {
   const traffic = await win.webContents.executeJavaScript(`(async () => {
     document.querySelector('[data-tab="trafic"]').click();
     window.api.testTrafficRelative();
+    document.getElementById('mFollow').click();
     await new Promise(resolve=>requestAnimationFrame(resolve));
     const canvas = document.getElementById('ground'), panel = document.getElementById('gTrafficSelection');
     const desc = document.getElementById('gTrafficSelectionText');
     const text = () => panel.hidden ? '' : desc.textContent;
     const [x,y] = mapPixel({lat:45.3,lon:-0.5},mapView);
     const rect = canvas.getBoundingClientRect();
-    canvas.setPointerCapture = () => {}; // pointeur synthétique : l'évènement réel est testé dans l'UI visible.
+    const onMap = x >= 0 && x < rect.width && y >= 0 && y < rect.height;
+    canvas.setPointerCapture = () => {}; // capture indisponible pour les événements synthétiques
     const ptr = (type, dx=0, dy=0) => canvas.dispatchEvent(new PointerEvent(type,{
       pointerId:1,button:0,clientX:rect.left+x+dx,clientY:rect.top+y+dy,bubbles:true
     }));
@@ -195,8 +197,9 @@ app.whenReady().then(async () => {
     canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
     const keyboard = text();
     window.api.testTrafficRelative('stale');
-    return {clicked,updated,cleared,noScheduleOnly,keyboard,stale:panel.hidden};
+    return {onMap,clicked,updated,cleared,noScheduleOnly,keyboard,stale:panel.hidden};
   })()`);
+  assert.ok(traffic.onMap,JSON.stringify(traffic));
   assert.match(traffic.clicked,/EJU61RU.*derrière à gauche.*28 NM.*\+1\s200 ft/);
   assert.match(traffic.updated,/\+1\s800 ft/);
   assert.ok(traffic.cleared && traffic.noScheduleOnly && traffic.stale);
