@@ -70,10 +70,14 @@ window.Radio = (() => {
       const wait = gapFor(lastWho, w) - (Date.now() - lastEnd);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       if (ambient(item) && item.generation !== generation) continue;
-      if (onStart) onStart(item);
-      duck(true);
-      try { if (item.audio) await playOne(item); else await new Promise((r) => setTimeout(r, 400)); } catch (e) { console.log('[radio]', e.message); }
-      if (item.done) item.done();
+      let result = 'failed';
+      try {
+        if (onStart) onStart(item);
+        duck(true);
+        if (item.audio) { await playOne(item); result = 'audio'; }
+        else { await new Promise(r => setTimeout(r, 400)); result = 'text'; }
+      } catch (e) { console.log('[radio]', e.message); }
+      if (item.done) item.done(result);
       lastEnd = Date.now(); lastWho = w;
     }
     duck(false);
@@ -146,7 +150,7 @@ window.Radio = (() => {
       queue.push(item);
       pump();
     },
-    clear: () => { generation++; queue.length = 0; },
+    clear: () => { generation++; for (const item of queue.splice(0)) item.done?.('failed'); },
     onStart: (cb) => { onStart = cb; },
     playRaw: (b64) => playOne({ audio: b64, kind: 'atc' }),
     unlock: () => ac(),

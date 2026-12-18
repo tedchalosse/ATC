@@ -26,6 +26,7 @@ const { LiveRunwaySource } = require('./live-runway-source');
 const { observe } = require('./live-runway-infer');
 const weatherRadar=require('./weather-radar');
 const { Liaison } = require('./liaison');
+const { ClearanceAudio } = require('./clearance-audio');
 const { GsxRemote, bindPushback } = require('./gsx');
 
 const dataDir = () => app.getPath('userData');
@@ -76,7 +77,7 @@ function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.write
 
 let win = null;
 let pushStatus = '';
-let sim, engine, company, ctl, voice, liaison, gsx;
+let sim, engine, company, ctl, voice, liaison, gsx, clearanceAudio;
 const metar = new Metar();
 const liveRunwaySource = new LiveRunwaySource();
 const liveRunwayEvidence = new RunwayEvidence();
@@ -148,6 +149,7 @@ function onTx(m) {
   else { key = m.station; country = /^LF/.test(ctl.stationApt || (ctl.plan && ctl.plan.origin.icao) || '') ? 'fr' : ''; }
   const busy = (ctl.aircraft || []).length > 12;
   const msg = Object.assign({}, m);
+  const clearanceId = m.purpose === 'initial-clearance' ? clearanceAudio.begin() : null;
   // Revoir tous les messages à la sortie vocale : noms d'aéroports (IA, ATC et copilote)
   // sans modifier le texte OACI affiché à l'écran.
   const airportContext = [ctl.plan?.origin, ctl.plan?.dest, ctl.dep, ctl.arr].filter(Boolean);
@@ -173,7 +175,17 @@ function onTx(m) {
     }).catch(e => log('Radio IA : ' + e.message));
     return;
   }
-  voiceChain = voiceChain.then(() => p).then((buf) => send('tx', { msg, audio: buf ? buf.toString('base64') : null }));
+  voiceChain = voiceChain.then(() => p).then(buf => {
+    if (clearanceId && !clearanceAudio.deliver(clearanceId, buf ? 'audio' : 'text')) return;
+    if (clearanceId && (!win || win.isDestroyed())) {
+      clearanceAudio.finish(clearanceId, 'failed');
+      return;
+    }
+    send('tx', { msg, audio: buf ? buf.toString('base64') : null, clearanceId });
+  }).catch(e => {
+    if (clearanceId) clearanceAudio.finish(clearanceId, 'failed');
+    log('Radio : ' + e.message);
+  });
 }
 
 // ---------- plan SimBrief et aéroports ----------
@@ -308,6 +320,11 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false }
   });
   win.setMenuBarVisibility(false);
+  win.webContents.on('render-process-gone', () => clearanceAudio?.abortPending());
+  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) clearanceAudio?.abortPending();
+  });
+  win.on('closed', () => { clearanceAudio?.abortPending(); win = null; });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
 }
@@ -342,6 +359,11 @@ app.whenReady().then(async () => {
   for (const [icao, a] of Object.entries(schedule.BUNDLED.airports)) airports[icao] = { icao, name: a.name, lat: a.lat, lon: a.lon, alt: 0 };
   engine = new Engine({ sim, models, settings, airports, log, plans: (f, A, B) => plan.write(path.join(dataDir(), 'plans'), f.callsign, A, B) });
   ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true } });
+  clearanceAudio = new ClearanceAudio(ctl);
+  ipcMain.on('clearance-audio-end', (event, id, result) => {
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
+    if (clearanceAudio.finish(id, result)) log('[radio] Clairance départ : ' + ({audio:'fin audio',text:'texte affiché',failed:'lecture non confirmée'}[result]));
+  });
   ctl.on('tx', onTx);
   const mapFile = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-instructions.log');
   function sendMap(line) {
@@ -357,7 +379,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('map-resend', () => sendMap(ctl.currentMap()));
   sim.on('user', user => { if (settings.traffic && sim.connected) engine.protectGround(user); });
   ctl.on('hold', (h) => engine.hold(h.icao, h.ms));
-  liaison = new Liaison({ ctl, version: app.getVersion(), log });
+  liaison = new Liaison({ ctl, version: app.getVersion(), log, clearanceAudio });
   liaison.onChange = () => push();
   liaison.start();
   // GSX : le poste donné par le sol à l'arrivée est préparé dans GSX

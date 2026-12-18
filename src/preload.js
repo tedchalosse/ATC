@@ -24,5 +24,6 @@ contextBridge.exposeInMainWorld('api', {
   installUpdate: () => ipcRenderer.invoke('install-update'),
   onState: (cb) => ipcRenderer.on('state', (_e, s) => cb(s)),
   onTx: (cb) => ipcRenderer.on('tx', (_e, s) => cb(s)),
+  clearanceAudioEnd: (id, result) => ipcRenderer.send('clearance-audio-end', id, result),
   onUpdate: (cb) => ipcRenderer.on('update', (_e, s) => cb(s))
 });

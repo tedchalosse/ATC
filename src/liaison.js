@@ -9,8 +9,9 @@ const http = require('http');
 const PORT = 47820;
 
 class Liaison {
-  constructor({ ctl, version, log }) {
+  constructor({ ctl, version, log, clearanceAudio = null }) {
     this.ctl = ctl;
+    this.clearanceAudio = clearanceAudio;
     this.version = version;
     this.log = log || (() => {});
     this.lastSeen = 0;
@@ -61,6 +62,7 @@ class Liaison {
       depQnh: (ctl.weather('dep') || {}).qnh || null, arrQnh: (ctl.weather('arr') || {}).qnh || null,
       lastAtc: last ? { at: last.at, station: last.station, text: last.text } : null,
       arrAtis: this.arrAtis(),
+      initialClearanceAudio: this.clearanceAudio?.view() ?? null,
     };
   }
 

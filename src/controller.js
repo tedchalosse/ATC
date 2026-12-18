@@ -378,14 +378,14 @@ class Controller extends EventEmitter {
   me(intentText) { return P.callsign(this.plan.callsign, this.lang()); }
 
   // le contrôleur parle au pilote, et attend éventuellement un collationnement
-  say(stationRole, aptKey, parts, required, then) {
+  say(stationRole, aptKey, parts, required, then, meta) {
     const st = this.stationInfo(stationRole, aptKey, stationRole === 'center' && this.centerCur ? null : this.lastUser);
     const cs = P.callsign(this.plan.callsign, st.lang);
     const msg = P.join([cs, ','].concat(parts));
     this.station = stationRole; this.stationAptKey = aptKey;
     this.stationApt = st.apt || this.stationApt;
     this.expect = required ? { required, msg, then } : null;
-    return this.tx('atc', st, msg);
+    return this.tx('atc', st, msg, meta);
   }
   respond(fn) { this.later(this.delay, fn); }
 
@@ -627,7 +627,7 @@ class Controller extends EventEmitter {
     this.say('clearance', 'dep', [...info, fr ? `autorisé ${dest}` : `cleared to ${dest}`, ',', sid, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang), ',',
       ...(c ? [fr ? 'montée initiale' : 'climb', this.levelPart(c, lang), ','] : []), fr ? 'transpondeur' : 'squawk', P.squawk(this.squawk, lang)],
     [rwy, this.squawk], () => this.say('clearance', 'dep', [fr ? 'collationnement correct' : 'readback correct', gnd.freq ? ',' : '',
-      gnd.freq ? (fr ? 'rappelez prêt au repoussage sur' : 'call ready for pushback on') : '', gnd.freq ? P.freq(gnd.freq, lang) : '']) && this.handoff('ground', 'dep'));
+      gnd.freq ? (fr ? 'rappelez prêt au repoussage sur' : 'call ready for pushback on') : '', gnd.freq ? P.freq(gnd.freq, lang) : '']) && this.handoff('ground', 'dep'), { purpose: 'initial-clearance' });
   }
 
   givePushback(requested = true) {

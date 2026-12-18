@@ -154,11 +154,14 @@ function bubble(m) {
   if (atBottom || m.kind === 'me' || m.kind === 'atc') chat.scrollTop = chat.scrollHeight;
   return d;
 }
-window.api.onTx(({ msg, audio }) => {
+window.api.onTx(({ msg, audio, clearanceId }) => {
   // la bulle apparaît quand le message commence à passer (on l'inscrit avant de lancer la lecture)
   const slot = { msg, el: null };
 
-  Radio.play({ slot, audio, kind: msg.kind, from: msg.from, done: () => slot.el && slot.el.classList.remove('playing') });
+  Radio.play({ slot, audio, kind: msg.kind, from: msg.from, done: (result) => {
+    slot.el?.classList.remove('playing');
+    if (clearanceId) window.api.clearanceAudioEnd(clearanceId, slot.el ? result : 'failed');
+  } });
 });
 Radio.onStart(item => {
   const p = item.slot;
