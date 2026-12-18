@@ -272,12 +272,13 @@ const OFP = {
     c.tick(short, [onRwy]);
     assert(/remettez les gaz/.test(last().text), last().text);
     assert.strictEqual(c.phase, 'approach');
-    // Nouvelle présentation à l’approche et clairance ILS après la remise de gaz.
-    t += 120000; c.tick(app, []);
+    // Confirmer la remontée et quitter l'axe avant de rejouer l'approche.
+    t += 120000; c.tick({...app,...geo.dest(a.threshold,a.hdg,2),hdg:a.hdg}, []);
     assert.equal(c.station,'approach');
     c.pilotSays(c.checkinText(), 'checkin'); await flush();
-    c.pilotSays(c.readbackText(), 'readback'); await flush();
-    t += 5000; c.tick(app, []);
+    assert(/attendez une nouvelle approche/.test(last().text),last().text);
+    t += 5000; c.tick({...app,hdg:a.hdg}, []);
+    t += 5000; c.tick({...app,hdg:a.hdg}, []);
     assert(/autorisé approche ILS piste 31R/.test(last().text), last().text);
     c.pilotSays(c.readbackText(), 'readback'); await flush();
     t += 5000; c.tick(app, []);
