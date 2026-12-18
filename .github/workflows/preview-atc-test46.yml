@@ -3,13 +3,14 @@
 name: Vérifier ATC trafic, radio et approches Test.46
 on:
   push:
-    branches: ['preview-trafic-radio-approches-0.1.0-test.46']
+    branches: ['preview-trafic-radio-reprise-0.1.0-test.46']
 permissions:
   contents: read
 jobs:
   test:
-    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-trafic-radio-approches-0.1.0-test.46'
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-trafic-radio-reprise-0.1.0-test.46'
     runs-on: windows-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,6 +27,7 @@ jobs:
         timeout-minutes: 2
         run: npx --no-install electron test/volume.cjs
       - name: Fabriquer l'installateur
+        timeout-minutes: 7
         run: npm run dist
       - name: Vérifier la copie du fond local par l’installateur
         timeout-minutes: 3
