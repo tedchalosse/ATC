@@ -1,0 +1,59 @@
+# Préversion limitée au canal Test.
+name: Publier ATC Descente multi-aéroports Test.39
+on:
+  push:
+    branches: ['publication-descente-coverage-0.1.0-test.39']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publication-descente-coverage-0.1.0-test.39'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier la préversion Descente sur cette branche
+        if: github.ref == 'refs/heads/publication-descente-coverage-0.1.0-test.39'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '5fc35d2c80efe448d002a18f404d8b87f1282b68'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/publish-descente-coverage-test39.yml'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.39'
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Vérifier la bascule Radio dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Vérifier le volume dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/volume.cjs
+      - name: Fabriquer l'installateur
+        run: npm run dist
+      - name: Publier la release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          V=$(node -p "require('./package.json').version")
+          test "$V" = "0.1.0-test.39"
+          cat > notes.md <<'NOTES'
+          - Premier niveau de descente sans demande pilote si la route est exploitable.
+          - Profil ILS Z 32R ajouté à Toulouse. Les pistes sans profil n'obtiennent pas de niveau de finale inventé.
+          - Journal : origine des paliers de descente et raison d'un maintien.
+          - Vérifié sous Windows, à valider en vol dans MSFS.
+          NOTES
+          if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          tr -d '\r' < dist/test.yml | grep -Fx "version: $V"
+          grep -F "path: ATC-Setup-0.1.0-test.39.exe" dist/test.yml
+          gh release create "v$V" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "ATC $V (test)" --notes-file notes.md \
+            "dist/ATC-Setup-0.1.0-test.39.exe" "dist/ATC-Setup-0.1.0-test.39.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --draft=false --prerelease --latest=false
