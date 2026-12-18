@@ -471,10 +471,26 @@ class Controller extends EventEmitter {
     const msg = P.join([cs, ','].concat(parts));
     this.station = stationRole; this.stationAptKey = aptKey;
     this.stationApt = st.apt || this.stationApt;
-    this.expect = required ? { required, msg, then } : null;
+    this.expect = required ? { required, msg, then, station:st, initialClimb:['initial-clearance','initial-clearance-correction'].includes(meta?.purpose) ? this.initialAlt : null } : null;
     return this.tx('atc', st, msg, meta);
   }
   respond(fn) { this.later(this.delay, fn); }
+
+  repeatInstruction() {
+    const requestedOn = this.current(this.lastUser);
+    const sameChannel = (a,b) => a && a.role === b.role && a.name === b.name && a.freq === b.freq;
+    return this.respond(() => {
+      const current = this.current(this.lastUser);
+      if (!sameChannel(requestedOn,current)) return;
+      const pending = this.expect && sameChannel(this.expect.station,current) ? this.expect.msg : null;
+      const last = this.lastToUser;
+      const message = pending || (sameChannel(last && { role:last.role,name:last.station,freq:last.freq },current) && !last.noRepeat ? last : null);
+      const reply = message || P.join([P.callsign(this.plan.callsign,current.lang), ',',
+        current.lang === 'fr' ? 'aucune instruction précédente sur cette fréquence' : 'no previous instruction on this frequency']);
+      // Rejoue l'audio, sans renvoyer les métadonnées de la clairance au copilote.
+      this.tx('atc',current,reply,{noRepeat:!message});
+    });
+  }
 
   // ---------- ce que dit le pilote ----------
   // text : ce qu'il a dit/écrit ; fromButton : message tout prêt (intention connue)
@@ -573,7 +589,7 @@ class Controller extends EventEmitter {
   handle(p) {
     const fr = this.lang() === 'fr';
     if (p.intent === 'none') return;
-    if (p.intent === 'sayagain') { if (this.lastToUser) this.respond(() => this.tx('atc', this.current(this.lastUser), this.lastToUser)); return; }
+    if (p.intent === 'sayagain') return this.repeatInstruction();
     if (p.intent === 'confirmlevel') {
       const ft = this.clearedFt, fl = this.clearedLevel;
       return this.respond(() => this.tx('atc', this.current(this.lastUser), P.join([
@@ -598,8 +614,8 @@ class Controller extends EventEmitter {
       const side = readbackRunway?.slice(2);
       const variants = { L: ['l','left','gauche'], R: ['r','right','droite'], C: ['c','center','centre'] };
       const wrongSide = side && !variants[side].some(s => compact.includes(readbackRunway.slice(0,2)+s));
-      if (wrongSid || wrongSide || (approachRunway && (!compact.includes('ils') || !compact.includes(approachRunway.slice(0,2)))) || !pilot.readbackOk(p, e.required)) {
-        this.respond(() => this.say(this.station, this.stationAptKey || 'dep', [fr ? 'négatif, je répète :' : 'negative, I say again:', { text: e.msg.text.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, ''), say: e.msg.say.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, '') }], e.required, e.then));
+      if (wrongSid || wrongSide || (approachRunway && (!compact.includes('ils') || !compact.includes(approachRunway.slice(0,2)))) || !pilot.readbackOk(p, e.required) || !pilot.initialClimbReadbackOk(p,e.initialClimb)) {
+        this.respond(() => this.say(this.station, this.stationAptKey || 'dep', [fr ? 'négatif, je répète :' : 'negative, I say again:', { text: e.msg.text.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, ''), say: e.msg.say.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, '') }], e.required, e.then, e.initialClimb ? {purpose:'initial-clearance-correction'} : null));
         return;
       }
       this.expect = null;
