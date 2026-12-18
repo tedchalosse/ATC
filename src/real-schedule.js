@@ -102,7 +102,7 @@ function flightsForSim(lat, real, simTime, ownCallsign, active = new Set()) {
     if (!key || key===mine || unique.has(key)) continue;
     if (!f.lat && (f.dep > simTime + 12 * 3600000 ||
         f.arr < simTime - (active.has(f.id) ? 3 * 3600000 : STAY_AFTER))) continue;
-    unique.set(key, f);
+    unique.set(key, !f.lat && !f.source ? {...f,source:'schedule'} : f);
   }
   return [...unique.values()].sort((a,b)=>Number(!!b.lat)-Number(!!a.lat) ||
     Number(active.has(b.id))-Number(active.has(a.id)) || a.dep-b.dep);

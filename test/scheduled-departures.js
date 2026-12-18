@@ -26,6 +26,8 @@ const eng=new Engine({sim,models,airports:{LFPG:cdg,LFLL:apt},settings:{density:
   const scheduled=importCsv('callsign,origin,destination,departure_utc,arrival_utc,aircraft_type\nAFR1534,LFPG,LFLL,2026-12-18T21:54:00Z,2026-12-18T23:00:00Z,A320');
   assert.equal(scheduled[0].source,'schedule');
   assert.deepEqual(flightsForSim([],scheduled,t,' AF1534 '),[]);
+  const oldImport={...scheduled[0],source:undefined};
+  assert.equal(flightsForSim([],[oldImport],t,'')[0].source,'schedule','horaires déjà importés compatibles');
   const early={...flight,id:'early',dep:t-50*M,arr:t-1};
   assert.equal(flightsForSim([],[early,flight],t,'')[0].id,'real1');
   assert.equal(flightsForSim([],[early,flight],t,'',new Set(['early']))[0].id,'early');
