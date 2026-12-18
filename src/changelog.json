@@ -1,4 +1,5 @@
 [
+  {"version":"0.1.0-test.40","date":"2026-12-18","added":["Choix manuel des pistes de départ et d’arrivée dans Radio → Votre vol, avec composantes du vent et retour Auto. Le mode existant reste le réglage par défaut."],"fixed":[],"removed":[]},
   {"version":"0.1.0-test.38","date":"2026-12-18","added":["Le mode copilote accuse réception de l’approche et de la piste prévues annoncées par le contrôle en route. Cette réponse radio ne vaut pas autorisation d’intercepter l’ILS."],"fixed":[],"removed":[]},
   {"version":"0.1.0-test.37","date":"2026-12-18","added":[],"fixed":["La liaison Copilote confirme la fin réelle de la lecture de la clairance de départ, ou l’affichage du texte sans voix, afin que le Fenix attende avant de changer QNH et altitude."],"removed":[]},
   {"version":"0.1.0-test.36","date":"2026-12-18","added":["La montée initiale suit les niveaux publiés pour les départs documentés à Paris-CDG, Bordeaux et Manchester. En dehors de ces cas, l’ATC affiche une source de secours, sans prendre les contraintes aux points pour une clairance."],"fixed":[],"removed":[]},

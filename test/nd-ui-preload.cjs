@@ -1,6 +1,7 @@
 'use strict';
 const {contextBridge} = require('electron');
 let stateListener;
+let runwayState;
 const photo = process.argv.find(arg=>arg.startsWith('--lat-test-photo='))?.split('=')[1];
 const state = connected => ({
   sim: {connected, user: connected ? {lat:44.82, lon:-0.72, hdg:90, magHdg:89, alt:3200, ialt:3200, simTime:Date.now()} : null},
@@ -22,6 +23,21 @@ contextBridge.exposeInMainWorld('api',{
     s.settings.followRealRunways = true;
     s.atc.liveRunway = {dep:{source:'observed',runway:'23L',count:3,locked:false},arr:{source:'default',locked:false}};
     stateListener(s);
+  },
+  testRunwayChoices:()=>{
+    runwayState = state(true);
+    runwayState.atc.plan = {callsign:'LAT5345',origin:{icao:'LFBD'},dest:{icao:'LFBO'},steps:[]};
+    runwayState.atc.runwayChoices = {
+      dep:{icao:'LFBD',flight:'flight',active:'23',ends:[{name:'23',m:3200,face:12,cross:2},{name:'05',m:3200,face:-12,cross:2}],wind:{dir:220,kt:12,source:'metar'}},
+      arr:{icao:'LFBO',flight:'flight',active:'32R',ends:[{name:'32R',m:3500,face:3,cross:8}],wind:null,locked:true}
+    };
+    stateListener(runwayState);
+  },
+  setRunwayChoice:async (role,flight,choice)=>{
+    if (role !== 'dep' || flight !== 'flight') return {ok:false,error:'Wrong arguments'};
+    runwayState.atc.runwayChoices.dep.manual = choice;
+    stateListener(runwayState);
+    return {ok:true};
   },
   testPhase:(phase,gs,onGround=true)=>{
     const s = state(true);

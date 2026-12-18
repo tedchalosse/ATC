@@ -149,5 +149,26 @@ app.whenReady().then(async () => {
   console.log('Electron : fond commun et navigation sans défilement sur Trafic, Radar et Réglages');
   console.log('Electron : Radio sans défilement à quatre tailles de fenêtre, avec historique et bandeau de mise à jour');
   console.log('Electron : fond commun à Radio et Radar, radar connecté, trafic masqué, déconnexion et carte de roulage OK');
+  const runway = await win.webContents.executeJavaScript(`(async () => {
+    document.querySelector('[data-tab="radio"]').click();
+    window.api.testRunwayChoices();
+    const section = document.getElementById('runwayChoices');
+    section.closest('details').open = true;
+    const select = document.getElementById('runwayDep');
+    const before = [...select.options].map(o=>o.textContent);
+    select.value = '05';
+    select.dispatchEvent(new Event('change'));
+    await new Promise(r=>setTimeout(r,60));
+    return {before, visible:!section.hidden, value:select.value,
+      arrivalLocked:document.getElementById('runwayArr').disabled,
+      status:document.getElementById('runwayChoiceResult').textContent};
+  })()`);
+  assert.equal(runway.before[0],'Auto · 23');
+  assert.match(runway.before[2],/05.*12 kt de dos.*2 kt de travers/);
+  assert.equal(runway.visible,true);
+  assert.equal(runway.value,'05');
+  assert.equal(runway.arrivalLocked,true);
+  assert.match(runway.status,/Piste 05 sélectionnée/);
+  console.log('Electron : choix de piste, vent et retour du contrôle validés');
   app.exit(0);
 }).catch(err=>{console.error(err); app.exit(1);});

@@ -79,6 +79,20 @@
           <div class="card pad stack radio-tool-panel">
             <div id="planBox" class="small">Aucun plan chargé.</div>
             <div class="inline"><button type="button" class="btn navy" id="loadPlan">Charger le plan SimBrief</button><button type="button" class="btn ghost" id="resync" title="Recaler le contrôle sur la position réelle de l’avion">Recaler</button><button type="button" class="btn ghost" id="cancelFlight" title="Annuler le vol en cours : le contrôle s’arrête et le plan est retiré">Annuler le vol</button></div>
+            <div id="runwayChoices" hidden>
+              <div class="small"><b>Choisir les pistes de ce vol</b></div>
+              <div class="stack">
+                <label for="runwayDep" id="runwayLabelDep">Piste de départ</label>
+                <select id="runwayDep" style="width:100%"></select>
+                <div class="small" id="runwayWindDep"></div>
+              </div>
+              <div class="stack">
+                <label for="runwayArr" id="runwayLabelArr">Piste d’arrivée</label>
+                <select id="runwayArr" style="width:100%"></select>
+                <div class="small" id="runwayWindArr"></div>
+              </div>
+              <div class="small" id="runwayChoiceResult" role="status"></div>
+            </div>
             <div id="sidPanel" hidden>
               <div class="small" id="sidInfo"></div>
               <div class="inline"><input id="sidInput" aria-label="SID de la piste affichée" maxlength="9" placeholder="SID (FMS)" style="width:105px;text-transform:uppercase"><button class="btn navy" id="sidSet" type="button">Valider</button><button type="button" class="btn ghost" id="sidReset">Auto</button></div>

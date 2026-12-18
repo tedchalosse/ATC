@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('api', {
   airportMap: icao => ipcRenderer.invoke('airport-map', icao),
   loadPlan: () => ipcRenderer.invoke('load-plan'),
   resendMap: () => ipcRenderer.invoke('map-resend'),
+  setRunwayChoice: (role, flight, choice) => ipcRenderer.invoke('runway-choice', role, flight, choice),
   setSid: (id, rwy) => ipcRenderer.invoke('departure-sid', id, rwy),
   say: (text, intent, byVoice) => ipcRenderer.invoke('say', text, intent, !!byVoice),
   listen: (wav) => ipcRenderer.invoke('listen', wav),

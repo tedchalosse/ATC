@@ -80,7 +80,7 @@ class Controller extends EventEmitter {
 
   reset() {
     for (const t of this.timers || []) clearTimeout(t); // réponses en attente du vol précédent : annulées
-    this.manualSid = null; this.clearanceDeparture = null; this.clearancePlan = null; this.plan = null; this.descentProfile = null; this.dep = null; this.arr = null;
+    this.manualSid = null; this.manualRunways = {}; this.clearanceDeparture = null; this.clearancePlan = null; this.plan = null; this.descentProfile = null; this.dep = null; this.arr = null;
     this.centerCur = null; this.centerChannel = null; this.centerAt = 0;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
     clearTimeout(this.copilotTimer);
@@ -217,6 +217,68 @@ class Controller extends EventEmitter {
     const end = eligibleRunway(apt, obs, wind, closed);
     return end ? { end, obs } : null;
   }
+  runwayChoiceFlight() {
+    const p = this.plan;
+    return p ? JSON.stringify([p.callsign, p.origin.icao, p.dest.icao, p.generatedAt || null]) : null;
+  }
+
+  runwayChoiceLocked(role) {
+    if (role === 'dep') return !!this.clearanceDeparture || !this.phaseIs('gate');
+    return !!(this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway || this.flags.trackerArrival ||
+      this.flags.ilsPending || this.flags.ilsReady) ||
+      !this.phaseIs('gate','cleared','push','taxi','holding','takeoff','departure','climb','cruise','descent');
+  }
+
+  openRunwayEnds(role) {
+    const all = RW.ends(this.aptFor(role)?.runways);
+    const closed = RW.closedSet(this.settings.closed, all);
+    return all.filter(end => !closed.has(end.name));
+  }
+
+  manualRunway(role) {
+    const selected = this.manualRunways[role];
+    if (!selected) return null;
+    const valid = this.aptFor(role)?.icao === selected.icao &&
+      this.openRunwayEnds(role).find(end => end.name === selected.name);
+    if (!valid) delete this.manualRunways[role];
+    return valid || null;
+  }
+
+  runwayChoices() {
+    const flight = this.runwayChoiceFlight();
+    if (!flight) return null;
+    return Object.fromEntries(['dep', 'arr'].map(role => {
+      const apt = this.aptFor(role), wx = this.weather(role), wind = wx?.wind;
+      const speed = Number.isFinite(wind?.kt) && wind.kt >= 0 ? wind.kt : null;
+      const dir = !wind?.vrb && Number.isFinite(wind?.dir) ? wind.dir : null;
+      const ends = this.openRunwayEnds(role);
+      return [role, { flight, icao: apt?.icao, locked: this.runwayChoiceLocked(role),
+        active: (role === 'dep' ? this.depRwy : this.arrRwy)?.name || null,
+        manual: this.manualRunway(role)?.name || null,
+        wind: speed == null ? null : { kt: speed, dir, gust: wind.gust || null, source: wx.source },
+        ends: ends.map(end => ({ name: end.name, m: Math.round(end.lengthM),
+          face: speed === 0 ? 0 : dir == null || speed == null ? null : Math.round(RW.headwind(end, wind)),
+          cross: speed === 0 ? 0 : dir == null || speed == null ? null :
+            Math.round(Math.abs(speed * Math.sin((dir - end.hdg) * Math.PI / 180))) })) }];
+    }));
+  }
+
+  setRunwayChoice(role, flight, choice) {
+    if (!['dep','arr'].includes(role) || !this.plan || flight !== this.runwayChoiceFlight())
+      return { ok:false, error:'Le vol a changé. Vérifie le plan chargé.' };
+    if (this.runwayChoiceLocked(role))
+      return { ok:false, error:'Le choix manuel est verrouillé à cette phase du vol.' };
+    const apt = this.aptFor(role);
+    const ends = this.openRunwayEnds(role);
+    if (!apt || !ends.length || typeof choice !== 'string' || (choice && !ends.some(end => end.name === choice)))
+      return { ok:false, error:'Cette piste est indisponible ou fermée.' };
+    if (choice) this.manualRunways[role] = { icao: apt.icao, name: choice };
+    else delete this.manualRunways[role];
+    this.runways();
+    if (role === 'dep' && this.manualSid?.rwy !== this.depRwy?.name) this.manualSid = null;
+    return { ok:true };
+  }
+
   explainObservedRunways() {
     if (!this.settings.followRealRunways) return null;
     return Object.fromEntries(['dep', 'arr'].map(role => {
@@ -225,6 +287,7 @@ class Controller extends EventEmitter {
         : !!(this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway);
       const selected = (role === 'dep' ? this.depRwy : this.arrRwy)?.name;
       const recent = used && this.now() - used.at <= 4 * 60 * 1000;
+      if (this.manualRunways[role]?.name === selected && selected) return [role, { source: 'manual', runway: selected, locked }];
       return [role, used?.runway === selected && (recent || locked)
         ? { source: 'observed', runway: used.runway, count: used.count, at: used.at, locked }
         : { source: 'default', locked }];
@@ -239,8 +302,9 @@ class Controller extends EventEmitter {
         (this.depRwy?.name === cleared ? this.depRwy : null);
     } else if (this.dep && this.dep.runways && (!this.depRwy || this.phaseIs('gate', 'cleared', 'push'))) {
       const w = this.weather('dep'), wind = w?.wind?.dir != null ? w.wind : null;
-      const observed = this.observedRunway(this.dep, 'dep', wind, closed);
-      this.depRwy = observed?.end || maxRunway(this.plan, this.dep, 'dep', wind, closed) ||
+      const manual = this.manualRunway('dep');
+      const observed = !manual && this.observedRunway(this.dep, 'dep', wind, closed);
+      this.depRwy = manual || observed?.end || maxRunway(this.plan, this.dep, 'dep', wind, closed) ||
         RW.chooseFor('dep', this.dep, wind, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
       this.observedSelection.dep = observed?.obs || null;
     }
@@ -249,12 +313,14 @@ class Controller extends EventEmitter {
       const wind = Number.isFinite(w?.wind?.dir) && Number.isFinite(w?.wind?.kt) ? w.wind : null;
       const all = RW.ends(this.arr.runways);
       const shut = RW.closedSet(closed, all);
-      const observed = this.observedRunway(this.arr, 'arr', wind, closed);
-      const candidate = observed?.end || maxRunway(this.plan, this.arr, 'arr', wind, closed) ||
+      const manual = this.manualRunway('arr');
+      const observed = !manual && this.observedRunway(this.arr, 'arr', wind, closed);
+      const candidate = manual || observed?.end || maxRunway(this.plan, this.arr, 'arr', wind, closed) ||
         RW.chooseFor('arr', this.arr, wind, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime });
       const wasLocked = this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway;
-      this.arrRwy = this.stableArrivalRunway(all, shut, candidate, wind);
-      if (observed && this.arrRwy?.name === observed.end.name) this.observedSelection.arr = observed.obs;
+      this.arrRwy = manual || this.stableArrivalRunway(all, shut, candidate, wind);
+      if (manual) this.observedSelection.arr = null;
+      else if (observed && this.arrRwy?.name === observed.end.name) this.observedSelection.arr = observed.obs;
       else if (!wasLocked || wasLocked !== this.arrRwy?.name) this.observedSelection.arr = null;
     }
   }
@@ -1358,6 +1424,7 @@ class Controller extends EventEmitter {
       depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel, clearedFt: this.clearedFt, stepOffer: this.stepOffer(),
       taxi: this.taxiRoute && this.phaseIs('taxi', 'holding', 'push', 'landed', 'parking') ? this.taxiRoute : null,
       stepIdx: this.stepIdx, expect: !!this.expect, copilotMode: !!this.settings.copilotMode, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),
+      runwayChoices: this.runwayChoices(),
       closed: [...RW.closedSet(this.settings.closed, RW.ends([].concat((this.dep && this.dep.runways) || [], (this.arr && this.arr.runways) || [])))]
     };
   }

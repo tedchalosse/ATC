@@ -239,6 +239,69 @@ async function learnDone(p) {
 
 // ---------- affichage ----------
 let sidKey = '';
+let runwayChoiceFlight = null;
+let runwaySaving = false;
+function runwayChoiceText(end) {
+  const component = end.face == null ? '' : end.face === 0 && end.cross === 0 ? ' · calme' :
+    (end.face ? ' · ' + Math.abs(end.face) + ' kt de ' + (end.face < 0 ? 'dos' : 'face') : '') +
+    (end.cross ? ' · ' + end.cross + ' kt de travers' : '');
+  return end.name + ' · ' + end.m + ' m' + component;
+}
+function renderRunwayChoices(choices) {
+  const flight = choices?.dep?.flight || null;
+  const newFlight = flight !== runwayChoiceFlight;
+  if (newFlight) {
+    runwayChoiceFlight = flight;
+    $('runwayChoiceResult').textContent = '';
+  }
+  $('runwayChoices').hidden = !flight;
+  for (const [role, suffix, title] of [['dep','Dep','Piste de départ'],['arr','Arr','Piste d’arrivée']]) {
+    const row = choices?.[role];
+    const select = $('runway' + suffix);
+    if (!row) continue;
+    $('runwayLabel' + suffix).textContent = title + (row.icao ? ' · ' + row.icao : '');
+    const opts = [['', 'Auto' + (!row.manual && row.active ? ' · ' + row.active : '')],
+      ...row.ends.map(e => [e.name, runwayChoiceText(e)])];
+    const optionsKey = JSON.stringify(opts);
+    if (newFlight || (optionsKey !== select.dataset.options && (document.activeElement !== select ||
+        !select.options.length || select.disabled))) {
+      select.replaceChildren(...opts.map(([value, label]) => new Option(label, value)));
+      select.dataset.options = optionsKey;
+    }
+    if (!runwaySaving && select.value !== (row.manual || '')) select.value = row.manual || '';
+    select.disabled = runwaySaving || row.locked || !row.ends.length;
+    const w = row.wind;
+    const dir = w?.dir == null ? 'variable' : String(Math.round(w.dir)).padStart(3, '0') + '°';
+    const wind = !w ? 'Vent indisponible' : w.kt === 0 ? 'Vent calme' :
+      'Vent ' + dir + ' / ' + Math.round(w.kt) + ' kt' + (w.gust ? ' (rafales ' + w.gust + ' kt)' : '');
+    const source = w?.source === 'simu' ? ' · MSFS' : w?.source === 'metar' ? ' · METAR' : '';
+    $('runwayWind' + suffix).textContent = wind + source +
+      (!row.icao ? ' · Aéroport en cours de chargement' : !row.ends.length ? ' · Aucune piste disponible' : '') +
+      (row.locked ? ' · Choix verrouillé' + (row.active ? ' : ' + row.active : '') : '');
+  }
+}
+async function submitRunwayChoice(role, select) {
+  const flight = runwayChoiceFlight;
+  const choice = select.value;
+  if (!flight || runwaySaving) return;
+  runwaySaving = true;
+  try {
+    const r = await window.api.setRunwayChoice(role, flight, choice);
+    if (flight === runwayChoiceFlight) $('runwayChoiceResult').textContent = r.ok
+      ? (choice ? 'Piste ' + choice + ' sélectionnée pour ce vol.' : 'Choix automatique rétabli.')
+      : r.error;
+  } catch {
+    if (flight === runwayChoiceFlight) $('runwayChoiceResult').textContent = 'Impossible de modifier la piste.';
+  } finally {
+    runwaySaving = false;
+    renderRunwayChoices(S?.atc?.runwayChoices);
+  }
+}
+for (const [role, suffix] of [['dep','Dep'],['arr','Arr']]) {
+  const select = $('runway' + suffix);
+  select.addEventListener('change', () => submitRunwayChoice(role, select));
+  select.addEventListener('blur', () => renderRunwayChoices(S?.atc?.runwayChoices));
+}
 async function submitSid(reset) {
   const value = reset ? '' : $('sidInput').value.trim().toUpperCase();
   if (!reset && !value) { $('sidResult').textContent = 'Saisissez la SID ou choisissez Auto.'; return; }
@@ -279,6 +342,7 @@ function render(s) {
   $('atisArr').textContent = p ? 'Arrivée ' + p.dest.icao : 'Arrivée';
   $('planBox').innerHTML = p ? `<b>${esc(p.callsign)}</b> · ${esc(p.origin.icao)} → ${esc(p.dest.icao)}<br>${p.sid ? 'SID ' + esc(p.sid) + ' · ' : ''}${p.star ? 'STAR ' + esc(p.star) + ' · ' : ''}croisière FL${esc(p.initialFl)}` : 'Aucun plan chargé.';
 
+  renderRunwayChoices(a.runwayChoices);
   const dep = a.departureInfo || {};
   const key = [p?.callsign,p?.origin.icao,p?.dest.icao,dep.rwy].join('/');
   if (key !== sidKey) { sidKey = key; $('sidInput').value = ''; $('sidResult').textContent = ''; }
@@ -315,7 +379,7 @@ function render(s) {
   const runwayInfo = $('liveRunwayInfo');
   runwayInfo.hidden = !a.liveRunway;
   if (a.liveRunway) {
-    const explain = (r) => r?.source === 'observed'
+    const explain = (r) => r?.source === 'manual' ? r.runway + ' (choix manuel)' : r?.source === 'observed'
       ? r.runway + ' estimée (ADS-B, ' + r.count + ' observations distinctes)' + (r.locked ? ' · conservée' : '')
       : 'choix habituel' + (r?.locked ? ' · conservé' : '');
     runwayInfo.textContent = 'Départ : ' + explain(a.liveRunway.dep) + ' · Arrivée : ' + explain(a.liveRunway.arr) +

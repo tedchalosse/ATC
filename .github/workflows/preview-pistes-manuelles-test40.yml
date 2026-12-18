@@ -1,0 +1,46 @@
+# Version de test : fabrique l'installateur SANS rien publier (personne ne la reçoit en mise à jour).
+# Se lance quand on pousse une branche « test-… ». L'installateur est dans les fichiers du lancement (onglet Actions).
+name: Vérifier ATC Choix manuel des pistes Test.40
+on:
+  push:
+    branches: ['preview-pistes-manuelles-0.1.0-test.40']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-pistes-manuelles-0.1.0-test.40'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Vérifier Radio et Radar dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Fabriquer l'installateur
+        run: npm run dist
+      - name: Vérifier la copie du fond local par l’installateur
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          node -e "require('fs').writeFileSync('dist/Fond-Radio.jpg',Buffer.from(require('./test/fond-radio-fixture.cjs'),'base64'))"
+          $installer = @(Get-ChildItem 'dist/ATC-Setup-*.exe')
+          if ($installer.Count -ne 1) { throw 'Installateur absent ou non unique' }
+          $location = Join-Path $env:RUNNER_TEMP 'atc-radio-check'
+          $proc = Start-Process -FilePath $installer[0].FullName -ArgumentList @('/S', "/D=$location") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installation test : $($proc.ExitCode)" }
+          $installedPhoto = Join-Path $location 'resources/Fond-Radio.jpg'
+          if (!(Test-Path -LiteralPath $installedPhoto)) { throw 'Fond de radio non installé' }
+          if ((Get-FileHash $installedPhoto).Hash -ne (Get-FileHash 'dist/Fond-Radio.jpg').Hash) { throw 'Fond de radio différent de la source' }
+          Remove-Item -LiteralPath 'dist/Fond-Radio.jpg'
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Pistes-0.1.0-test.40
+          path: dist/ATC-Setup-*.exe
+          retention-days: 30

@@ -407,6 +407,12 @@ app.whenReady().then(async () => {
     return ctl.taxiNets.get(icao)?.mapGeometry() || null;
   });
   ipcMain.handle('load-plan', () => loadPlan());
+  ipcMain.handle('runway-choice', (_e, role, flight, choice) => {
+    const r = ctl.setRunwayChoice(role, flight, choice);
+    if (r.ok) log('Piste ' + (role === 'dep' ? 'départ' : 'arrivée') + ' : ' + (choice || 'automatique'));
+    push();
+    return r;
+  });
   ipcMain.handle('departure-sid', (_e, id, rwy) => { const ok = ctl.setDepartureSid(id, rwy); push(); return ok; });
   ipcMain.handle('say', (_e, text, intent, byVoice) => { const r = ctl.pilotSays(String(text || '').slice(0, 300), intent || null, !!byVoice); push(); return r; });
   ipcMain.handle('listen', async (_e, wav) => {
