@@ -11,6 +11,40 @@ const distance = (a, b) => Math.hypot(...offset(a, b));
 const fmtAlt = ft => ft >= 10000 ? 'FL' + String(Math.round(ft / 100)).padStart(3, '0') : Math.round(ft) + ' ft';
 const clampZoom = zoom => Math.max(0.15, Math.min(2500, zoom));
 
+
+let selectedTraffic = null, trafficHits = [];
+const trafficKey = a => Number.isInteger(a?.objectId)
+  ? 'id:' + a.objectId : [a?.callsign, a?.source || (a?.isLat ? 'lat' : 'scheduled')].join(':');
+const isTrackedTraffic = (a, now) => validPos(a) && typeof a.callsign === 'string' && a.callsign.length > 0 &&
+  (!Number.isFinite(a.seenAt ?? a.at) || Math.abs(now - (a.seenAt ?? a.at)) <= 12000);
+const trafficNumber = new Intl.NumberFormat('fr-FR');
+function relativeTraffic(user, aircraft) {
+  const rad = Math.PI / 180;
+  const u = user.lat * rad, a = aircraft.lat * rad, dLon = wrapLon(aircraft.lon - user.lon) * rad;
+  const h = Math.sin((a - u) / 2) ** 2 + Math.cos(a) * Math.cos(u) * Math.sin(dLon / 2) ** 2;
+  const nm = 3440.065 * 2 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, h))));
+  const flyHeading = user.hdg;
+  const bearing = Math.atan2(Math.sin(dLon) * Math.cos(a), Math.cos(u) * Math.sin(a) -
+    Math.sin(u) * Math.cos(a) * Math.cos(dLon)) / rad;
+  const relative = ((bearing - flyHeading) % 360 + 360) % 360;
+  const direction = nm < 0.1 ? 'tout près' : Number.isFinite(flyHeading) ?
+    ['droit devant','devant à droite','à droite','derrière à droite','droit derrière','derrière à gauche','à gauche','devant à gauche'][Math.round(relative / 45) % 8] : 'direction indisponible';
+  const delta = Number.isFinite(user.alt) && Number.isFinite(aircraft.alt) ?
+    Math.round((aircraft.alt - user.alt) / 100) * 100 : null;
+  const altitude = delta === null ? 'écart d’altitude indisponible' : delta === 0 ? 'à la même altitude'
+    : (delta > 0 ? '+' : '−') + trafficNumber.format(Math.abs(delta)) + ' ft';
+  return direction + ' · ' + (nm < 1 ? '< 1' : trafficNumber.format(Math.round(nm))) + ' NM · ' + altitude;
+}
+function updateTrafficSelection(user, contacts) {
+  const a = user && contacts.find(a => trafficKey(a) === selectedTraffic);
+  const panel = $('gTrafficSelection');
+  if (!a) { selectedTraffic = null; panel.hidden = true; return; }
+  const status = a.callsign + ' · ' + relativeTraffic(user, a);
+  const label = $('gTrafficSelectionText');
+  if (label.textContent !== status) label.textContent = status;
+  panel.hidden = false;
+}
+
 function mapAirports() {
   const { airports = {}, planApts = {} } = S;
   const planned = planApts || {};
@@ -172,7 +206,14 @@ function drawGround(mini = false) {
     const status = [apt?.icao, taxi?.to, hint].filter(Boolean).join(' · ');
     const el = $('miniTaxiStatus');
     if (el.textContent !== status) { el.textContent = status; el.title = status; }
-  } else updateMapHeader(user, apt, surface, layer, showRoute, taxi, hasCenter);
+  }
+  const now = Date.now();
+  const tracked = !mini && S.sim.connected && user ? (S.aircraft || []).filter(a=>isTrackedTraffic(a,now)) : [];
+  if (!mini) {
+    trafficHits = [];
+    updateMapHeader(user, apt, surface, layer, showRoute, taxi, hasCenter);
+    updateTrafficSelection(user, tracked);
+  }
   if (!hasCenter) return;
 
   const ppn = view.zoom;
@@ -304,13 +345,19 @@ function drawGround(mini = false) {
     if (s.name) label(s.name, s.x + 5, s.y - 10, '#C1D8E3', '#203744', '11px Consolas');
   }
 
-  for (const a of S.aircraft || []) {
+  for (const a of mini ? S.aircraft || [] : tracked) {
     if (a.onGround && ppn < 25 || !validPos(a)) continue;
     const [x,y] = pixel(a);
     if (!visible(x,y,5)) continue;
     const color = a.isLat ? '#FF798A' : '#8CBFFF';
     c.fillStyle = color; c.beginPath(); c.arc(x,y,4,0,Math.PI * 2); c.fill();
-    label(a.callsign + (a.onGround ? '' : ' · ' + fmtAlt(a.alt)), x + 7, y - 10, color, '#162A3C', '11px Segoe UI');
+    const key = !mini ? trafficKey(a) : null;
+    if (key && key === selectedTraffic) {
+      c.lineWidth = 2; c.strokeStyle = '#FFCC56'; c.beginPath(); c.arc(x,y,9,0,Math.PI * 2); c.stroke();
+    }
+    const caption = a.callsign + (a.onGround || !Number.isFinite(a.alt) ? '' : ' · ' + fmtAlt(a.alt));
+    const show = label(caption, x + 7, y - 10, color, '#162A3C', '11px Segoe UI');
+    if (key) trafficHits.push({key,x,y,label:show ? [x + 7,y - 10,x + 19 + c.measureText(caption).width,y + 10] : null});
   }
   if (ownVisible) {
     const [x,y] = own;
@@ -338,6 +385,23 @@ function drawGround(mini = false) {
 
 function bindMap() {
   const cv = $('ground');
+  const contactAt = (clientX, clientY) => {
+    const rect = cv.getBoundingClientRect(), x = clientX - rect.left, y = clientY - rect.top;
+    const points = trafficHits.map(hit => [hit, Math.hypot(hit.x - x, hit.y - y)]).filter(([,d]) => d <= 11);
+    if (points.length) return points.sort((a,b) => a[1] - b[1])[0][0];
+    return trafficHits.find(hit => hit.label && x >= hit.label[0] && x <= hit.label[2] &&
+      y >= hit.label[1] && y <= hit.label[3]);
+  };
+  const select = key => { selectedTraffic = key; drawGround(); };
+  $('gClearTraffic').addEventListener('click', () => { select(null); cv.focus(); });
+  cv.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && selectedTraffic) { e.preventDefault(); select(null); return; }
+    if (!trafficHits.length || !['ArrowRight','ArrowLeft','Enter'].includes(e.key)) return;
+    e.preventDefault();
+    const i = trafficHits.findIndex(hit=>hit.key===selectedTraffic), n = trafficHits.length;
+    const next = i < 0 ? (e.key === 'ArrowLeft' ? n - 1 : 0) : (i + (e.key === 'ArrowLeft' ? n - 1 : 1)) % n;
+    select(trafficHits[next].key);
+  });
   const zoomAt = (factor, x, y) => {
     if (mapView.lat == null) return;
     const before = mapGeo(x,y);
@@ -356,22 +420,34 @@ function bindMap() {
   let drag = null;
   cv.addEventListener('pointerdown', e => {
     if (mapView.lat == null || e.button !== 0) return;
-    drag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false }; cv.setPointerCapture(e.pointerId);
   });
   cv.addEventListener('pointermove', e => {
-    if (!drag) return;
+    if (!drag || drag.id !== e.pointerId) {
+      cv.classList.toggle('traffic-hit', !!contactAt(e.clientX,e.clientY));
+      return;
+    }
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.hypot(dx,dy) < 3) return;
-    drag = { x: e.clientX, y: e.clientY };
+    drag = { ...drag, x: e.clientX, y: e.clientY, moved: true };
     if (mapView.mode === 'follow') mapView.mode = 'pan';
     mapView.auto = false;
     centerMap(mapGeo(mapView.width / 2 - dx, mapView.height / 2 - dy));
     mapView.lat = Math.max(-89.9, Math.min(89.9, mapView.lat)); mapView.lon = wrapLon(mapView.lon);
     cv.classList.add('dragging'); drawGround();
   });
-  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    cv.addEventListener(name, () => { drag = null; cv.classList.remove('dragging'); });
+  cv.addEventListener('pointerup', e => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const hit = !drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<3 && contactAt(e.clientX,e.clientY);
+    drag = null; cv.classList.remove('dragging');
+    if (hit) select(hit.key);
+  });
+  for (const name of ['pointercancel', 'lostpointercapture']) {
+    cv.addEventListener(name, e => {
+      if (drag?.id === e.pointerId) { drag = null; cv.classList.remove('dragging'); }
+    });
   }
+  cv.addEventListener('pointerleave', () => cv.classList.remove('traffic-hit'));
   cv.addEventListener('dblclick', e => {
     const r = cv.getBoundingClientRect();
     zoomAt(2, e.clientX - r.left, e.clientY - r.top);

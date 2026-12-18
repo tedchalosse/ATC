@@ -1336,29 +1336,21 @@ class Controller extends EventEmitter {
       const station = this.stationInfo(role, this.stationAptKey || 'dep', user);
       const cs = P.callsign(a.callsign, lang);
       const rwy = e ? P.runway(e.name, lang) : null;
-      let ctl = null, rb = null;
-      if (role === 'tower' && rwy && st.onRwy && a.gs < 20 && !prev.saidTakeoff) {
-        ctl = P.join([cs, ',', fr ? 'piste' : 'runway', rwy, ',', fr ? 'autorisé décollage' : 'cleared for takeoff']);
-        rb = P.join([fr ? 'autorisé décollage piste' : 'cleared for takeoff runway', rwy, ',', cs]);
-        this.aiState.get(a.callsign).saidTakeoff = true;
-      } else if (role === 'tower' && rwy && st.final && !prev.saidLand) {
-        ctl = P.join([cs, ',', fr ? 'piste' : 'runway', rwy, ',', fr ? 'autorisé atterrissage' : 'cleared to land']);
-        rb = P.join([fr ? 'autorisé atterrissage piste' : 'cleared to land runway', rwy, ',', cs]);
-        this.aiState.get(a.callsign).saidLand = true;
-      } else if (role === 'ground' && st.moving && !prev.moving && !st.onRwy && !prev.saidTaxi && this.stationAptKey !== 'arr') {
-        ctl = P.join([cs, ',', fr ? 'roulez point d’arrêt piste' : 'taxi to holding point runway', rwy || '']);
-        rb = P.join([fr ? 'roulons point d’arrêt piste' : 'taxi holding point runway', rwy || '', ',', cs]);
+      let report = null;
+      if (role === 'tower' && rwy && st.onRwy && a.gs < 20 && !prev.saidRunway) {
+        report = P.join([fr ? 'sur la piste' : 'on runway', rwy]);
+        this.aiState.get(a.callsign).saidRunway = true;
+      } else if (role === 'tower' && rwy && st.final && a.to === apt.icao && !prev.saidFinal) {
+        report = P.join([fr ? 'en finale piste' : 'on final runway', rwy]);
+        this.aiState.get(a.callsign).saidFinal = true;
+      } else if (role === 'ground' && st.moving && !st.onRwy && !prev.saidTaxi) {
+        report = fr ? 'en roulage' : 'taxiing';
         this.aiState.get(a.callsign).saidTaxi = true;
       }
-      if (role === 'ground' && this.stationAptKey === 'arr' && st.moving && !st.onRwy && !prev.saidArrival && a.to === apt.icao) {
-        ctl = P.join([cs, ',', fr ? 'roulez au parking' : 'taxi to parking']);
-        rb = P.join([fr ? 'roulons au parking' : 'taxi to parking', ',', cs]);
-        this.aiState.get(a.callsign).saidArrival = true;
-      }
-      if (ctl) {
+      if (report) {
         this.lastAi = now;
-        this.tx('atc-ai', station, ctl, { to: a.callsign });
-        this.tx('ai', station, rb, { from: a.callsign, voiceKey: 'pilot-' + a.callsign });
+        this.tx('ai', station, P.join([station.name, ',', cs, ',', report]), { from: a.callsign, voiceKey: 'pilot-' + a.callsign });
+        this.tx('atc-ai', station, P.join([cs, ',', fr ? 'reçu' : 'roger']), { to: a.callsign });
         return;
       }
     }

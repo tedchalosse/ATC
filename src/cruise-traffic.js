@@ -2,6 +2,7 @@
 // Des avions civils observés donnent un point de départ à l'IA locale.
 // Après création, seules les positions effectivement lues dans MSFS sont affichées.
 const geo = require('./geo');
+const { pressureAlt } = require('./traffic-level');
 const LIVE_MS = 8500, ACQUIRE_MS = 30000, GUIDE_MS = 110000, KEEP_MS = 7 * 60000;
 const MAX_AI = 4;
 const finite = (n,low,high) => Number.isFinite(n) && n >= low && n <= high;
@@ -68,12 +69,12 @@ class CruiseTraffic {
   aircraft(now=Date.now()) {
     return [...this.units.values()].flatMap(u=>{
       const o=this.live(u,now);
-      return o ? [{...o,callsign:u.c.callsign,type:u.c.type,isLat:false,seenAt:o.at,source:'adsb',cruise:null}] : [];
+      return o ? [{...o,objectId:u.id,callsign:u.c.callsign,type:u.c.type,isLat:false,seenAt:o.at,source:'adsb',cruise:null,assignedPressureAlt:u.accepted && !u.timedOut ? u.targetPressure : null}] : [];
     });
   }
   rows(now=Date.now()) {
     return this.aircraft(now).map(o=>({id:'live-'+o.callsign,callsign:o.callsign,type:o.type,
-      source:'adsb',kind:'ai',lat:false, status:'ADS-B simulé · FL'+Math.round(o.alt/100)}));
+      source:'adsb',kind:'ai',lat:false, status:'ADS-B simulé · '+(pressureAlt(o.pressureAlt)!==null && o.pressureAlt>=18000 ? 'FL'+Math.round(o.pressureAlt/100) : Math.round(o.alt)+' ft géom.')}));
   }
   async remove(u, why) {
     try {
@@ -103,8 +104,14 @@ class CruiseTraffic {
       if(!u.lastSeen)this.log('Croisière ADS-B : '+cs+' confirmé dans MSFS');
       u.lastSeen=now;
       if(u.target){
-        if(!u.confirmed && Math.abs(o.alt-u.target)<=350 && Math.abs(o.alt-u.base)>=650){
-          u.confirmed=true;this.log('Croisière ADS-B : '+cs+' niveau confirmé FL'+Math.round(o.alt/100));
+        const baro=pressureAlt(o.pressureAlt);
+        const reached=u.targetPressure!=null
+          ? baro!=null && Math.abs(baro-u.targetPressure)<=350
+          : Math.abs(o.alt-u.target)<=350;
+        if(!u.confirmed && u.accepted && reached && Math.abs(o.alt-u.base)>=650){
+          u.confirmed=true;this.log('Croisière ADS-B : '+cs+(u.targetPressure!=null
+            ? ' niveau confirmé FL'+Math.round(baro/100)
+            : ' altitude géométrique confirmée '+Math.round(o.alt)+' ft'));
         } else if(!u.confirmed && !u.timedOut && now-u.commanded>GUIDE_MS){
           u.timedOut=true;this.log('Croisière ADS-B : '+cs+' niveau non confirmé par MSFS');
         }
@@ -113,15 +120,20 @@ class CruiseTraffic {
       const hdg=o.track ?? o.hdg;
       if(now-u.created<25000 || !allowRadio || !finite(hdg,0,360) || shortest(hdg,u.c.track)>35 ||
         geo.nm(user,o)<20 || Math.abs(o.alt-u.c.alt)>900)continue;
-      const base = Math.round(o.alt/1000)*1000;
-      const target = base + (o.alt>=user.alt ? 1000 : -1000);
+      const baro=pressureAlt(o.pressureAlt);
+      const reported=baro!=null && Math.abs(baro-o.alt)<=2500 && baro>=18000 ? baro : null;
+      const base = Math.round((reported ?? o.alt)/1000)*1000;
+      const assigned=base+(o.alt>=user.alt ? 1000 : -1000);
+      if(reported!=null && !finite(assigned,19000,45000))continue;
+      const target=assigned+(reported==null?0:o.alt-reported);
       if(!finite(target,19000,45000))continue;
-      u.target=target;u.base=o.alt;u.commanded=now;
+      u.target=target;u.base=o.alt;u.commanded=now;u.targetPressure=reported!=null?assigned:null;
       try{
         await this.sim.setCruiseWaypoints(u.id,route(o,target));
         if(epoch===this.epoch && this.units.get(cs)===u && isCurrent()){
-          this.log('Croisière ADS-B : '+cs+' route envoyée vers FL'+Math.round(target/100));
-          this.announce(u.c.callsign,target,o.alt);
+          u.accepted=true;
+          this.log('Croisière ADS-B : '+cs+' route envoyée vers '+(reported==null?Math.round(target)+' ft géom.':'FL'+Math.round(assigned/100)));
+          if(reported!=null)this.announce(u.c.callsign,assigned,reported);
         }
       } catch(e) { u.timedOut=true;this.log('Croisière ADS-B : commande refusée ('+e.message+')'); }
     }

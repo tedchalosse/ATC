@@ -5,6 +5,7 @@
 // - les avions IA : création, plan de vol, retrait, et suivi de leur position.
 // Se reconnecte tout seul si le simulateur est fermé ou pas encore lancé.
 const { groundTrack } = require('./ground-track');
+const { pressureAlt,trackLevel } = require('./traffic-level');
 const { EventEmitter } = require('events');
 const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstants, InitPosition, Airspeed, Waypoint } = require('node-simconnect');
 
@@ -26,7 +27,8 @@ const USER_VARS = [
   ['ZULU TIME', 'seconds'], ['ZULU DAY OF MONTH', 'number'], ['ZULU MONTH OF YEAR', 'number'], ['ZULU YEAR', 'number'], ['PLANE HEADING DEGREES MAGNETIC', 'degrees']
 ];
 const AI_VARS = [['PLANE LATITUDE', 'degrees'], ['PLANE LONGITUDE', 'degrees'], ['PLANE ALTITUDE', 'feet'], ['GROUND VELOCITY', 'knots'],
-  ['SIM ON GROUND', 'bool'], ['PLANE HEADING DEGREES TRUE', 'degrees']];
+  ['SIM ON GROUND', 'bool'], ['PLANE HEADING DEGREES TRUE', 'degrees'],
+  ['PRESSURE ALTITUDE','feet'], ['VERTICAL SPEED','feet per minute']];
 
 const DESIG = ['', 'L', 'R', 'C', '', 'A', 'B', ''];
 const FREQ_TYPES = { 1: 'atis', 5: 'ground', 6: 'tower', 7: 'clearance', 8: 'approach', 9: 'departure', 10: 'center', 3: 'unicom', 4: 'ctaf' };
@@ -98,10 +100,15 @@ class Sim extends EventEmitter {
         this.emit('user', this.user);
         return;
       }
-      const [lat, lon, alt, gs, ground, hdg] = AI_VARS.map(() => f64(b));
+      const [lat, lon, alt, gs, ground, hdg, baro, vs] = AI_VARS.map(() => f64(b));
       if (this.objReq.get(d.objectID) !== d.requestID) return;
-      const pos = { lat, lon, alt, gs, onGround: ground > 0.5, hdg, at: Date.now() };
-      pos.track = groundTrack(this.live.get(d.objectID), pos);
+      const prev=this.live.get(d.objectID), at=Date.now();
+      const pAlt=pressureAlt(baro);
+      // A zero/mismatched SimVar on an AI model is not a reportable pressure altitude.
+      const validBaro=pAlt!==null && Math.abs(pAlt-alt)<=2500 ? pAlt : null;
+      const pos = { lat, lon, alt, gs, onGround: ground > 0.5, hdg, at, pressureAlt:validBaro,
+        levelState:trackLevel(prev?.levelState,validBaro,vs,at) };
+      pos.track = groundTrack(prev, pos);
       this.live.set(d.objectID, pos);
     });
     h.on('assignedObjectID', (r) => {

@@ -188,7 +188,14 @@
             <button type="button" id="mAll" title="Toute la route du plan SimBrief">Toute la route</button>
           </div>
         </div>
-        <div class="mapwrap"><canvas id="ground" aria-label="Position de votre avion, trafic et itinéraires"></canvas></div>
+        <div class="mapwrap traffic-mapwrap">
+          <canvas id="ground" tabindex="0" aria-label="Position de votre avion, trafic et itinéraires" aria-describedby="gTrafficHint"></canvas>
+          <span id="gTrafficHint" hidden>Cliquez sur un avion, ou utilisez les flèches gauche et droite, pour afficher sa position relative. Échap ferme la sélection.</span>
+          <div id="gTrafficSelection" hidden>
+            <span id="gTrafficSelectionText" aria-live="polite"></span>
+            <button type="button" id="gClearTraffic" aria-label="Fermer la position relative">×</button>
+          </div>
+        </div>
         <div class="mapfoot">
           <div class="legend">
             <span><i class="d own"></i>Votre avion</span><span><i class="d lat"></i>Trafic LAT</span><span><i class="d ai"></i>Autre trafic</span>

@@ -39,6 +39,17 @@ contextBridge.exposeInMainWorld('api',{
     stateListener(runwayState);
     return {ok:true};
   },
+  testTrafficRelative:(stateName='initial')=>{
+    const s = state(true), now = Date.now();
+    Object.assign(s.sim.user,{lat:45,lon:0,hdg:90,magHdg:87,alt:34700,ialt:34600,onGround:false});
+    s.settings.radiusNm=80;
+    const a={objectId:81,lat:45.3,lon:-0.5,alt:stateName==='update'?36500:35900,
+      callsign:'EJU61RU',source:'adsb',seenAt:stateName==='stale'?now-13000:now};
+    s.aircraft=stateName==='gone'?[]:[a];
+    s.traffic.flights=[{callsign:'EJU61RU',source:'adsb',kind:'ai',status:'Vol suivi'},
+      {callsign:'LAT996',from:'LFPG',to:'RJTT',dep:now,arr:now+3600000,kind:'wait',status:'Prévu'}];
+    stateListener(s);
+  },
   testPhase:(phase,gs,onGround=true)=>{
     const s = state(true);
     Object.assign(s.sim.user,{gs,onGround});

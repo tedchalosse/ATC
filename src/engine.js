@@ -66,7 +66,7 @@ class Engine {
     for (const f of this.flights) {
       const st = this.state.get(f.id);
       const o = st && st.objectId != null ? live.get(st.objectId) : null;
-      if (o) out.push({ callsign: f.callsign, lat: o.lat, lon: o.lon, alt: o.alt, gs: o.gs, onGround: o.onGround, hdg: o.hdg, track: o.track, at: o.at, from: f.from, to: f.to, isLat: f.lat, seenAt: o.at, cruise: st.cruise, arrived: st.parkedArrival });
+      if (o) out.push({ objectId:st.objectId, callsign: f.callsign, lat: o.lat, lon: o.lon, alt: o.alt, gs: o.gs, onGround: o.onGround, hdg: o.hdg, track: o.track, at: o.at, from: f.from, to: f.to, isLat: f.lat, seenAt: o.at, pressureAlt:o.pressureAlt, levelState:o.levelState, cruise: st.cruise, arrived: st.parkedArrival });
     }
     return out;
   }

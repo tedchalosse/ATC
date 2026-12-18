@@ -111,3 +111,10 @@ input[type=number] { width: 90px; }
 .sound-strip input[type=range] { width:118px; margin:0; accent-color:#2859a7; cursor:pointer; }
 .sound-strip output { min-width:46px; text-align:right; font-variant-numeric:tabular-nums; }
 .sound-strip :focus-visible { outline:2px solid #2859a7; outline-offset:2px; }
+
+/* La fiche de contact est dans la carte, sans réduire la hauteur du tableau. */
+.traffic-mapwrap { position: relative; }
+#ground.traffic-hit:not(.dragging) { cursor: pointer; }
+#ground:focus-visible { outline: 2px solid #FFCC56; outline-offset: -2px; }
+#gTrafficSelection { position: absolute; right: 12px; bottom: 12px; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; border: 1px solid #FFCC56; border-radius: 6px; background: #14293B; color: #F7F9FC; font-size: 13px; font-weight: 600; }
+#gClearTraffic { color: #F7F9FC; background: transparent; padding: 2px 6px; min-width: 24px; border: 1px solid #6E8295; border-radius: 4px; cursor: pointer; }

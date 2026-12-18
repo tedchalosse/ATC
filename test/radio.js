@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { Controller } = require('../src/controller');
+const { trackLevel } = require('../src/traffic-level');
 const { voiceFor } = require('../src/voice');
 const fs = require('node:fs'), vm = require('node:vm');
 let t = 1000000;
@@ -27,15 +28,11 @@ const dep = { lat: 51.47, lon: -0.46 };
 const clear = setup('clearance', { ...dep, to: 'LFPG', onGround: true, gs: 0 });
 clear.depRwy = { name: '27R' };
 const clearanceMessages = speak(clear);
-assert.deepEqual(clearanceMessages.map(x => x.kind), ['ai','atc-ai','ai']);
+assert.deepEqual(clearanceMessages.map(x => x.kind), ['ai','atc-ai']);
 assert.match(clearanceMessages[0].text, /request IFR clearance to LFPG/);
-assert.match(clearanceMessages[1].text, /cleared to LFPG/);
-assert.match(clearanceMessages[1].text, /runway 27R/);
-assert.match(clearanceMessages[1].text, /initial climb 5000 feet/);
-assert.match(clearanceMessages[1].text, /squawk [0-7]{4}/);
-assert.match(clearanceMessages[2].text, /cleared to LFPG/);
-assert.doesNotMatch(clearanceMessages[1].text, /ready to copy|advise ready to copy/);
-assert.equal(speak(clear).length, 0, 'pas de deuxieme clairance pour le meme avion');
+assert.match(clearanceMessages[1].text, /stand by/);
+assert.doesNotMatch(clearanceMessages.map(m=>m.text).join(' '),/cleared to|runway 27R|5000 feet|squawk/);
+assert.equal(speak(clear).length, 0, 'pas de deuxième présentation pour le même avion');
 
 assert.equal(require('../src/phrases').airport('LEBL','fr').say,'Barcelone');
 
@@ -54,15 +51,15 @@ assert.equal(require('../src/phrases').airport('ZZZZ','fr').say,'Zulu Zulu Zulu 
 const spanish = setup('clearance', { ...dep, to: 'LEBL', onGround: true, gs: 0 });
 spanish.depRwy = {name:'27R'};
 const spanishMessages = speak(spanish);
-assert.deepEqual(spanishMessages.map(x=>x.kind),['ai','atc-ai','ai']);
-for(const message of spanishMessages){
+assert.deepEqual(spanishMessages.map(x=>x.kind),['ai','atc-ai']);
+for(const message of spanishMessages.slice(0,1)){
   assert.match(message.text,/LEBL/,'le code reste visible');
   assert.match(message.say,/Barcelona/,'nom anglais sur fréquence anglaise');
   assert.doesNotMatch(message.say,/\bLEBL\b/,'la voix ne lit pas le code brut');
 }
 const madrid = setup('clearance', { ...dep, to: 'LEMD', onGround: true, gs: 0 });
 madrid.depRwy = {name:'27R'};
-assert(speak(madrid).every(m=>m.say.includes('Madrid')));
+assert(speak(madrid)[0].say.includes('Madrid'));
 const french = setup('clearance',{...dep,to:'LEBL',onGround:true,gs:0});
 french.dep={icao:'LFPG',name:'Paris Charles de Gaulle',lat:49.01,lon:2.55,freqs:[]};
 french.stationAptKey='dep';
@@ -71,22 +68,48 @@ french.aircraft[0].lat=49.01;
 french.aircraft[0].lon=2.55;
 french.depRwy={name:'26R'};
 const frenchMessages=speak(french);
-assert.deepEqual(frenchMessages.map(x=>x.kind),['ai','atc-ai','ai']);
-assert(frenchMessages.every(m=>m.say.includes('Barcelone')),'nom français sur fréquence française');
+assert.deepEqual(frenchMessages.map(x=>x.kind),['ai','atc-ai']);
+assert(frenchMessages[0].say.includes('Barcelone'),'nom français sur fréquence française');
 
 
 const missingRunway = setup('clearance', { ...dep, to: 'LFPG', onGround: true, gs: 0 });
-assert.equal(speak(missingRunway).length, 0, 'sans piste connue, ne pas inventer la clairance');
-assert.match(speak(setup('ground', { onGround: true, gs: 10 }))[0].text, /parking/);
-assert.match(speak(setup('departure', { ...dep, cruise: 32000 }))[0].text, /request climb/);
-assert.match(speak(setup('departure', { ...dep, alt: 13000 }))[0].text, /contact London/);
-assert.match(speak(setup('approach'))[0].text, /descente/);
-assert.match(speak(setup('approach', { alt: 3000 }))[0].text, /contactez.*Tour/);
-const c = setup('center', { alt: 20000, cruise: 30000, to: 'LFMN' });
-c.centerCur = 'Paris';
+assert.match(speak(missingRunway)[1].text,/stand by/,'aucune attribution de piste');
+const ground = speak(setup('ground',{onGround:true,gs:10}));
+assert.deepEqual(ground.map(x=>x.kind),['ai','atc-ai']);
+assert.match(ground[0].text,/en roulage/);
+assert.doesNotMatch(ground[1].text,/parking|roulez/);
+for (const [phase,opts] of [
+  ['departure',{...dep,cruise:32000}], ['departure',{...dep,alt:13000}], ['approach',{}], ['approach',{alt:3000}]
+]) {
+  const ms=speak(setup(phase,opts));
+  assert.deepEqual(ms.map(x=>x.kind),['ai','atc-ai']);
+  assert.doesNotMatch(ms.map(x=>x.text).join(' '),/climb|descente|contactez|contact London/);
+}
+function profile(alt,vs) {
+  let track=null;
+  for(let i=14;i>=0;i--)track=trackLevel(track,alt-vs*i/60,vs,t-i*1000);
+  return track;
+}
+const leveled = setup('center',{alt:36200,pressureAlt:36020,levelState:profile(36020,0)});
+leveled.centerCur='Paris';
+const level = speak(leveled)[0].text;
+assert.match(level,/niveau 360/);
+assert.doesNotMatch(level,/niveau 362/);
+const motion = profile(36200,1200);
+const unknown = setup('center',{alt:36200,pressureAlt:36200,levelState:motion,cruise:38000});
+unknown.centerCur='Paris';
+assert.match(speak(unknown)[0].text,/passons niveau 362$/,'le plan de vol n’est pas une clairance');
+const noBaro = setup('center',{alt:36200,pressureAlt:null});
+noBaro.centerCur='Paris';
+assert.doesNotMatch(speak(noBaro)[0].text,/niveau|362/);
+const uncertain=setup('center',{alt:36200,pressureAlt:36200,levelState:profile(36200,0)});
+uncertain.centerCur='Paris';
+assert.doesNotMatch(speak(uncertain)[0].text,/niveau|362/,'un palier irrégulier ne devient pas un FL déclaré');
+const c = setup('center',{alt:36400,pressureAlt:36200,levelState:motion,assignedPressureAlt:38000,to:'LFMN'});
+c.centerCur='Paris';
 const first = speak(c);
-assert.deepEqual(first.map(x => x.kind), ['ai','atc-ai','ai']);
-assert.match(first[0].text, /montée.*300/);
+assert.deepEqual(first.map(x => x.kind), ['ai','atc-ai']);
+assert.match(first[0].text, /passons niveau 362.*en montée vers niveau 380/);
 assert.equal(first[0].voiceKey, 'pilot-AFR321');
 assert.equal(c.lastToUser, null);
 assert.equal(c.clearedFt, null);
@@ -115,7 +138,7 @@ for(const kind of ['ai','atc-ai','me','atc']) win.Radio.play({kind});
 (async()=>{
   for(let i=0;i<20;i++){ if(tasks.length) tasks.shift()(); await Promise.resolve(); }
   assert.deepEqual(played,['ai','me','atc']);
-  console.log('OK radio IA FR/EN, voix, transferts, cadence, priorité audio et filtrage');
+  console.log('OK radio IA FR/EN, voix, transferts, niveaux pression et tendance vérifiés, cadence, priorité audio et filtrage');
 })().catch(err=>{console.error(err); process.exitCode=1;});
 
 const sameChannel = setup('center', { alt: 35000 });

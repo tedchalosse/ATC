@@ -170,5 +170,37 @@ app.whenReady().then(async () => {
   assert.equal(runway.arrivalLocked,true);
   assert.match(runway.status,/Piste 05 sélectionnée/);
   console.log('Electron : choix de piste, vent et retour du contrôle validés');
+  const traffic = await win.webContents.executeJavaScript(`(async () => {
+    document.querySelector('[data-tab="trafic"]').click();
+    window.api.testTrafficRelative();
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    const canvas = document.getElementById('ground'), panel = document.getElementById('gTrafficSelection');
+    const desc = document.getElementById('gTrafficSelectionText');
+    const text = () => panel.hidden ? '' : desc.textContent;
+    const [x,y] = mapPixel({lat:45.3,lon:-0.5},mapView);
+    const rect = canvas.getBoundingClientRect();
+    canvas.setPointerCapture = () => {}; // pointeur synthétique : l'évènement réel est testé dans l'UI visible.
+    const ptr = (type, dx=0, dy=0) => canvas.dispatchEvent(new PointerEvent(type,{
+      pointerId:1,button:0,clientX:rect.left+x+dx,clientY:rect.top+y+dy,bubbles:true
+    }));
+    ptr('pointerdown'); ptr('pointerup');
+    const clicked = text();
+    window.api.testTrafficRelative('update');
+    const updated = text();
+    window.api.testTrafficRelative('gone');
+    const cleared = panel.hidden;
+    canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    const noScheduleOnly = panel.hidden;
+    window.api.testTrafficRelative();
+    canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+    const keyboard = text();
+    window.api.testTrafficRelative('stale');
+    return {clicked,updated,cleared,noScheduleOnly,keyboard,stale:panel.hidden};
+  })()`);
+  assert.match(traffic.clicked,/EJU61RU.*derrière à gauche.*28 NM.*\+1\s200 ft/);
+  assert.match(traffic.updated,/\+1\s800 ft/);
+  assert.ok(traffic.cleared && traffic.noScheduleOnly && traffic.stale);
+  assert.equal(traffic.keyboard,traffic.clicked);
+  console.log('Electron : contact visible sélectionnable, position relative vivante et disparition vérifiées');
   app.exit(0);
 }).catch(err=>{console.error(err); app.exit(1);});
