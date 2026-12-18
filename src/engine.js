@@ -241,7 +241,7 @@ class Engine {
     const nearDeparture=r=>user?.onGround===true && r.dist<=8 && r.f.source==='schedule' &&
       (r.ph==='parking'||r.ph==='embarquement') && r.f.dep>=now && r.f.dep-now<=25*60000;
     const adaptive=this.settings.lowMemory && this.workload.level;
-    if(adaptive && current.length>=Math.max(1,Math.floor(this.settings.maxAi*(1-adaptive*.15)))) {
+    if(adaptive && current.length>Math.max(1,Math.floor(this.settings.maxAi*(1-adaptive*.15)))) {
       const far=current.find(r=>r.dist>25 && !r.f.lat && r.st.objectId!=null);
       if(far) await this.remove(far.f,far.st,'charge trafic',rt);
     }

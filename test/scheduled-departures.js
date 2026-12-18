@@ -72,5 +72,21 @@ const eng=new Engine({sim,models,airports:{LFPG:cdg,LFLL:apt},settings:{density:
   assert.equal(eng.workload.level,2);
   for(let i=0;i<12;i++) eng.observeWorkload(500);
   assert.equal(eng.workload.level,0);
+  // En charge soutenue, retire au plus un objet lointain, sans toucher un avion local.
+  const adaptOps=[], adaptPositions=new Map();
+  const adaptiveSim={objects:()=>adaptPositions,remove:async id=>{adaptOps.push(id);adaptPositions.delete(id);}};
+  const limited=new Engine({sim:adaptiveSim,models,airports:{LFPG:cdg,LFLL:apt},
+    settings:{density:100,maxAi:2,lowMemory:true}});
+  const far={...flight,id:'far',callsign:'AFR1535'};
+  limited.setFlights([flight,far]);
+  for(let i=0;i<6;i++) limited.observeWorkload(4500);
+  limited.state.set(flight.id,{objectId:200,flight,planned:true});
+  limited.state.set(far.id,{objectId:201,flight:far,planned:true});
+  adaptPositions.set(200,{...cdg,alt:395,gs:0,onGround:true});
+  adaptPositions.set(201,{...user,lat:48.2,alt:24000,gs:420,onGround:false});
+  await limited.tick(t,user,t);
+  assert.deepEqual(adaptOps,[201]);
+  assert.equal(limited.state.get(far.id).noRetryUntil,t+120000);
+  assert.equal(limited.aircraft()[0].objectId,200);
   console.log('Horaires CDG : priorité porte/départ, alias, ADS-B corrélé, livrée stricte et charge mesurée OK');
 })().catch(err=>{console.error(err);process.exitCode=1;});
