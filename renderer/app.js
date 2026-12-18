@@ -299,11 +299,14 @@ function render(s) {
   $('gsxStatus').hidden = !showGsx;
   $('gsxStatus').textContent = 'GSX · ' + (s.pushStatus || (s.gsxConnected ? 'Connecté' : 'En attente du serveur local'));
   const ia = a.initialAlt;
+  const levelLabel = v => v.kind === 'fl' ? 'FL' + String(v.fl).padStart(3, '0') : v.ft + ' ft';
+  $('clr').title = ia?.source === 'published' ? 'Montée initiale publiée pour ce départ'
+    : ia?.source === 'fallback' ? 'Montée initiale de secours du simulateur : procédure non vérifiée' : '';
   $('clr').textContent = a.squawk && a.phase !== 'gate' && a.phase !== 'noplan'
-    ? `${p.callsign} autorisé ${p.dest.icao} · ${a.clearanceDeparture?.sid || 'départ radar'} · piste ${a.clearanceDeparture?.rwy || a.depRwy || '—'} · montée ${ia ? (ia.kind === 'fl' ? 'FL' + String(ia.fl).padStart(3, '0') : ia.ft + ' ft') : a.clearanceDeparture?.sid ? 'voir la SID' : '—'} · transpondeur ${a.squawk}`
+    ? `${p.callsign} autorisé ${p.dest.icao} · ${a.clearanceDeparture?.sid || 'départ radar'} · piste ${a.clearanceDeparture?.rwy || a.depRwy || '—'} · montée ${ia ? levelLabel(ia) : a.clearanceDeparture?.sid ? 'voir la SID' : '—'} · transpondeur ${a.squawk}`
     : 'Demandez votre clearance au Prévol.';
   $('kDep').textContent = a.depRwy || '—'; $('kArr').textContent = a.arrRwy || '—';
-  $('kSq').textContent = a.phase !== 'gate' && a.squawk ? a.squawk : '—'; $('kLvl').textContent = a.clearedLevel ? 'FL' + a.clearedLevel : '—';
+  $('kSq').textContent = a.phase !== 'gate' && a.squawk ? a.squawk : '—'; $('kLvl').textContent = Number.isFinite(a.clearedFt) ? (a.clearedLevel ? levelLabel({kind:'fl',fl:a.clearedLevel}) : levelLabel({kind:'alt',ft:a.clearedFt})) : '—';
   $('steps').innerHTML = p ? [`<div><span>Croisière initiale</span><b>FL${esc(p.initialFl)}</b></div>`].concat((p.steps || []).map((x, i) =>
     `<div><span>FL${esc(x.fl)} vers ${esc(x.fix)}</span><b style="color:${i < a.stepIdx ? '#17663A' : '#8A5A00'}">${i < a.stepIdx ? 'fait' : 'à demander'}</b></div>`)).join('') : '<div class="small">—</div>';
   const runwayInfo = $('liveRunwayInfo');

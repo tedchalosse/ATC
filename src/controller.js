@@ -9,6 +9,7 @@ const fir = require('./fir');
 const { nextCenter } = require('./next-center');
 const descent = require('./descent');
 const approach = require('./approach');
+const { publishedInitialClimb } = require('./departure-climb');
 const { runway, procedure } = require('./simbrief');
 function speakSid(id, lang) {
   return id.replace(/(\d+)([A-Z]?)$/, (_, n, l) => ' ' + P.digits(n, lang) + (l ? ' ' + ATIS.LETTERS[l.charCodeAt(0)-65] : ''));
@@ -552,10 +553,16 @@ class Controller extends EventEmitter {
   }
 
   // ---------- instructions ----------
-  initialClimb() {
+  initialClimb(departure = this.departureInfo()) {
+    const icao = this.plan.origin.icao.toUpperCase();
+    // À Heathrow, la procédure publiée est suivie sans niveau inventé à la clairance.
+    if (icao === 'EGLL' && departure.sid) return null;
+    const known = publishedInitialClimb({ icao, rwy: departure.rwy, sid: departure.sid, aircraft: this.plan.aircraft });
+    const cruise = this.plan.initialFl > 0 ? this.plan.initialFl * 100 : Infinity;
+    if (known && (known.fl ? known.fl * 100 : known.ft) <= cruise) return known;
     const elev = (this.dep && this.dep.alt) || 0;
-    if (elev > 3000) return { kind: 'alt', ft: Math.ceil((elev + 5000) / 1000) * 1000 };
-    return { kind: 'fl', fl: Math.min(70, this.plan.initialFl || 70) };
+    if (elev > 3000) return { kind: 'alt', ft: Math.ceil((elev + 5000) / 1000) * 1000, source: 'fallback' };
+    return { kind: 'fl', fl: Math.min(70, this.plan.initialFl || 70), source: 'fallback' };
   }
   levelPart(c, lang) { return c.kind === 'fl' ? P.level(c.fl, lang) : P.altitude(c.ft, lang); }
 
@@ -603,21 +610,22 @@ class Controller extends EventEmitter {
     this.runways();
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     const rwy = this.departureRunway();
-    const c = this.initialClimb(); this.initialAlt = c; this.clearedFt = c.kind === 'fl' ? c.fl * 100 : c.ft;
-    const dest = this.city('dest');
     this.clearanceDeparture = this.departureInfo();
+    const c = this.initialClimb(this.clearanceDeparture);
+    this.initialAlt = c;
+    this.clearedFt = c ? (c.kind === 'fl' ? c.fl * 100 : c.ft) : null;
+    this.clearedLevel = c?.kind === 'fl' ? c.fl : null;
+    const dest = this.city('dest');
     this.clearancePlan = { callsign: this.plan.callsign, origin: this.plan.origin.icao, dest: this.plan.dest.icao, generatedAt: this.plan.generatedAt || null };
     const id = this.clearanceDeparture.sid;
     const format = name => fr ? `départ ${name}` : `${name} departure`;
     const sid = id ? { text: format(id), say: format(speakSid(id, lang)) } : (fr ? 'départ radar' : 'radar vectors departure');
-    const ukSid = !!id && this.plan.origin.icao === 'EGLL';
-    if (ukSid) { this.initialAlt = null; this.clearedFt = null; }
     const gnd = this.stationInfo('ground', 'dep');
     this.phase = 'cleared';
     const cur = this.atis('dep');
     const info = cur && this.atisAck.dep !== cur.letter ? this.atisPart('dep', lang) : [];
     this.say('clearance', 'dep', [...info, fr ? `autorisé ${dest}` : `cleared to ${dest}`, ',', sid, ',', fr ? 'piste' : 'runway', P.runway(rwy, lang), ',',
-      ...(ukSid ? [] : [fr ? 'montée initiale' : 'climb', this.levelPart(c, lang), ',']), fr ? 'transpondeur' : 'squawk', P.squawk(this.squawk, lang)],
+      ...(c ? [fr ? 'montée initiale' : 'climb', this.levelPart(c, lang), ','] : []), fr ? 'transpondeur' : 'squawk', P.squawk(this.squawk, lang)],
     [rwy, this.squawk], () => this.say('clearance', 'dep', [fr ? 'collationnement correct' : 'readback correct', gnd.freq ? ',' : '',
       gnd.freq ? (fr ? 'rappelez prêt au repoussage sur' : 'call ready for pushback on') : '', gnd.freq ? P.freq(gnd.freq, lang) : '']) && this.handoff('ground', 'dep'));
   }
