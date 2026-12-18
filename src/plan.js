@@ -49,14 +49,14 @@ function waypoints(a, b, stepNm) {
 }
 
 // dep / arr : { icao, name, lat, lon, alt }
-function build(dep, arr, runways = {}) {
+function build(dep, arr, runways = {}, terminal = null) {
   const hint = value => {
     const m = /^(0?[1-9]|[12][0-9]|3[0-6])([LCR]?)$/.exec(value || '');
     return m ? {number:Number(m[1]), designator:{L:'LEFT',C:'CENTER',R:'RIGHT'}[m[2]]} : null;
   };
   const dist = geo.nm(dep, arr);
-  const cruise = cruiseFeet(dist, geo.bearing(dep, arr));
-  const wps = waypoints(dep, arr, 250);
+  const cruise = terminal ? terminal.alt : cruiseFeet(dist, geo.bearing(dep, arr));
+  const wps = terminal ? terminal.wps : waypoints(dep, arr, 250);
   const lines = [];
   lines.push('<?xml version="1.0" encoding="UTF-8"?>');
   lines.push('<SimBase.Document Type="AceXML" version="1,0">');
@@ -64,7 +64,7 @@ function build(dep, arr, runways = {}) {
   lines.push('    <FlightPlan.FlightPlan>');
   lines.push(`        <Title>${esc(dep.icao)} to ${esc(arr.icao)}</Title>`);
   lines.push('        <FPType>IFR</FPType>');
-  lines.push('        <RouteType>HighAlt</RouteType>');
+  lines.push(terminal ? '        <RouteType>LowAlt</RouteType>' : '        <RouteType>HighAlt</RouteType>');
   lines.push(`        <CruisingAlt>${cruise}</CruisingAlt>`);
   lines.push(`        <DepartureID>${esc(dep.icao)}</DepartureID>`);
   lines.push(`        <DepartureLLA>${lla(dep, dep.alt || 0)}</DepartureLLA>`);
@@ -77,11 +77,12 @@ function build(dep, arr, runways = {}) {
   lines.push('            <AppVersionMajor>11</AppVersionMajor>');
   lines.push('            <AppVersionBuild>282174</AppVersionBuild>');
   lines.push('        </AppVersion>');
-  const ap = (p, runway) => {
+  const ap = (p, runway, approach = null) => {
     const selected = hint(runway);
     lines.push(`        <ATCWaypoint id="${esc(p.icao)}">`);
     lines.push('            <ATCWaypointType>Airport</ATCWaypointType>');
     lines.push(`            <WorldPosition>${lla(p, p.alt || 0)}</WorldPosition>`);
+    if (approach==='ILS') lines.push('            <ApproachTypeFP>ILS</ApproachTypeFP>');
     if (selected) {
       lines.push(`            <RunwayNumberFP>${selected.number}</RunwayNumberFP>`);
       if (selected.designator) lines.push(`            <RunwayDesignatorFP>${selected.designator}</RunwayDesignatorFP>`);
@@ -93,10 +94,10 @@ function build(dep, arr, runways = {}) {
   wps.forEach((w, i) => {
     lines.push(`        <ATCWaypoint id="WP${String(i + 1).padStart(2, '0')}">`);
     lines.push('            <ATCWaypointType>User</ATCWaypointType>');
-    lines.push(`            <WorldPosition>${lla(w, cruise)}</WorldPosition>`);
+    lines.push(`            <WorldPosition>${lla(w, w.alt ?? cruise)}</WorldPosition>`);
     lines.push('        </ATCWaypoint>');
   });
-  ap(arr,runways.arr);
+  ap(arr,runways.arr,terminal ? 'ILS' : null);
   lines.push('    </FlightPlan.FlightPlan>');
   lines.push('</SimBase.Document>');
   return { xml: lines.join('\r\n') + '\r\n', cruise, distNm: dist, waypoints: wps.length };
@@ -111,4 +112,24 @@ function write(dir, name, dep, arr, runways) {
   return Object.assign({ path: base }, p);
 }
 
-module.exports = { build, write, cruiseFeet, lla, waypoints };
+// Option d'essai : départ réservé à la construction du plan, jamais une origine publiée pour l'ADS-B.
+// Les deux points User encadrent la position fraîche observée, sur le même segment.
+// 1.5 = milieu des points d'index 1 et 2, pas un pourcentage du trajet.
+// https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/ai-object/simconnect_aicreateenrouteatcaircraft_ex1/
+function buildTerminal(dep, arr, end, c) {
+  const pos=p=>Number.isFinite(p?.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p?.lon)&&Math.abs(p.lon)<=180;
+  if (!pos(dep)||!pos(arr)||!pos(end?.threshold)||!pos(c)||!/^[A-Z]{4}$/.test(dep.icao)||dep.icao===arr.icao||
+      arr.icao!=='LFPG'||end.name!=='27R'||!arr.ilsRunways?.includes(end.name)||
+      !(c.n>=17&&c.n<=25)||!(c.alt>=4500&&c.alt<=8900)||!Number.isFinite(end.hdg))return null;
+  const wps=[geo.dest(c,(end.hdg+180)%360,2),geo.dest(c,end.hdg,2)];
+  return {...build(dep,arr,{arr:end.name},{alt:Math.round(c.alt),wps}),fraction:1.5};
+}
+function writeTerminal(dir, name, dep, arr, end, c) {
+  const p=buildTerminal(dep,arr,end,c);
+  if(!p||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(name))return null;
+  fs.mkdirSync(dir,{recursive:true});
+  const base=path.join(dir,'native-'+name);
+  fs.writeFileSync(base+'.pln',p.xml,'utf8');
+  return {...p,path:base};
+}
+module.exports = { build, write, cruiseFeet, lla, waypoints, buildTerminal, writeTerminal };

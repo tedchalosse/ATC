@@ -61,7 +61,7 @@ function rendererWithAudio({invalid=false}={}) {
     currentTime=0;
     state='running';
     async decodeAudioData() { if (invalid) throw Error('audio corrompu'); return {}; }
-    createBufferSource() { const n={connect(){},start(){}};sources.push(n);return n; }
+    createBufferSource() { const n={connect(){},start(){},stop(){this.stopped=true;this.onended?.();}};sources.push(n);return n; }
   }
   const window={AudioContext:Context,OutputVolume:{output:()=>({})}};
   vm.runInNewContext(audioJs,{window,console:{log(){}},atob,setTimeout:(f)=>queueMicrotask(f)});
@@ -88,4 +88,27 @@ test('le vrai lecteur distingue texte affiché et échec du décodage audio', as
   radio.play({kind:'atc',audio:null,done:x=>events.push(x)});
   await new Promise(setImmediate);
   assert.deepEqual(events,['start','failed','start','text']);
+});
+
+test('un appui PTT interrompt la voix IA et écarte les messages IA pendant la transcription', async () => {
+  const {radio,sources}=rendererWithAudio();
+  const events=[];
+  radio.onStart(msg=>events.push(msg.name));
+  radio.play({kind:'ai',name:'ia en cours',audio:'WA==',done:x=>events.push(x)});
+  await new Promise(setImmediate);
+  radio.play({kind:'atc-ai',name:'ia en attente',audio:null});
+  radio.beginPtt();
+  radio.play({kind:'ai',name:'ia pendant PTT',audio:null});
+  radio.play({kind:'atc',name:'contrôleur',audio:null,done:x=>events.push(x)});
+  await new Promise(setImmediate);
+  assert.equal(sources[0].stopped,true);
+  assert.deepEqual(events,['ia en cours','failed']);
+  radio.endPttCapture();
+  radio.play({kind:'ai',name:'ia pendant transcription',audio:null});
+  await new Promise(setImmediate);
+  assert.deepEqual(events,['ia en cours','failed','contrôleur','text']);
+  radio.releasePtt();
+  radio.play({kind:'ai',name:'ia future',audio:null});
+  await new Promise(setImmediate);
+  assert.equal(events.at(-1),'ia future');
 });

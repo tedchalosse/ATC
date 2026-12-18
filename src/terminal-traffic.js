@@ -29,22 +29,104 @@ function route(c,airport,end){
 function near(user,p){
   return geo.nm(user,p)<(user.onGround?5:6)||(!user.onGround&&!separated(user,p,4));
 }
+// Uniquement l'origine univoque sur les horaires du simulateur, jamais affichée comme donnée ADS-B.
+// Si le vol est déjà physiquement injecté par le trafic programmé, blocked le rejette avant ce choix.
+function scheduledOrigin(c, airport, end, scheduled, airports, now) {
+  if(c.to!=='LFPG'||airport?.icao!=='LFPG'||end?.name!=='27R'||!airport.ilsRunways?.includes(end.name)||
+     !finite(c.n,17,25)||!finite(c.alt,4500,8900))return null;
+  const origins=new Set(scheduled.filter(f=>f.callsign===c.callsign&&f.to===airport.icao&&
+    f.from!==f.to&&finite(f.arr,now-30*60000,now+55*60000)).map(f=>f.from));
+  if(origins.size!==1)return null;
+  const a=airports[[...origins][0]];
+  return position(a)&&geo.nm(a,airport)>=75 ? a : null;
+}
+function nativeConflict(user,a,end,elev){
+  if(!user.onGround)return !a.onGround&&near(user,a);
+  const gap=geo.nm(user,a);
+  if(a.onGround)return gap<0.06;
+  return (RW.onRunway(end,user)&&gap<7)||(gap<0.12&&a.alt-elev<200);
+}
+function aligned(end,a,offset=600,angle=21) {
+  return Math.abs(RW.project(end,a).cross)<=offset&&finite(a.track??a.hdg,0,360)&&geo.angle(end.hdg,a.track??a.hdg)<=angle;
+}
 class TerminalTraffic {
-  constructor({sim,source,model,log=()=>{},clock=Date.now}){Object.assign(this,{sim,source,model,log,clock});this.units=new Map();this.tried=new Map();this.epoch=0;this.next=0;this.key=null;this.status='off';this.observed=0;}
+  constructor({sim,source,model,nativePlan=()=>null,log=()=>{},clock=Date.now}){Object.assign(this,{sim,source,model,nativePlan,log,clock});this.units=new Map();this.tried=new Map();this.epoch=0;this.next=0;this.key=null;this.status='off';this.observed=0;}
   count(){return this.units.size;}
   claimed(){return new Set(this.units.keys());}
   reset(){this.epoch++;this.units.clear();this.tried.clear();this.next=0;this.status='off';this.observed=0;}
-  live(u,now){const a=this.sim.objects().get(u.id);return position(a)&&a.onGround===false&&finite(a.alt,1800,12000)&&finite(a.gs,90,330)&&finite(a.at,now-LIVE_MS,now+1000)?a:null;}
-  aircraft(now=Date.now()){return [...this.units.values()].flatMap(u=>{
+  live(u,now){
+    const a=this.sim.objects().get(u.id);
+    return position(a)&&typeof a.onGround==='boolean'&&finite(a.alt,u.native?0:1800,12000)&&
+      finite(a.gs,u.native?0:90,330)&&finite(a.at,now-LIVE_MS,now+1000)&&(!a.onGround||u.native)?a:null;
+  }
+  nativeProgress(u,a,now) {
+    if(!u.native||!u.ready||!a||a.at<= (u.progressAt??-Infinity))return;
+    u.progressAt=a.at;
+    const state=this.sim.terminalNativeState?.(u.id);
+    const fresh=state && finite(state.at,now-7000,now+1000) ? state : null;
+    const freshState=fresh?.value;
+    if(fresh?.runway && fresh.runway!==u.end.name){u.bad='MSFS a assigné une autre piste';return;}
+    const n=distance(u.end,a), g=RW.project(u.end,a);
+    if(!u.start){
+      if(a.onGround||geo.nm(a,u.c)>3.5||Math.abs(a.alt-u.c.alt)>2200||!aligned(u.end,a,1100,35)){u.bad='position initiale non confirmée';return;}
+      u.start=true;
+    }
+    if(!a.onGround){
+      if(u.touched){u.bad='nouveau mouvement en vol après le toucher';return;}
+      if(freshState==='go around'){u.bad='remise de gaz de l’IA';return;}
+      // Ni la position de départ, ni l'acceptation du PLN ne prouvent une approche native.
+      if(finite(n,2,13)&&aligned(u.end,a)&&finite(a.alt-u.elev,300,4800)&&
+        Math.abs(a.alt-u.elev-n*320)<950&&fresh?.runway===u.end.name&&(freshState==='pattern'||freshState==='landing')&&
+        (!u.lastApproach||n<=u.lastApproach.n+0.12)){
+        u.approachSamples=(u.lastApproach&&a.at-u.lastApproach.at<=LIVE_MS?u.approachSamples:0)+1;
+        u.lastApproach={n,at:a.at};
+      }
+      if(!u.committed && n<=RELEASE_NM) {
+        if(u.approachSamples>=2&&u.lastApproach&&a.at-u.lastApproach.at<=2500) {
+          u.committed=true;this.log('Approche ATS CDG : '+u.c.callsign+' finale 27R confirmée dans MSFS');
+        }else u.bad='piste ou phase ATS non confirmée avant finale';
+      }
+      if(u.committed && (n< -0.5||n>RELEASE_NM+1||Math.abs(g.cross)>620))
+        u.bad='sortie de la trajectoire finale 27R';
+      return;
+    }
+    // Seule la transition observée en vol → au sol sur la bande prouve un toucher.
+    if(!u.touched){
+      if(u.committed&&u.lastAirAt&&a.at-u.lastAirAt<=LIVE_MS&&
+         g.along>=0&&g.along<=u.end.lengthM&&Math.abs(g.cross)<u.end.widthM/2+8&&
+         (freshState==='landing'||freshState==='rollout')&&a.gs>=40){
+        u.touched=true;this.log('Approche ATS CDG : '+u.c.callsign+' toucher 27R confirmé dans MSFS');
+      }else u.bad='toucher 27R non confirmé';
+    }else if(!u.vacated&&freshState==='taxi in'&&a.gs<=40&&!RW.onRunway(u.end,a)&&Math.abs(g.cross)>=u.end.widthM/2+45){
+      if(u.vacateAt&&a.at-u.vacateAt<=LIVE_MS){
+        u.vacated=true;this.log('Approche ATS CDG : '+u.c.callsign+' piste 27R dégagée, roulage confirmé dans MSFS');
+      }
+      u.vacateAt=a.at;
+    }else if(!u.vacated)u.vacateAt=null;
+  }
+  check(u,now) {
     const a=this.live(u,now);
-    return u.ready&&a&&distance(u.end,a)>RELEASE_NM&&Math.abs(RW.project(u.end,a).cross)<800&&
-      finite(a.track??a.hdg,0,360)&&geo.angle(u.end.hdg,a.track??a.hdg)<24 ? [{...a,objectId:u.id,callsign:u.c.callsign,type:u.c.type,to:u.c.to,source:'adsb-terminal',isLat:false,seenAt:a.at}]:[];
+    this.nativeProgress(u,a,now);
+    if(a&&!a.onGround)u.lastAirAt=a.at;
+    return a;
+  }
+  aircraft(now=Date.now()){return [...this.units.values()].flatMap(u=>{
+    const a=this.check(u,now);
+    const outer=a&&!a.onGround&&distance(u.end,a)>RELEASE_NM&&aligned(u.end,a,800,24);
+    const inner=a&&u.native&&u.committed&&(a.onGround?u.touched:true);
+    return u.ready&&!u.bad&&(outer||inner) ? [{...a,objectId:u.id,callsign:u.c.callsign,type:u.c.type,to:u.c.to,source:'adsb-terminal',
+      isLat:false,seenAt:a.at,nativeStage:u.vacated?'vacated':u.touched?'rollout':u.committed?'final':u.native?'native':'outer'}]:[];
   });}
-  rows(now=Date.now()){return this.aircraft(now).map(a=>({id:'terminal-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,lat:false,source:'adsb-terminal',kind:'ai',status:'ADS-B injecté · '+Math.round(a.alt)+' ft géom.'}));}
-  async remove(u){try{await this.sim.remove(u.id);if(this.units.get(u.c.callsign)===u)this.units.delete(u.c.callsign);}
-    catch(e){this.log('Approche ADS-B : retrait non confirmé ('+e.message+')');}}
+  rows(now=Date.now()){return this.aircraft(now).map(a=>({id:'terminal-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,lat:false,source:'adsb-terminal',kind:'ai',
+    status:({vacated:'Dégagement 27R confirmé',rollout:'Toucher 27R confirmé',final:'Finale 27R confirmée',native:'Approche ATS expérimentale'})[a.nativeStage]||
+      'ADS-B injecté · '+Math.round(a.alt)+' ft géom.'}));}
+  async remove(u, why){
+    try{await this.sim.remove(u.id);if(this.units.get(u.c.callsign)===u)this.units.delete(u.c.callsign);
+      if(why&&u.native)this.log('Approche ATS CDG : '+u.c.callsign+' retiré ('+why+')');
+    }catch(e){this.log('Approche ADS-B : retrait non confirmé ('+e.message+')');}
+  }
   async clear(){this.epoch++;this.status='off';this.observed=0;for(const u of this.units.values())await this.remove(u);}
-  async tick({user,airport,end,enabled,now,maxAi,scheduled=0,blocked=new Set(),contacts=[],density,radiusNm=25,isCurrent=()=>true,currentUser=()=>user}) {
+  async tick({user,airport,end,enabled,now,maxAi,scheduled=0,blocked=new Set(),contacts=[],density,radiusNm=25,nativeEnabled=false,scheduledFlights=[],airportDb={},nativeAllowed=()=>nativeEnabled,isCurrent=()=>true,currentUser=()=>user}) {
     const ready=enabled&&airport?.icao==='LFPG'&&position(airport)&&position(end?.threshold)&&position(user)&&
       finite(user.at,now-9000,now+1000)&&finite(user.simTime,now-900000,now+900000)&&geo.nm(user,airport)<=32&&
       (user.onGround||finite(user.alt,0,12000));
@@ -52,11 +134,13 @@ class TerminalTraffic {
     if(this.key!==key){this.key=key;this.observed=0;this.next=0;}
     const cap=Math.max(0,Math.min(CAP,Math.ceil(CAP*density/100),maxAi-scheduled));
     for(const u of this.units.values()){
-      const a=this.live(u,now);
-      if(!ready||u.key!==key||this.units.size>cap||blocked.has(u.c.callsign)||now-u.created>260000||
-        (!a&&now-(u.lastSeen||u.created)>22000)||(a&&(distance(end,a)<=RELEASE_NM||near(user,a)||geo.nm(user,a)>radiusNm*1.35))) {
-        await this.remove(u);continue;
-      }
+      const a=this.check(u,now);
+      const timeLimit=u.native?600000:260000;
+      const out=a&&(geo.nm(user,a)>radiusNm*1.35||
+        (!u.native&&distance(end,a)<=RELEASE_NM)||(u.native?nativeConflict(user,a,end,u.elev):near(user,a)));
+      const why=u.bad||(!ready||u.key!==key||this.units.size>cap||blocked.has(u.c.callsign)||u.native&&!nativeEnabled?'hors secteur ou option arrêtée':
+        now-u.created>timeLimit?'fin de suivi':!a&&now-(u.lastSeen||u.created)>22000?'contact simulateur perdu':out?'hors marge de suivi':null);
+      if(why){await this.remove(u,why);continue;}
       if(a&&!u.lastSeen)this.log('Approche ADS-B : '+u.c.callsign+' confirmé dans MSFS');
       if(a)u.lastSeen=now;
     }
@@ -84,21 +168,26 @@ class TerminalTraffic {
       if(!model){this.log('Approche ADS-B : '+c.callsign+' sans modèle disponible');continue;}
       let id;
       try{
-        id=await this.sim.createGuidedTerminal(model.title,c);
-        const unit={id,c,end,key,created:t,ready:false};
+        const origin=nativeEnabled&&![...this.units.values()].some(u=>u.native)?
+          scheduledOrigin(c,airport,end,scheduledFlights,airportDb,own.simTime):null;
+        const p=origin?this.nativePlan(c,origin,airport,end):null;
+        const native=!!p;
+        id=native?await this.sim.createTerminalNative(model.title,c.callsign,Number(c.callsign.match(/[0-9]+/)?.[0])||0,p.path,p.fraction)
+          :await this.sim.createGuidedTerminal(model.title,c);
+        const unit={id,c,end,key,created:t,ready:false,native,elev:airport.alt};
         this.units.set(c.callsign,unit);
-        if(epoch!==this.epoch||!isCurrent()){unit.created=t-260001;await this.remove(unit);return;}
-        await this.sim.setTerminalWaypoints(id,route(c,airport,end));
-        if(epoch!==this.epoch||!isCurrent()){await this.remove(unit);return;}
+        if(epoch!==this.epoch||!isCurrent()||(native&&!nativeAllowed())){unit.bad='option arrêtée';await this.remove(unit,unit.bad);return;}
+        if(!native)await this.sim.setTerminalWaypoints(id,route(c,airport,end));
+        if(epoch!==this.epoch||!isCurrent()||(native&&!nativeAllowed())){await this.remove(unit);return;}
         unit.ready=true;
-        this.log('Approche ADS-B : '+c.callsign+' créé, télémétrie en attente');
+        this.log((native?'Approche ATS CDG : ':'Approche ADS-B : ')+c.callsign+' créé, télémétrie en attente');
         break; // une seule introduction par lecture pour conserver une marge
       }catch(e){
         const u=this.units.get(c.callsign);
-        if(u){u.created=t-260001;await this.remove(u);}
+        if(u){u.bad='initialisation refusée';await this.remove(u,u.bad);}
         this.log('Approche ADS-B : '+c.callsign+' non injecté ('+e.message+')');
       }
     }
   }
 }
-module.exports={TerminalTraffic,candidate,route};
+module.exports={TerminalTraffic,candidate,route,scheduledOrigin};

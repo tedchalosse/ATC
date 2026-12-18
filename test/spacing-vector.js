@@ -1,0 +1,77 @@
+'use strict';
+const assert=require('node:assert/strict');
+const geo=require('../src/geo'), RW=require('../src/runways');
+const {vector}=require('../src/spacing-vector');
+const {Controller}=require('../src/controller');
+const apt={icao:'LFPG',lat:49.01,lon:2.55,alt:392,runways:[
+  {lat:49.0255,lon:2.5570,hdg:86,lengthM:4200,widthM:45,primary:'09L',secondary:'27R'},
+  {lat:49.015,lon:2.56,hdg:86,lengthM:4200,widthM:45,primary:'09R',secondary:'27L'}]};
+const r=RW.ends(apt.runways)[1], now=Date.UTC(2026,11,18,22);
+assert.equal(r.name,'27R');
+const pos=(n,d=0)=>{
+  const p=geo.dest(r.threshold,(r.hdg+180)%360,n);
+  return geo.dest(p,(r.hdg+90+360)%360,d);
+};
+const user={...pos(24),onGround:false,alt:5200,ialt:5130,agl:4808,ias:220,gs:225,hdg:r.hdg,magHdg:r.hdg-2,track:r.hdg,at:now};
+const lead={...pos(17),to:'LFPG',onGround:false,alt:4050,gs:168,track:r.hdg,at:now,objectId:30,callsign:'AFR1534'};
+const opts={user,airport:apt,runway:r,contacts:[lead],now,leadKey:lead.objectId,clearedFt:5000,profile:{ifNm:16.7,ft:5000}};
+const first=vector(opts);
+assert.match(first?.heading,/^\d{3}$/);
+assert.equal(first.stage,'offset');
+assert.equal(vector({...opts,contacts:[]}),null);
+assert.equal(vector({...opts,user:{...user,...pos(20)}}),null);
+assert.equal(vector({...opts,user:{...user,magHdg:undefined}}),null);
+assert.equal(vector({...opts,starMin:6000}),null);
+assert.equal(vector({...opts,contacts:[lead,{...lead,...pos(23),objectId:31}]}),null);
+assert.equal(vector({...opts,contacts:[{...lead,at:now-6000}]}),null);
+const returned={...user,...pos(22.7,first.side*.42),at:now+28000};
+assert.equal(vector({...opts,user:returned,now:now+28000,contacts:[{...lead,...pos(15.7),at:now+28000}],current:first})?.stage,'join');
+let t=now;
+const c=new Controller({delay:0,now:()=>t,settings:{lang:'fr',hearOthers:false}});
+const plan=require('../src/simbrief').parse({general:{icao_airline:'LAT',flight_number:'01',initial_altitude:'30000'},
+  origin:{icao_code:'LFLL',pos_lat:'45.73',pos_long:'5.09'},destination:{icao_code:'LFPG',plan_rwy:'27R',pos_lat:'49.01',pos_long:'2.55'},navlog:{fix:[]}});
+c.setPlan(plan);
+c.setAirports({icao:'LFLL',lat:45.73,lon:5.09,alt:821,runways:[]},apt);
+assert.equal(c.setRunwayChoice('arr',c.runwayChoices().arr.flight,'27R').ok,true);
+c.station='approach'; c.stationAptKey='arr'; c.phase='approach'; c.clearedFt=5000;
+c.lastUser=user; c.aircraft=[lead];
+c.arrivalSpacing={issuedAt:now-5000,objectId:lead.objectId,runway:r.name};
+const tx=[];c.on('tx',m=>{if(m.kind==='atc')tx.push(m);});
+assert.equal(c.trySpacingVector(),true);
+assert.equal(tx.at(-1)?.purpose,'arrival-spacing-vector');
+assert(c.expect);
+c.pilotSays('cap '+first.heading,'readback');
+setTimeout(()=>{
+  assert.equal(c.expect,null);
+  t+=28000;
+  c.tick(returned,[{...lead,...pos(15.7),at:t}]);
+  assert.equal(tx.at(-1)?.purpose,'arrival-spacing-rejoin');
+  assert.equal(c.clearedFt,5000);
+  assert.equal(c.phase,'approach');
+  console.log('LFPG 27R : cap après réponse impossible, retour à l’axe, exclusion trafic parallèle/proche et palier intact');
+},10);
+
+const rCtl=new Controller({delay:0,now:()=>now,settings:{lang:'fr',hearOthers:false}});
+rCtl.setPlan(plan);
+rCtl.setAirports({icao:'LFLL',lat:45.73,lon:5.09,alt:821,runways:[]},apt);
+rCtl.lastUser={...user,wind:{dir:266,kt:8}};
+rCtl.setMetar('LFPG',{wind:{dir:266,kt:8}});
+rCtl.phase='cruise';rCtl.station='center';rCtl.stationAptKey=null;
+assert.equal(rCtl.setRunwayChoice('arr',rCtl.runwayChoices().arr.flight,'27R').ok,true);
+const radio=[];
+rCtl.on('tx',m=>{if(m.kind==='atc')radio.push(m);});
+assert.equal(rCtl.tryRequestedRunway(null),true);
+assert.match(radio.at(-1).text,/précisez la piste souhaitée/);
+assert.equal(rCtl.arrRwy.name,'27R');
+assert.equal(rCtl.tryRequestedRunway('27L'),true);
+assert.equal(rCtl.arrRwy.name,'27L');
+assert.equal(rCtl.flags.trackerArrival.rwy,'27L');
+assert.equal(radio.at(-1).expectedApproach.rwy,'27L');
+assert.equal(rCtl.tryRequestedRunway('27R'),true);
+assert.match(radio.at(-1).text,/indisponible à cette phase/);
+assert.equal(rCtl.arrRwy.name,'27L');
+const mid=geo.dest(r.threshold,r.hdg,1), beside=geo.dest(mid,(r.hdg+90)%360,.065);
+const crossing={...beside,onGround:true,gs:25,track:(r.hdg+270)%360};
+assert.equal(RW.traffic(r,[crossing]).on[0]?.predictedCrossing,true);
+assert.equal(RW.traffic(r,[{...crossing,track:r.hdg}]).free,true);
+assert.equal(RW.traffic(r,[{...crossing,track:(r.hdg+90)%360}]).free,true);

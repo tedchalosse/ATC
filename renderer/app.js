@@ -179,23 +179,39 @@ async function say(text, intent, byVoice) {
 $('sendForm').addEventListener('submit', (e) => { e.preventDefault(); say($('msg').value); $('msg').value = ''; });
 
 // ---------- bouton « Parler » ----------
-let recording = false;
+let recording = false, pttBusy = false, startingMic = null;
 async function pttDown() {
-  if (recording) return;
-  recording = true; showPtt(true);
-  try { await Radio.startRec(); } catch (e) { recording = false; showPtt(false); $('pttHint').textContent = 'Micro inaccessible : ' + e.message; }
+  if (recording || pttBusy) return;
+  recording = true; pttBusy = true; showPtt(true);
+  Radio.beginPtt();
+  startingMic=Radio.startRec();
+  try { await startingMic; }
+  catch (e) {
+    if (recording) {
+      recording=false; pttBusy=false; startingMic=null; showPtt(false); Radio.releasePtt();
+      $('pttHint').textContent='Micro inaccessible : '+e.message;
+    }
+  }
 }
 async function pttUp() {
   if (!recording) return;
-  recording = false; showPtt(false);
-  const wav = Radio.stopRec();
-  if (!wav) { $('pttHint').textContent = 'Message trop court : maintenez le bouton pendant que vous parlez.'; return; }
-  $('pttHint').textContent = 'Transcription…';
-  const r = await window.api.listen(wav);
-  if (r.error) { $('pttHint').textContent = r.error; return; }
-  if (!r.text) { $('pttHint').textContent = 'Je n’ai pas compris, recommencez.'; return; }
-  $('pttHint').textContent = '';
-  say(r.text, null, true);
+  recording=false; showPtt(false);
+  try {
+    await startingMic;
+    const wav=Radio.stopRec();
+    Radio.endPttCapture();
+    if (!wav) { $('pttHint').textContent='Message trop court : maintenez le bouton pendant que vous parlez.'; return; }
+    $('pttHint').textContent='Transcription…';
+    const r=await window.api.listen(wav);
+    if (r.error) { $('pttHint').textContent=r.error; return; }
+    if (!r.text) { $('pttHint').textContent='Je n’ai pas compris, recommencez.'; return; }
+    $('pttHint').textContent='';
+    await say(r.text,null,true);
+  } catch (e) {
+    $('pttHint').textContent='Radio : '+e.message;
+  } finally {
+    pttBusy=false; startingMic=null; Radio.releasePtt();
+  }
 }
 function showPtt(active) {
   for (const id of ['ptt', 'radarPtt']) {
@@ -213,7 +229,8 @@ document.addEventListener('keydown', (e) => {
   if (learning) { e.preventDefault(); learnDone({ kind: 'key', code: e.code, pad: -1, button: -1 }); return; }
   if (ptt.kind === 'key' && e.code === ptt.code && !typing() && !e.repeat) { e.preventDefault(); pttDown(); }
 });
-document.addEventListener('keyup', (e) => { if (ptt.kind === 'key' && e.code === ptt.code && !typing()) { e.preventDefault(); pttUp(); } });
+document.addEventListener('keyup', (e) => { if (ptt.kind === 'key' && e.code === ptt.code && recording) { e.preventDefault(); pttUp(); } });
+window.addEventListener('blur',pttUp);
 // bouton du joystick (lu quand la fenêtre d'ATC est au premier plan)
 let padPrev = {};
 function pollPads() {
@@ -386,7 +403,7 @@ function render(s) {
       '. Source : adsb.lol, temps réel ; choix habituel si données insuffisantes ou incompatibles.';
   } else runwayInfo.textContent = '';
   $('qTitle').textContent = 'File d’attente piste ' + (['approach', 'final', 'landed'].includes(a.phase) ? (a.arrRwy || '') : (a.depRwy || ''));
-  $('queue').innerHTML = (a.queue || []).length ? a.queue.map((x, i) => `<div><span><b>${i + 1}.</b> ${esc(x.callsign)}</span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Piste libre.</div>';
+  $('queue').innerHTML = (a.queue || []).length ? a.queue.map(x => `<div><span><b>${esc(x.callsign)}</b></span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Aucun trafic suivi sur cet axe.</div>';
   const vw = !s.voice.ready ? 'Pas de clé Azure : les messages s’affichent sans voix. Ajoutez votre clé dans les Réglages.' : s.voice.error;
   $('voiceWarn').hidden = !vw; $('voiceWarn').textContent = vw || '';
   $('pttHint').textContent = $('pttHint').textContent || `Maintenez « Parler » ou ${pttLabel(s.settings.ptt)} pour parler.`;
@@ -404,6 +421,9 @@ function render(s) {
   if(cruiseInfo?.enabled)$('scheduleSummary').textContent += ' · ADS-B : '+cruiseInfo.confirmed+' confirmé(s), '+(cruiseStatus[cruiseInfo.status] || 'en attente');
   const terminal=s.traffic.terminal;
   if(terminal?.enabled)$('scheduleSummary').textContent += ' · CDG ADS-B : '+terminal.observed+' observé(s), '+terminal.confirmed+' injecté(s) confirmé(s) · '+(cruiseStatus[terminal.status]||'en attente');
+  const fps=s.traffic.performance;
+  if(fps?.fps!=null && s.traffic.enabled)
+    $('scheduleSummary').textContent += ' · '+fps.fps+' FPS MSFS'+(fps.level?' · trafic lointain réduit':'');
   const aptTraffic=s.traffic.airport;
   if (aptTraffic?.enabled) $('scheduleSummary').textContent += aptTraffic.icao
     ? ' · '+aptTraffic.icao+' : '+aptTraffic.confirmed+' renfort(s) simulé(s)' : ' · Renfort aéroport en attente';
@@ -431,6 +451,7 @@ function fillForm(st) {
   $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false; $('sCopilot').checked = !!st.copilotMode; $('sGsxStand').checked = st.gsxStand !== false; $('sLowMem').checked = st.lowMemory === true; $('sTestChannel').checked = !!st.testChannel;
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
+  $('sLiveTerminalNative').checked=st.liveTerminalNative === true;
   $('sLiveTerminalTraffic').checked=st.liveTerminalTraffic === true;
   $('sAirportTraffic').checked = st.airportTraffic === true;
   $('sLiveCruiseTraffic').checked = st.liveCruiseTraffic === true;
@@ -442,7 +463,7 @@ $('save').addEventListener('click', async () => {
     gsxPushback: $('sGsxPushback').checked, followRealRunways: $('sRealRunways').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
-    liveTerminalTraffic: $('sLiveTerminalTraffic').checked, airportTraffic: $('sAirportTraffic').checked, liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,
+    liveTerminalNative: $('sLiveTerminalNative').checked, liveTerminalTraffic: $('sLiveTerminalTraffic').checked, airportTraffic: $('sAirportTraffic').checked, liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,
     skipBooked: $('sBooked').checked
   });
   formLoaded = false; render(s);

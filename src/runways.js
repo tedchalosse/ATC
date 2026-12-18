@@ -147,6 +147,22 @@ function overRunway(e, p) {
   const q = project(e,p);
   return q.along >= -150 && q.along <= e.lengthM + 150 && Math.abs(q.cross) < e.widthM / 2 + 25;
 }
+// Mouvement au sol prévu d'après une position et une route de la simulation,
+// pas d'occupation de la piste voisine juste parce qu'elle est parallèle.
+function crossingRunway(e,p) {
+  const track=p?.track??p?.hdg;
+  if(!p?.onGround||![p.lat,p.lon,p.gs,track].every(Number.isFinite)||p.gs<8||p.gs>85)return false;
+  const angle=geo.angle(track,e.hdg);
+  if(angle<24||angle>156)return false;
+  const from=project(e,p), edge=e.widthM/2+25;
+  if(Math.abs(from.cross)>170||Math.abs(from.cross)<=edge)return false;
+  const to=project(e,geo.dest(p,track,p.gs*9/3600));
+  const inside=Math.sign(from.cross)*edge;
+  const fraction=(inside-from.cross)/(to.cross-from.cross);
+  if(!Number.isFinite(fraction)||fraction<0||fraction>1)return false;
+  const at=from.along+fraction*(to.along-from.along);
+  return at>=-75&&at<=e.lengthM+75;
+}
 // en courte finale (moins de 'nmMax' NM du seuil, aligné, en descente basse)
 function onFinal(e, p, nmMax) {
   if (!p || p.onGround) return false;
@@ -162,6 +178,7 @@ function traffic(e, aircraft, opts) {
   for (const a of aircraft) {
     if (onRunway(e, a)) on.push(a);
     else if (overRunway(e,a)) on.push({...a, lowPass:true});
+    else if (crossingRunway(e,a)) on.push({...a,predictedCrossing:true});
     else if (onFinal(e, a, o.finalNm || 5)) final.push(Object.assign({ distNm: Math.round(-project(e, a).along / geo.M_PER_NM * 10) / 10 }, a));
   }
   final.sort((a, b) => a.distNm - b.distNm);

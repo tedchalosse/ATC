@@ -1,6 +1,7 @@
 'use strict';
 
 const { splitCallsign, DAY, STAY_AFTER } = require('./schedule');
+const { flightKey } = require('./flight-identity');
 const API = 'https://aeroapi.flightaware.com/aeroapi';
 const ICAO = /^[A-Z0-9]{4}$/;
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z$/;
@@ -21,7 +22,7 @@ function scheduledFlight({callsign, from, to, dep, arr, type}) {
   if (!cs || !ICAO.test(from) || !ICAO.test(to) || from === to ||
       !Number.isFinite(duration) || duration < 10 * 60000 || duration > DAY) return null;
   return { id: `schedule-${callsign}-${from}-${to}-${dep}`, callsign, airline:cs.airline, num:cs.num,
-    from, to, dep, arr, type:/^[A-Z0-9]{2,4}$/.test(type) ? type : '', lat:false };
+    from, to, dep, arr, type:/^[A-Z0-9]{2,4}$/.test(type) ? type : '', lat:false, source:'schedule' };
 }
 
 function mergeFlights(...lists) {
@@ -89,20 +90,22 @@ async function fetchSchedule({key, icao, direction, date, fetcher = globalThis.f
 }
 
 // Les vols actifs peuvent continuer au-delà de leur heure d’arrivée programmée.
-const commonAirlines = {TOM:'BY', AFR:'AF', BAW:'BA', EXS:'LS', EZY:'U2'};
 function flightsForSim(lat, real, simTime, ownCallsign, active = new Set()) {
-  const mine = String(ownCallsign || '').replace(/\s/g,'').toUpperCase();
+  const mine = flightKey(ownCallsign);
   const unique = new Map();
-  const ordered = real.slice().sort((a,b) => Number(active.has(b.id)) - Number(active.has(a.id)) || a.dep-b.dep);
+  const priority=f=>active.has(f.id) ? 0 : f.dep<=simTime && f.arr>=simTime ? 1 :
+    f.dep>simTime && f.dep<=simTime+90*60000 ? 2 : f.arr<simTime ? 3 : 4;
+  const ordered=real.slice().sort((a,b)=>priority(a)-priority(b) ||
+    Math.abs(a.dep-simTime)-Math.abs(b.dep-simTime) || a.dep-b.dep);
   for (const f of [...lat,...ordered]) {
-    const prefix = commonAirlines[f.airline];
-    const iata = prefix && prefix + f.callsign.slice(3);
-    if (f.callsign === mine || iata === mine || unique.has(f.callsign)) continue;
+    const key=flightKey(f.callsign);
+    if (!key || key===mine || unique.has(key)) continue;
     if (!f.lat && (f.dep > simTime + 12 * 3600000 ||
         f.arr < simTime - (active.has(f.id) ? 3 * 3600000 : STAY_AFTER))) continue;
-    unique.set(f.callsign, f);
+    unique.set(key, !f.lat && !f.source ? {...f,source:'schedule'} : f);
   }
-  return [...unique.values()];
+  return [...unique.values()].sort((a,b)=>Number(!!b.lat)-Number(!!a.lat) ||
+    Number(active.has(b.id))-Number(active.has(a.id)) || a.dep-b.dep);
 }
 
 module.exports = { importCsv, fetchSchedule, mergeFlights, flightsForSim };

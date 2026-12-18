@@ -11,8 +11,10 @@ const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstant
 
 const DEF_USER = 1, REQ_USER = 1;
 const DEF_AI = 2;
-const DEF_CRUISE_ROUTE = 5;
+const DEF_CRUISE_ROUTE = 5, DEF_AI_STATE = 6;
 const DEF_FAC = 3;
+const EVT_FRAME_TRAFFIC=70;
+const { FramePressure }=require('./frame-pressure');
 const DEF_TAXI = 4; // réseau de roulage (points, parkings, chemins, noms)
 let nextReq = 100;
 const f64 = (b) => { try { return b.readFloat64(); } catch (e) { return NaN; } };
@@ -43,11 +45,14 @@ class Sim extends EventEmitter {
     super();
     this.handle = null; this.connected = false; this.simName = '';
     this.user = null;
+    this.framePressure=new FramePressure(); this.measureTrafficFrames=false; this.frameSubscription=null;
     this.live = new Map();         // objectId → { lat, lon, alt, gs, onGround, hdg, at }
     this.pending = new Map();      // requestId → { resolve, reject, timer }
     this.sends = new Map();        // paquet envoyé → requestId (pour relier une erreur du simu à sa demande)
     this.facReq = new Map();       // requestId → { resolve, data, timer }
     this.objReq = new Map();
+    this.nativeReq=new Map();
+    this.nativeState=new Map();
     this.stopped = false;
     this.expiredCruise = new Set();
   }
@@ -71,9 +76,33 @@ class Sim extends EventEmitter {
 
   status() { return { connected: this.connected, name: this.simName }; }
 
+  setTrafficFrames(active) {
+    this.measureTrafficFrames=!!active;
+    const h=this.handle;
+    if(!h)return;
+    if(this.measureTrafficFrames && this.frameSubscription!==h) {
+      try { h.subscribeToSystemEvent(EVT_FRAME_TRAFFIC,'Frame'); this.frameSubscription=h; }
+      catch (_) { this.frameSubscription=null; }
+    } else if(!this.measureTrafficFrames && this.frameSubscription===h) {
+      this.framePressure.reset();
+      try { h.unsubscribeFromSystemEvent(EVT_FRAME_TRAFFIC); } catch (_) { /* Aucune mesure conservée. */ }
+      this.frameSubscription=null;
+    }
+  }
+
   setup(h) {
+    this.framePressure.reset();this.frameSubscription=null;
+    h.on('eventFrame',evt=>{
+      if(this.handle===h&&this.measureTrafficFrames&&(evt.clientEventId??evt.eventId)===EVT_FRAME_TRAFFIC)
+        this.framePressure.observe(evt.frameRate,evt.simSpeed);
+    });
+    this.setTrafficFrames(this.measureTrafficFrames);
     for (const [n, u] of USER_VARS) h.addToDataDefinition(DEF_USER, n, u, SimConnectDataType.FLOAT64);
     h.requestDataOnSimObject(REQ_USER, DEF_USER, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.SECOND);
+    try {
+      h.addToDataDefinition(DEF_AI_STATE,'AI TRAFFIC STATE',null,SimConnectDataType.STRING32);
+      h.addToDataDefinition(DEF_AI_STATE,'AI TRAFFIC ASSIGNED RUNWAY',null,SimConnectDataType.STRING32);
+    } catch { /* pas d’état : arrêt du prototype avant finale */ }
     for (const [n, u] of AI_VARS) h.addToDataDefinition(DEF_AI, n, u, SimConnectDataType.FLOAT64);
     for (const f of ['OPEN AIRPORT', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'NAME64',
       'OPEN RUNWAY', 'LATITUDE', 'LONGITUDE', 'ALTITUDE', 'HEADING', 'LENGTH', 'WIDTH', 'PRIMARY_NUMBER', 'PRIMARY_DESIGNATOR', 'SECONDARY_NUMBER', 'SECONDARY_DESIGNATOR', 'CLOSE RUNWAY',
@@ -89,6 +118,14 @@ class Sim extends EventEmitter {
 
     h.on('simObjectData', (d) => {
       const b = d.data;
+      if (this.nativeReq.get(d.objectID)===d.requestID) {
+        try {
+          const value=String(b.readString32()).replace(/\0/g,'').trim().toLowerCase();
+          const runway=String(b.readString32()).replace(/\0/g,'').trim().toUpperCase();
+          if (/^[a-z0-9 &-]{1,32}$/.test(value))this.nativeState.set(d.objectID,{value,runway,at:Date.now()});
+        } catch { /* ne pas interpréter une valeur absente */ }
+        return;
+      }
       if (d.requestID === REQ_USER) {
         const v = USER_VARS.map(() => f64(b));
         const [lat, lon, alt, ialt, agl, gs, ias, vs, hdg, ground, eng, pbrake, wdir, wspd, temp, slp, vis, zulu, day, month, year, magHdg] = v;
@@ -122,6 +159,7 @@ class Sim extends EventEmitter {
       }
       this.pending.delete(r.requestID); clearTimeout(p.timer);
       this.watch(r.objectID);
+      if (p.nativeTerminal) this.watchNativeTerminal(r.objectID);
       p.resolve(r.objectID);
     });
     h.on('facilityData', (d) => {
@@ -171,7 +209,7 @@ class Sim extends EventEmitter {
     });
     const lost = () => {
       if (this.handle !== h) return;
-      this.connected = false; this.handle = null; this.user = null; this.live.clear(); this.objReq.clear();
+      this.connected = false; this.handle = null; this.user = null; this.framePressure.reset(); this.frameSubscription=null; this.live.clear(); this.objReq.clear(); this.nativeReq.clear(); this.nativeState.clear();
       for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('Simulateur déconnecté')); }
       this.pending.clear(); this.expiredCruise.clear(); this.cruiseRouteHandle=null;
       this.emit('status', this.status());
@@ -187,13 +225,20 @@ class Sim extends EventEmitter {
     this.handle.requestDataOnSimObject(req, DEF_AI, objectId, SimConnectPeriod.SECOND); // toutes les secondes pour anticiper les conflits au sol
   }
 
+  watchNativeTerminal(id) {
+    const req=newReq();
+    this.nativeReq.set(id,req);
+    try { this.handle.requestDataOnSimObject(req,DEF_AI_STATE,id,SimConnectPeriod.SECOND); }
+    catch { this.nativeReq.delete(id); }
+  }
+  terminalNativeState(id) { return this.nativeState.get(id); }
   objects() { return this.live; }
 
-  wait(reqId, sendId, ms, what) {
+  wait(reqId, sendId, ms, what, nativeTerminal=false) {
     this.sends.set(sendId, reqId);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(reqId); reject(new Error(what + ' : pas de réponse du simulateur')); }, ms);
-      this.pending.set(reqId, { resolve, reject, timer });
+      this.pending.set(reqId, { resolve, reject, timer, nativeTerminal });
     });
   }
 
@@ -206,6 +251,21 @@ class Sim extends EventEmitter {
     if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
     const req = newReq();
     return this.wait(req, this.handle.aICreateEnrouteATCAircraft(title, tail, flightNumber, planPath, fraction, false, req), 20000, 'Création en vol');
+  }
+  createTerminalNative(title, tail, flightNumber, planPath, fraction) {
+    const h=this.handle;
+    if(!h || !/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(tail) || fraction!==1.5 || !planPath)
+      return Promise.reject(new Error('Plan ATS d’approche introuvable ou invalide'));
+    const req=newReq();
+    // Legacy réservé aux modèles non modulaires sélectionnés par FSLTL.
+    return this.wait(req,h.aICreateEnrouteATCAircraft(title,tail,flightNumber,planPath,fraction,false,req),8500,'Création ATS approche',true)
+      .catch(e=>{
+        if(this.handle===h && /pas de réponse/.test(e.message)){
+          this.expiredCruise.add(req);
+          setTimeout(()=>this.expiredCruise.delete(req),60000).unref?.();
+        }
+        throw e;
+      });
   }
   createGuidedCruise(title, contact) { return this.createGuidedTraffic(title,contact,false); }
   createGuidedTerminal(title, contact) { return this.createGuidedTraffic(title,contact,true); }
@@ -263,7 +323,7 @@ class Sim extends EventEmitter {
     const req = this.objReq.get(objectId);
     // En cas de refus immédiat, garder le suivi pour réessayer au prochain relevé.
     if (this.handle) await this.handle.aIRemoveObject(objectId, newReq());
-    this.live.delete(objectId); this.objReq.delete(objectId);
+    this.live.delete(objectId); this.objReq.delete(objectId); this.nativeReq.delete(objectId); this.nativeState.delete(objectId);
     if (!this.handle) return Promise.resolve();
     try { if (req != null) this.handle.requestDataOnSimObject(req, DEF_AI, objectId, SimConnectPeriod.NEVER); } catch (e) { /* rien */ }
     return Promise.resolve();
