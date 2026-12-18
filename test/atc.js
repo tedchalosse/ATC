@@ -106,6 +106,49 @@ const OFP = {
     assert(/^[1-7][0-7]{3}$/.test(squawkFor('x')));
   });
 
+  await test('radio IFR : répéter la clairance en attente, vérifier le palier FR/EN et isoler la fréquence', async () => {
+    const flush = () => new Promise(resolve=>setTimeout(resolve,5));
+    for (const lang of ['fr','en']) {
+      const c=new Controller({delay:0,settings:{lang}});
+      c.setPlan(simbrief.parse(OFP)); c.setAirports(LFPG,LFML);
+      c.tick({lat:49.004,lon:2.571,onGround:true,gs:0,ialt:392,agl:0,engines:false,parkingBrake:true,wind:{dir:260,kt:12}},[]);
+      // Cas typiques d'une montée initiale exprimée en FL et d'une altitude en pieds.
+      if (lang==='en') c.initialClimb=()=>({kind:'alt',ft:7000});
+      const last=()=>c.log.filter(m=>m.kind==='atc').at(-1);
+      const ask=async phrase=>{c.pilotSays(phrase); await flush();};
+      await ask(lang==='fr'?'demandons la clairance IFR':'request IFR clearance');
+      const original=last(), level=c.initialAlt;
+      assert(original.purpose==='initial-clearance');
+      await ask(lang==='fr'?'confirmez le niveau':'confirm altitude');
+      assert.notEqual(last().text,original.text);
+      await ask(lang==='fr'?'répétez':'say again');
+      assert.equal(last().text,original.text,'répète la clairance, pas la réponse informative');
+      assert.equal(last().purpose,undefined,'une répétition ne renvoie pas d’ordre au copilote');
+      assert.equal(c.clearedFt,7000);
+      assert.deepEqual(c.expect.initialClimb,level);
+
+      const levelText=lang==='fr'?'niveau 70':'7000 ft';
+      await ask(c.readbackText().replace(levelText,lang==='fr'?'niveau 80':'8000 ft'));
+      assert.match(last().text,/négatif|negative/);
+      assert.equal(c.station,'clearance');
+      // Appliquer la même vérification après une correction : un indicatif ne remplace pas l'altitude.
+      await ask(c.readbackText().replace(levelText,''));
+      assert.match(last().text,/négatif|negative/);
+      assert.equal(c.station,'clearance');
+      await ask(c.readbackText().replace(levelText,lang==='fr'?'niveau sept zéro':'seven thousand feet'));
+      assert.equal(c.station,'ground');
+      assert.equal(c.expect,null);
+      await ask(lang==='fr'?'répétez':'say again');
+      assert.match(last().text,/aucune instruction précédente|no previous instruction/);
+      assert.equal(last().role,'ground');
+    }
+    assert(pilot.initialClimbReadbackOk(pilot.parse('montons sept mille pieds'),{kind:'alt',ft:7000}));
+    assert(pilot.initialClimbReadbackOk(pilot.parse('climbing 7,000 feet'),{kind:'alt',ft:7000}));
+    assert(!pilot.initialClimbReadbackOk(pilot.parse('flight level seven zero'),{kind:'alt',ft:7000}));
+    assert(!pilot.initialClimbReadbackOk(pilot.parse('niveau 70 puis niveau 80'),{kind:'fl',fl:70}));
+    assert(!pilot.initialClimbReadbackOk(pilot.parse('piste 07, transpondeur 7070'),{kind:'fl',fl:70}));
+  });
+
   // ---------- un vol complet, de la porte à la porte ----------
   await test('vol complet LFPG → LFML avec le contrôle', async () => {
     let t = Date.UTC(2026, 11, 11, 16, 0);

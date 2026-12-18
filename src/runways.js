@@ -141,6 +141,12 @@ function onRunway(e, p) {
   const q = project(e, p);
   return q.along > -150 && q.along < e.lengthM + 150 && Math.abs(q.cross) < e.widthM / 2 + 25;
 }
+// L'arrondi commence parfois avant que SimConnect ne signale le contact au sol.
+function overRunway(e, p) {
+  if (!p || p.onGround || !Number.isFinite(p.agl) || p.agl < -30 || p.agl > 100) return false;
+  const q = project(e,p);
+  return q.along >= -150 && q.along <= e.lengthM + 150 && Math.abs(q.cross) < e.widthM / 2 + 25;
+}
 // en courte finale (moins de 'nmMax' NM du seuil, aligné, en descente basse)
 function onFinal(e, p, nmMax) {
   if (!p || p.onGround) return false;
@@ -155,6 +161,7 @@ function traffic(e, aircraft, opts) {
   const on = [], final = [];
   for (const a of aircraft) {
     if (onRunway(e, a)) on.push(a);
+    else if (overRunway(e,a)) on.push({...a, lowPass:true});
     else if (onFinal(e, a, o.finalNm || 5)) final.push(Object.assign({ distNm: Math.round(-project(e, a).along / geo.M_PER_NM * 10) / 10 }, a));
   }
   final.sort((a, b) => a.distNm - b.distNm);

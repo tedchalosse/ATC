@@ -34,7 +34,7 @@ function parse(raw) {
   const t = wordsToDigits(t0);
   const out = { text: raw, norm: t, intent: 'readback', level: requestedLevel(t), numbers: (t.match(/\d+/g) || []) };
   if (!t) { out.intent = 'none'; return out; }
-  if (has(t, 'repetez', 'repeter', 'say again', 'repeat', 'pardon')) out.intent = 'sayagain';
+  if (has(t, 'repetez', 'repeter', 'redis(?:ez)?', 'say again', 'repeat', 'pardon')) out.intent = 'sayagain';
   else if (/\b(confirm(?:ez|er)?|confirmation)\b/.test(t) && /\b(niveau|altitude|level)\b/.test(t)) out.intent = 'confirmlevel';
   else if (has(t, 'radio check', 'essai radio')) out.intent = 'radiocheck';
   else if (/(clearance|clairance|autorisation|ifr|plan de vol)/.test(t) && has(t, 'demand\\w*', 'request\\w*', 'pret a copier', 'ready to copy', 'pour', 'to')) out.intent = 'clearance';
@@ -66,4 +66,17 @@ function readbackOk(parsed, required) {
   });
 }
 
-module.exports = { parse, readbackOk, norm, wordsToDigits, requestedLevel };
+// Une montée initiale collationnée doit nommer le niveau (ou l'altitude), pas un
+// nombre du transpondeur, de la piste ou de l'indicatif qui lui ressemble.
+function initialClimbReadbackOk(parsed, climb) {
+  if (!climb) return true;
+  const t = parsed.norm;
+  const levels = [...t.matchAll(/\b(?:flight level|fl|niveau|level) ?(\d{1,3})\b/g)].map(m=>Number(m[1]));
+  const alts = [...t.matchAll(/\b(?:(\d{1,2}) (?:mille|thousand|000)|(\d{4,5})|(mille)) (?:pieds|feet|foot|ft)\b/g)]
+    .map(m => m[1] ? Number(m[1])*1000 : m[2] ? Number(m[2]) : 1000);
+  const values = climb.kind==='fl' ? levels : alts;
+  const expected = climb.kind==='fl' ? climb.fl : climb.ft;
+  return values.length>0 && values.every(value=>value===expected) && (climb.kind==='fl' ? !alts.length : !levels.length);
+}
+
+module.exports = { parse, readbackOk, initialClimbReadbackOk, norm, wordsToDigits, requestedLevel };
