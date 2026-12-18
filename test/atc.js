@@ -436,8 +436,9 @@ const OFP = {
     t += 60000; c.tick(gate, [lining]);
     const ai = out.filter((m) => m.kind === 'atc-ai' || m.kind === 'ai');
     assert.strictEqual(ai.length, 2);
-    assert(/Air France 1534, piste 26R, autorisé décollage/.test(ai[0].text), ai[0].text);
-    assert(/autorisé décollage piste 26R, Air France 1534/.test(ai[1].text), ai[1].text);
+    assert.match(ai[0].text, /Air France 1534, sur la piste 26R/);
+    assert.match(ai[1].text, /Air France 1534, reçu/);
+    assert.doesNotMatch(ai.map(m=>m.text).join(' '), /autorisé/);
     t += 5000; c.tick(gate, [lining]);
     assert.strictEqual(out.length, 2, 'pas de répétition');
   });
