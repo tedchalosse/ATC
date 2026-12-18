@@ -9,6 +9,7 @@ const fir = require('./fir');
 const { nextCenter } = require('./next-center');
 const descent = require('./descent');
 const approach = require('./approach');
+const { sequence: sequenceArrival } = require('./arrival-sequence');
 const { publishedInitialClimb } = require('./departure-climb');
 const { runway, procedure } = require('./simbrief');
 function speakSid(id, lang) {
@@ -86,6 +87,7 @@ class Controller extends EventEmitter {
     clearTimeout(this.copilotTimer);
     this.depRwy = null; this.arrRwy = null; this.observedSelection = {}; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
+    this.arrivalSpacing = null;
     this.departureTrafficWatch = { runway: null, blocked: new Map(), lost: new Set() };
     this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];
     this.holds = new Map(); this.log = []; this.taxiRoute = null; this.mapInstruction = null;
@@ -1137,6 +1139,30 @@ class Controller extends EventEmitter {
     return !!this.giveDescent(false, target);
   }
 
+  tryArrivalSpacing(user) {
+    if (this.station!=='approach' || this.phase!=='approach' || this.expect ||
+        this.flags.needCheckin || this.flags.ilsPending || Number.isFinite(this.flags.goAroundAt)) return false;
+    const now=this.now();
+    const row=sequenceArrival({airport:this.arr,runway:this.arrRwy,user,contacts:this.aircraft,now,ownCallsign:this.plan.callsign});
+    if (!row) { if (!this.arrivalSpacing?.issuedAt) this.arrivalSpacing=null; return false; }
+    let prev=this.arrivalSpacing;
+    if (!prev || prev.runway!==row.runway || (!prev.issuedAt && (prev.objectId!==row.objectId || now-prev.lastSeen>6000))) {
+      this.arrivalSpacing={...row,firstSeen:now,lastSeen:now,ownAt:user.at ?? user.seenAt};
+      return false;
+    }
+    prev.lastSeen=now;
+    // Deux mesures propres, dans le temps, avant de parler. Une seule instruction
+    // de vitesse par piste, limitée à l'approche intermédiaire.
+    if (prev.issuedAt || now-prev.firstSeen<2500 || (user.at ?? user.seenAt)<=prev.ownAt || row.leadAt<=prev.leadAt) return false;
+    const fr=this.lang(this.arr.icao)==='fr', lang=fr?'fr':'en';
+    this.arrivalSpacing={...row,issuedAt:now};
+    const speed={text:String(row.speed),say:P.digits(String(row.speed),lang)};
+    const lead=P.callsign(row.callsign,lang);
+    this.say('approach','arr',[fr?'si possible, réduisez à':'if able, reduce speed to',speed,fr?'nœuds jusqu’à 12 nautiques du seuil':'knots until 12 miles from threshold',
+      ',',fr?'trafic devant vous':'traffic ahead',lead],null,null,{purpose:'arrival-spacing'});
+    return true;
+  }
+
   tryLanding(asked) {
     const e = this.arrRwy;
     const lang = this.lang(this.plan.dest.icao); const fr = lang === 'fr';
@@ -1322,9 +1348,10 @@ class Controller extends EventEmitter {
               {text:vector, say:P.digits(vector,lang)}, ',', fr ? 'interceptez le localizer' : 'intercept the localizer', ',',
               descending ? (fr ? 'poursuivez la descente autorisée' : 'continue cleared descent') :
                 (fr ? 'maintenez votre altitude' : 'maintain present altitude')], [vector]);
-          }
+          } else this.tryArrivalSpacing(user);
           break;
         }
+        if (this.tryArrivalSpacing(user)) break;
         if (dThr < 12 && user.agl < 5000) {
           const t = this.stationInfo('tower', 'arr');
           this.phase = 'final';
@@ -1474,6 +1501,15 @@ class Controller extends EventEmitter {
       const st = this.runwayStatus(e, this.phaseIs('approach', 'final', 'landed') ? 'arr' : 'dep', 8);
       for (const a of st.on) queue.push({ callsign: a.callsign, what: a.gs > 30 ? 'sur la piste (roule)' : 'sur la piste' });
       for (const a of st.final) queue.push({ callsign: a.callsign, what: `finale ${a.distNm} NM` });
+      const seq=this.arrivalSpacing;
+      if (this.phase==='approach' && seq?.issuedAt && seq.runway===e.name && u && !queue.some(x=>x.callsign===seq.callsign)) {
+        const lead=this.runwayContacts('arr',this.now()).find(a=>a.objectId===seq.objectId && a.callsign===seq.callsign && !a.onGround);
+        if (lead && [u.lat,u.lon].every(Number.isFinite)) {
+          const mine=RW.project(e,u), theirs=RW.project(e,lead), gap=(theirs.along-mine.along)/geo.M_PER_NM;
+          if (gap>0 && gap<=12 && Math.abs(theirs.cross)<.4*geo.M_PER_NM)
+            queue.push({callsign:seq.callsign,what:`${(Math.round(gap*10)/10).toLocaleString(cur.lang==='fr'?'fr-FR':'en-GB')} NM ${cur.lang==='fr'?'devant':'ahead'} · ${seq.speed} kt`});
+        }
+      }
     }
     return {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,

@@ -207,16 +207,19 @@ class Sim extends EventEmitter {
     const req = newReq();
     return this.wait(req, this.handle.aICreateEnrouteATCAircraft(title, tail, flightNumber, planPath, fraction, false, req), 20000, 'Création en vol');
   }
-  createGuidedCruise(title, contact) {
+  createGuidedCruise(title, contact) { return this.createGuidedTraffic(title,contact,false); }
+  createGuidedTerminal(title, contact) { return this.createGuidedTraffic(title,contact,true); }
+  createGuidedTraffic(title, contact, terminal) {
     if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
     if(!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(contact?.callsign || '') ||
        ![contact.lat,contact.lon,contact.alt,contact.track].every(Number.isFinite) ||
-       Math.abs(contact.lat)>90 || Math.abs(contact.lon)>180 || contact.alt<17500 ||
-       contact.alt>47000 || contact.track<0 || contact.track>360) return Promise.reject(new Error('Position en croisière invalide'));
+       Math.abs(contact.lat)>90 || Math.abs(contact.lon)>180 || contact.alt<(terminal?3000:17500) ||
+       contact.alt>(terminal?9500:47000) || contact.track<0 || contact.track>360 ||
+       (terminal && (!Number.isFinite(contact.gs)||contact.gs<135||contact.gs>245))) return Promise.reject(new Error('Position de trafic guidé invalide'));
     const req = newReq(), h=this.handle, init=new InitPosition();
     Object.assign(init,{latitude:contact.lat,longitude:contact.lon,altitude:contact.alt,
-      heading:contact.track,onGround:false,airspeed:Airspeed.Cruise});
-    return this.wait(req,h.aICreateNonATCAircraft(title,contact.callsign,init,req),8500,'Création croisière')
+      heading:contact.track,onGround:false,airspeed:terminal?Math.round(contact.gs):Airspeed.Cruise});
+    return this.wait(req,h.aICreateNonATCAircraft(title,contact.callsign,init,req),8500,terminal?'Création approche':'Création croisière')
       .catch(e=>{
         if(this.handle===h && /pas de réponse/.test(e.message)){
           this.expiredCruise.add(req);
@@ -225,20 +228,24 @@ class Sim extends EventEmitter {
         throw e;
       });
   }
-  async setCruiseWaypoints(objectId, route) {
+  setCruiseWaypoints(objectId, route) { return this.setTrafficWaypoints(objectId,route,false); }
+  setTerminalWaypoints(objectId, route) { return this.setTrafficWaypoints(objectId,route,true); }
+  async setTrafficWaypoints(objectId, route, terminal) {
     const h=this.handle;
     if(!h || !this.objReq.has(objectId) || !Array.isArray(route) || route.length<2 || route.length>5 ||
        route.some(p=>![p.lat,p.lon,p.alt].every(Number.isFinite) || Math.abs(p.lat)>90 ||
-         Math.abs(p.lon)>180 || p.alt<17000 || p.alt>47000))
+         Math.abs(p.lon)>180 || p.alt<(terminal?2100:17000) || p.alt>(terminal?9500:47000) ||
+         (terminal && (!Number.isFinite(p.kt)||p.kt<145||p.kt>215))))
       throw new Error('Route invalide ou objet non suivi');
     if(this.cruiseRouteHandle!==h){
       h.addToDataDefinition(DEF_CRUISE_ROUTE,'AI WAYPOINT LIST','number',SimConnectDataType.WAYPOINT);
       this.cruiseRouteHandle=h;
     }
     const items=route.map(p=>Object.assign(new Waypoint(),{latitude:p.lat,longitude:p.lon,
-      altitude:p.alt,flags:SimConnectConstants.WAYPOINT_COMPUTE_VERTICAL_SPEED}));
+      altitude:p.alt,speed:terminal?p.kt:0,flags:SimConnectConstants.WAYPOINT_COMPUTE_VERTICAL_SPEED |
+      (terminal?SimConnectConstants.WAYPOINT_SPEED_REQUESTED:0)}));
     const req=newReq(), sendId=h.setDataOnSimObject(DEF_CRUISE_ROUTE,objectId,items);
-    const p=this.wait(req,sendId,4000,'Route de croisière');
+    const p=this.wait(req,sendId,4000,terminal?'Route d’approche':'Route de croisière');
     const timer=setTimeout(()=>{
       const x=this.pending.get(req);
       if(x){this.pending.delete(req);clearTimeout(x.timer);x.resolve(true);}
