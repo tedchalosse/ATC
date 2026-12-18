@@ -416,7 +416,16 @@ app.whenReady().then(async () => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
     if (clearanceAudio.finish(id, result)) log('[radio] Clairance départ : ' + ({audio:'fin audio',text:'texte affiché',failed:'lecture non confirmée'}[result]));
   });
-  ctl.on('descentDiagnostic', d => log(`Descente ${d.airport}/${d.runway} : ${d.ft == null ? 'maintien' : d.ft + ' ft'} (${d.source}${Number.isFinite(d.distance) ? ', ' + Math.round(d.distance) + ' NM' : ''})`));
+  ctl.on('descentDiagnostic', d => {
+    const distance = Number.isFinite(d.distance) ? ', ' + Math.round(d.distance) + ' NM' : '';
+    if (d.action === 'direct') return log(`Route ${d.airport}/${d.runway} : ${d.source}${distance}`);
+    const status = d.ft == null ? 'maintien' : (d.action === 'resume' ? 'reprise à ' : '') + d.ft + ' ft';
+    return log(`Descente ${d.airport}/${d.runway} : ${status} (${d.source}${distance})`);
+  });
+  ctl.on('arrivalDiagnostic', d => {
+    if (d.reason === 'pilot-runway-request')
+      log(`Arrivée : piste ${d.previous || 'non assignée'} → ${d.runway}, demande du pilote (${d.phase})`);
+  });
   ctl.on('tx', onTx);
   const mapFile = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-instructions.log');
   function sendMap(line) {

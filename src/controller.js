@@ -1011,6 +1011,64 @@ class Controller extends EventEmitter {
     return this.say(role, role === 'center' ? null : 'dep', [fl * 100 > (u.ialt || 0) ? (fr ? 'montez' : 'climb') : (fr ? 'descendez' : 'descend'), P.level(fl, lang)], [String(fl)]);
   }
 
+  tryDirectRequest(fix) {
+    if (!this.plan || !this.phaseIs('descent', 'approach') || this.station !== 'approach' ||
+        this.expect || this.flags.needCheckin || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt ||
+        this.arrivalSpacing?.issuedAt || !this.arrRwy ||
+        RW.closedSet(this.settings.closed,RW.ends(this.arr?.runways || [])).has(this.arrRwy.name)) return false;
+    const fr = this.lang() === 'fr', lang = fr ? 'fr' : 'en';
+    const target = typeof fix === 'string' ? fix.toUpperCase() : null;
+    const result = descent.directCandidate(this.descentProfile, this.plan, this.arrRwy.name, this.lastUser,
+      this.clearedFt, this.aircraft || [], target);
+    if (!result.fix) {
+      const reasons = {
+        procedure: ['procédure ou point non vérifié', 'procedure or fix not verified'],
+        'skipped-fix': ['point précédent à conserver sur la STAR', 'preceding STAR fix must be retained'],
+        restriction: ['contrainte d’altitude à conserver', 'altitude restriction must be retained'],
+        geometry: ['position incompatible avec ce direct', 'position unsuitable for direct routing'],
+        traffic: ['trafic sur la trajectoire', 'traffic on the proposed track']
+      };
+      this.emit('descentDiagnostic', { airport:this.plan.dest.icao, runway:this.arrRwy.name, ft:null, action:'direct', source:'direct refusé : ' + result.reason });
+      this.say('approach','arr',[fr ? 'direct impossible' : 'unable direct', ',', reasons[result.reason][fr ? 0 : 1],
+        ',', fr ? 'poursuivez l’arrivée' : 'continue the arrival']);
+      return true;
+    }
+    const ident = result.fix.ident;
+    this.emit('descentDiagnostic', { airport:this.plan.dest.icao, runway:this.arrRwy.name, ft:this.clearedFt, action:'direct', source:'direct autorisé : ' + ident });
+    // Le direct laisse la STAR et ses contraintes intactes ; l'appareil n'est
+    // pas piloté par l'ATC. Le pilote choisit/configure le direct dans MSFS.
+    this.say('approach','arr',[fr ? 'direct' : 'proceed direct', ident, ',',
+      fr ? 'puis poursuivez l’arrivée, restrictions inchangées' : 'then continue the arrival, restrictions unchanged'], [ident]);
+    return true;
+  }
+
+  descentHold() {
+    const planned = this.plan?.dest.runway;
+    return descent.holdReason(this.descentProfile, this.lastUser, this.clearedFt,
+      planned && this.arrRwy?.name ? this.arrRwy.name === planned : null);
+  }
+
+  descentHoldText(reason, fr) {
+    if (reason.code === 'star') return [fr ? 'jusqu’au point' : 'until', reason.ident, ',',
+      fr ? 'la contrainte de l’arrivée reste en vigueur' : 'arrival restriction remains in force'];
+    const messages = {
+      'off-route': ['route non confirmée, vérifiez votre arrivée', 'route not confirmed, check your arrival'],
+      'before-tod': ['point de descente pas encore atteint', 'top of descent not reached yet'],
+      'existing-clearance': ['rejoignez d’abord le niveau autorisé', 'reach your cleared level first'],
+      runway: ['la procédure prévue ne correspond pas à la piste, attendez le guidage', 'planned procedure does not match the runway, expect vectors'],
+      unavailable: ['pas de niveau inférieur confirmé, attendez la suite de la clairance', 'no lower level confirmed, expect further clearance']
+    };
+    return [(messages[reason.code] || messages.unavailable)[fr ? 0 : 1]];
+  }
+
+  noteDescentHold(reason, distance) {
+    const changed = this.flags.descentHoldReason?.code !== reason.code ||
+      this.flags.descentHoldReason?.ident !== reason.ident;
+    this.flags.descentHoldReason = reason;
+    if (changed) this.emit('descentDiagnostic', { airport:this.plan.dest.icao, runway:this.arrRwy?.name || '?',
+      ft:null, action:'hold', source:'maintien : ' + reason.code + (reason.ident ? ' ' + reason.ident : ''), distance });
+  }
+
   descentTarget() {
     if (!this.descentProfile || !this.lastUser || this.lastUser.onGround || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt) return null;
     const plannedRunway = this.plan.dest.runway;
@@ -1038,8 +1096,13 @@ class Controller extends EventEmitter {
       this.phase = 'approach';
       this.flags.approachCheckin = true;
     }
+    const reason = noLevel ? this.descentHold() : null;
+    const descending = reason?.code === 'existing-clearance';
+    if (reason) this.noteDescentHold(reason, this.arr && this.lastUser ? geo.nm(this.lastUser,this.arr) : null);
     const tx = this.say(this.station, this.stationAptKey, [
-      noLevel ? (fr ? 'maintenez votre niveau' : 'maintain present level') : '',
+      noLevel ? (descending ? (fr ? 'poursuivez la descente autorisée' : 'continue cleared descent') :
+        (fr ? 'maintenez votre niveau' : 'maintain present level')) : '',
+      ...(reason ? [',', ...this.descentHoldText(reason,fr)] : []),
       noLevel ? ',' : '', fr ? 'contactez' : 'contact', a.name,
       a.freq ? P.freq(a.freq, a.lang) : '', ',', fr ? 'au revoir' : 'good day'
     ]);
@@ -1062,11 +1125,11 @@ class Controller extends EventEmitter {
     const role = this.station, aptKey = role === 'approach' ? 'arr' : null;
     if (!target) {
       if (!asked) return undefined;
-      this.emit('descentDiagnostic', { airport: this.plan.dest.icao, runway: this.arrRwy?.name || '?',
-        ft: null, source: this.descentProfile?.tod ? 'aucun palier, T/D navlog présent' : 'aucun palier, T/D navlog absent',
-        distance: distanceToAirport });
-      return this.say(role, aptKey, [fr ? 'maintenez votre niveau, attendez la suite de la clairance' :
-        'maintain present level, expect further clearance']);
+      const reason = this.descentHold();
+      this.noteDescentHold(reason,distanceToAirport);
+      if (reason.code === 'existing-clearance')
+        return this.say(role, aptKey, [fr ? 'poursuivez la descente autorisée' : 'continue cleared descent', ',', ...this.descentHoldText(reason,fr)]);
+      return this.say(role, aptKey, [fr ? 'maintenez votre niveau' : 'maintain present level', ',', ...this.descentHoldText(reason,fr)]);
     }
 
     const ft = target.fl * 100;
@@ -1075,8 +1138,12 @@ class Controller extends EventEmitter {
     this.clearedFt = ft;
     this.flags.descentAt = this.now();
     if (target.fallback) this.flags.estimatedDescent = true;
+    const previousHold = this.flags.descentHoldReason;
+    delete this.flags.descentHoldReason;
     this.emit('descentDiagnostic', { airport: this.plan.dest.icao, runway: this.arrRwy?.name || '?',
-      ft, source: target.basis || (target.published ? 'STAR' : 'navlog'), distance: target.distance });
+      ft, action:previousHold ? 'resume' : 'descent',
+      source: (previousHold ? 'reprise après ' + previousHold.code + ' · ' : '') +
+        (target.basis || (target.published ? 'STAR' : 'navlog')), distance: target.distance });
     const planned = this.plan.dest.runway;
     const closed = RW.closedSet(this.settings.closed, RW.ends(this.arr?.runways || []));
     const rwy = this.arrRwy?.name || (!this.flags.arrivalCommittedRunway && !closed.has(planned) ? planned : '');

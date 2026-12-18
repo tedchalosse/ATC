@@ -49,7 +49,7 @@ function profile(plan) {
   return { points, tod, restrictions };
 }
 
-function progress(route, user) {
+function progress(route, user, maxGap = 20) {
   if (!valid(user)) return null;
   let closest = null;
   for (let i = 1; i < route.length; i++) {
@@ -61,7 +61,7 @@ function progress(route, user) {
     const gap = geo.nm(user, geo.along(a, b, distance / length));
     if (!closest || gap < closest.gap) closest = { at: a.at + distance, gap };
   }
-  return closest && closest.gap <= 20 ? closest.at : null;
+  return closest && closest.gap <= maxGap ? closest.at : null;
 }
 
 function minimumAhead(data, user) {
@@ -69,6 +69,46 @@ function minimumAhead(data, user) {
   if (at == null) return null;
   const fix = data.restrictions.find(p => p.at >= at - 0.5 && p.min != null);
   return fix ? fix.min * 100 : null;
+}
+
+// A direct is intentionally limited to the next existing STAR fix. The imported
+// navlog's calculated altitude is not a published crossing constraint.
+function directCandidate(data, plan, runway, user, clearedFt, contacts, requested) {
+  if (!data || !runway || plan?.dest?.runway !== runway || !Number.isFinite(clearedFt) ||
+      !Number.isFinite(user?.ialt) || user.onGround !== false) return { reason:'procedure' };
+  const at = progress(data.points, user, 5);
+  if (at == null) return { reason:'geometry' };
+  // Do not skip waypoints even when they have no known restriction. Only
+  // a genuinely published/fixed point in this exact procedure is eligible.
+  const next = data.points.find(p => p.at > at + 0.1 && p.ident !== 'TOD' && p.ident !== 'TOC');
+  const star = procedureId(plan.star);
+  if (!star || !next || !next.sidstar || procedureId(next.via) !== star ||
+      !/^[A-Z0-9]{2,5}$/.test(next.ident)) return { reason:'procedure' };
+  if (requested && requested !== next.ident) return { reason:'skipped-fix', ident:next.ident };
+  if (data.points.filter(p => p.ident === next.ident).length !== 1) return { reason:'procedure' };
+  const limit = data.restrictions.find(p => p.ident === next.ident && p.at === next.at);
+  if (!limit) return { reason:'restriction' };
+  if (Math.abs(user.ialt - clearedFt) > 800 || (limit.min != null && clearedFt < limit.min * 100) ||
+      (limit.max != null && clearedFt > limit.max * 100)) return { reason:'restriction' };
+  const d = geo.nm(user, next), bearing = geo.bearing(user, next), heading = user.track ?? user.hdg;
+  if (!Number.isFinite(heading) || d < 5 || d > 30 || geo.angle(heading, bearing) > 40 ||
+      geo.nm(user, plan.dest) < 30) return { reason:'geometry' };
+  const route = [{...user,at:0},{...next,at:d}];
+  const traffic = contacts.find(a => valid(a) && a.onGround !== true && Number.isFinite(a.alt) &&
+    Math.abs(a.alt - clearedFt) < 2500 && progress(route, a, 5) != null);
+  if (traffic) return { reason:'traffic', callsign: /^[A-Z0-9]{2,9}$/.test(traffic.callsign || '') ? traffic.callsign : null };
+  return { fix:next, restriction:limit };
+}
+
+function holdReason(data, user, clearedFt, runwayMatches) {
+  if (!data?.points?.length || !valid(user) || !Number.isFinite(user.ialt)) return { code:'unavailable' };
+  const at = progress(data.points, user);
+  if (at == null) return { code:'off-route' };
+  if (Number.isFinite(clearedFt) && user.ialt > clearedFt + 600) return { code:'existing-clearance' };
+  const active = runwayMatches && data.restrictions.find(p => p.at >= at - 0.5);
+  if (active) return { code:'star', ident:active.ident };
+  if (data.tod && at < data.tod.at - 3) return { code:'before-tod' };
+  return { code:runwayMatches === false ? 'runway' : 'unavailable' };
 }
 
 function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
@@ -138,4 +178,4 @@ function descentDue(data, user, target, distanceToAirport, elevation) {
   return distanceToAirport <= distanceToGo;
 }
 
-module.exports = { profile, nextClearance, descentDue, topOfDescent, minimumAhead, enrouteFallback };
+module.exports = { profile, nextClearance, descentDue, topOfDescent, minimumAhead, enrouteFallback, directCandidate, holdReason };
