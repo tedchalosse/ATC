@@ -35,6 +35,7 @@ function maxRunway(plan, apt, role, wind, closed) {
   } catch (_) { return null; }
 }
 const pilot = require('./pilot');
+const { checkinLevel } = require('./checkin-level');
 const { groundConflict } = require('./engine');
 const trafficRadio = require('./traffic-radio');
 const ATIS = require('./atis');
@@ -576,10 +577,11 @@ class Controller extends EventEmitter {
     const cs = P.callsign(this.plan.callsign, lang).text;
     const st = this.current(this.lastUser).name;
     const u = this.lastUser || {};
-    const lvl = u.ialt > 5000 ? (fr ? `, niveau ${Math.round(u.ialt / 100)}` : `, flight level ${Math.round(u.ialt / 100)}`) : '';
+    const level=checkinLevel(u,this.clearedLevel,this.clearedFt,lang,this.now());
+    const lvl=level?', '+level:'';
     const L = this.station === 'approach' && this.flags.atisHeard && this.flags.atisHeard.arr;
     const info = L ? (fr ? `, avec l’information ${L}` : `, information ${L}`) : '';
-    return fr ? `${st}, bonjour, ${cs}${lvl}${info}` : `${st}, hello, ${cs}${lvl}${info}`;
+    return `${st}, ${cs}${lvl}${info}`;
   }
   readbackText() {
     const e = this.expect; if (!e) return '';
@@ -1051,7 +1053,7 @@ class Controller extends EventEmitter {
       }
       return this.say('ground', 'arr', [fr ? `roulez vers votre poste de stationnement${city ? ', bienvenue à ' + city : ''}` : `taxi to your stand${city ? ', welcome to ' + city : ''}`]);
     }
-    return this.say(this.station, this.stationAptKey || 'dep', [fr ? 'bonjour' : 'hello']);
+    return this.say(this.station, this.stationAptKey || 'dep', [fr ? 'reçu' : 'roger']);
   }
 
   onLevelRequest(fl) {
