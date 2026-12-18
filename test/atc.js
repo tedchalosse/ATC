@@ -630,7 +630,8 @@ const OFP = {
     c.tick({ lat: 45.36, lon: -0.70, ialt: 10000, agl: 9800, onGround: false, gs: 250 }, []);
     await new Promise(resolve => setTimeout(resolve, 30));
     assert.match(out[0].text, /contactez Aquitaine Approche 129\.88/);
-    const checkin = out.find(m => m.byCopilot && /bonjour/.test(m.text));
+    const checkin = out.find(m => m.kind==='me' && m.byCopilot && m.text.startsWith('Aquitaine Approche,'));
+    assert.doesNotMatch(checkin?.text || '',/bonjour|bonsoir/);
     assert.strictEqual(checkin.station, 'Aquitaine Approche');
     assert.strictEqual(checkin.freq, 129.880);
     assert.strictEqual(c.phase, 'approach');
@@ -885,7 +886,7 @@ const OFP = {
     c.centerCur = 'London'; assert.strictEqual(c.lang(), 'en');
     c.station = 'approach'; c.stationAptKey = 'arr'; c.stationApt = 'LFPG';
     assert.strictEqual(c.lang(), 'en');
-    assert(/, hello, /.test(c.checkinText()), c.checkinText());
+    assert.doesNotMatch(c.checkinText(), /hello|good evening/);
   });
 
   await test('pistes comme au vrai : une pour décoller, une pour atterrir', async () => {
