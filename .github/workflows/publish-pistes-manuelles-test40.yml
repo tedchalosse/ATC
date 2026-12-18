@@ -1,0 +1,66 @@
+# Préversion limitée au canal Test.
+name: Publier ATC Choix manuel des pistes Test.40
+on:
+  push:
+    branches: ['publication-pistes-manuelles-0.1.0-test.40']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publication-pistes-manuelles-0.1.0-test.40'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier la préversion Pistes sur cette branche
+        if: github.ref == 'refs/heads/publication-pistes-manuelles-0.1.0-test.40'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '464b619aecd98f936ff0403a7ab7d568ec4fbbff'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/publish-pistes-manuelles-test40.yml'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.40'
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Vérifier la bascule Radio dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Vérifier le volume dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/volume.cjs
+      - name: Fabriquer l'installateur
+        run: npm run dist
+      - name: Publier la release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          V=$(node -p "require('./package.json').version")
+          test "$V" = "0.1.0-test.40"
+          cat > notes.md <<'NOTES'
+          - Radio → Votre vol : choix manuel de la piste de départ et de celle d’arrivée, avant leur annonce.
+          - Vent de face, de dos et de travers pour chaque piste ouverte ; retour Auto à tout moment avant le verrouillage.
+          - Le comportement automatique reste le réglage par défaut. Vérifié sous Windows et dans Electron, pas en vol MSFS.
+          NOTES
+          if gh release view "v$V" >/dev/null 2>&1; then echo "La release v$V existe déjà."; exit 0; fi
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          tr -d '\r' < dist/test.yml | grep -Fx "version: $V"
+          grep -F "path: ATC-Setup-0.1.0-test.40.exe" dist/test.yml
+          node - <<'NODE'
+          const fs = require('node:fs'), crypto = require('node:crypto'), assert = require('node:assert/strict');
+          const manifest = fs.readFileSync('dist/test.yml','utf8');
+          const exe = fs.readFileSync('dist/ATC-Setup-0.1.0-test.40.exe');
+          assert.equal(exe.subarray(0,2).toString(), 'MZ');
+          assert.ok(manifest.includes(crypto.createHash('sha512').update(exe).digest('base64')));
+          assert.match(manifest, new RegExp('size: ' + exe.length + '(?:\\r?\\n|$)'));
+          NODE
+          gh release create "v$V" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "ATC $V (test)" --notes-file notes.md \
+            "dist/ATC-Setup-0.1.0-test.40.exe" "dist/ATC-Setup-0.1.0-test.40.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --draft=false --prerelease --latest=false
