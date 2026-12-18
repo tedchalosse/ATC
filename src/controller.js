@@ -371,8 +371,29 @@ class Controller extends EventEmitter {
     const s = this.suggestions();
     const pick = s.find((x) => x.intent === 'readback') || (this.flags.needCheckin && s.find((x) => x.intent === 'checkin'));
     if (pick) { this.pilotSays(pick.text, pick.intent, false, true); return; }
+    if (this.ackExpectedApproach()) return;
     const offer = this.stepOffer();
     if (offer) this.copiloteDemande('level', offer.fl, true);
+  }
+  // Une annonce « attendez » n'est jamais traitée comme une clairance.
+  // On répond à la radio uniquement, sans repasser par le parseur d'ordres.
+  ackExpectedApproach() {
+    const m = this.lastToUser, a = m?.expectedApproach;
+    if (!a || this.flags.expectedApproachAck === m || this.expect || this.flags.needCheckin ||
+        !this.phaseIs('cruise', 'descent') || this.station !== 'center' ||
+        this.arrRwy?.name !== a.rwy || this.now() - m.at > 120000) return false;
+    const station = this.current(this.lastUser);
+    if (station.name !== m.station || station.freq !== m.freq) return false;
+    this.flags.expectedApproachAck = m;
+    const txIndex = this.log.lastIndexOf(m);
+    if (txIndex < 0 || this.log.slice(txIndex + 1).some(x => x.kind === 'me' && !x.byCopilot && x.station === m.station)) return false;
+    const lang = station.lang, fr = lang === 'fr';
+    const star = a.star ? { text:a.star, say:speakSid(a.star,lang) } : null;
+    const parts = [fr ? 'Attendons' : 'Expecting'];
+    if (star) parts.push(fr ? 'l’arrivée' : 'arrival', star, ',');
+    parts.push(fr ? (a.ils ? 'approche ILS piste' : 'approche piste') :
+      (a.ils ? 'ILS approach runway' : 'approach runway'), P.runway(a.rwy,lang), ',', P.callsign(this.plan.callsign,lang));
+    return this.tx('me', station, P.join(parts), { byCopilot:true, acknowledgement:'expected-approach' });
   }
   later(ms, fn) { const t = setTimeout(fn, ms); this.timers.push(t); }
   me(intentText) { return P.callsign(this.plan.callsign, this.lang()); }
@@ -961,7 +982,7 @@ class Controller extends EventEmitter {
     this.flags.arrivalCommittedRunway = rwy;
     this.say('center', null, [previous ? (fr ? 'changement de piste prévue,' : 'change of expected runway,') : '',
       fr ? 'attendez' : 'expect', star ? (fr ? 'arrivée ' : 'arrival ') + star + ',' : '',
-      ils ? (fr ? 'approche ILS piste' : 'ILS approach runway') : (fr ? 'approche piste' : 'approach runway'), P.runway(rwy, lang)]);
+      ils ? (fr ? 'approche ILS piste' : 'ILS approach runway') : (fr ? 'approche piste' : 'approach runway'), P.runway(rwy, lang)], null, null, { expectedApproach: { rwy, ils: !!ils, star } });
     return true;
   }
 
