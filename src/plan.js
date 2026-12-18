@@ -49,7 +49,11 @@ function waypoints(a, b, stepNm) {
 }
 
 // dep / arr : { icao, name, lat, lon, alt }
-function build(dep, arr) {
+function build(dep, arr, runways = {}) {
+  const hint = value => {
+    const m = /^(0?[1-9]|[12][0-9]|3[0-6])([LCR]?)$/.exec(value || '');
+    return m ? {number:Number(m[1]), designator:{L:'LEFT',C:'CENTER',R:'RIGHT'}[m[2]]} : null;
+  };
   const dist = geo.nm(dep, arr);
   const cruise = cruiseFeet(dist, geo.bearing(dep, arr));
   const wps = waypoints(dep, arr, 250);
@@ -73,31 +77,36 @@ function build(dep, arr) {
   lines.push('            <AppVersionMajor>11</AppVersionMajor>');
   lines.push('            <AppVersionBuild>282174</AppVersionBuild>');
   lines.push('        </AppVersion>');
-  const ap = (p) => {
+  const ap = (p, runway) => {
+    const selected = hint(runway);
     lines.push(`        <ATCWaypoint id="${esc(p.icao)}">`);
     lines.push('            <ATCWaypointType>Airport</ATCWaypointType>');
     lines.push(`            <WorldPosition>${lla(p, p.alt || 0)}</WorldPosition>`);
+    if (selected) {
+      lines.push(`            <RunwayNumberFP>${selected.number}</RunwayNumberFP>`);
+      if (selected.designator) lines.push(`            <RunwayDesignatorFP>${selected.designator}</RunwayDesignatorFP>`);
+    }
     lines.push(`            <ICAO><ICAOIdent>${esc(p.icao)}</ICAOIdent></ICAO>`);
     lines.push('        </ATCWaypoint>');
   };
-  ap(dep);
+  ap(dep,runways.dep);
   wps.forEach((w, i) => {
     lines.push(`        <ATCWaypoint id="WP${String(i + 1).padStart(2, '0')}">`);
     lines.push('            <ATCWaypointType>User</ATCWaypointType>');
     lines.push(`            <WorldPosition>${lla(w, cruise)}</WorldPosition>`);
     lines.push('        </ATCWaypoint>');
   });
-  ap(arr);
+  ap(arr,runways.arr);
   lines.push('    </FlightPlan.FlightPlan>');
   lines.push('</SimBase.Document>');
   return { xml: lines.join('\r\n') + '\r\n', cruise, distNm: dist, waypoints: wps.length };
 }
 
 // Écrit le plan dans le dossier donné ; renvoie le chemin SANS « .pln » (format attendu par SimConnect)
-function write(dir, name, dep, arr) {
+function write(dir, name, dep, arr, runways) {
   fs.mkdirSync(dir, { recursive: true });
   const base = path.join(dir, name.replace(/[^A-Za-z0-9_-]/g, '_'));
-  const p = build(dep, arr);
+  const p = build(dep, arr, runways);
   fs.writeFileSync(base + '.pln', p.xml, 'utf8');
   return Object.assign({ path: base }, p);
 }

@@ -115,6 +115,22 @@ app.whenReady().then(async () => {
     return active && inactive;
   })()`);
   assert.ok(runwayInfo,'Radio distingue la piste estimée du choix habituel');
+  const airportTraffic=await win.webContents.executeJavaScript(`(async () => {
+    const e=id=>document.getElementById(id);
+    document.querySelector('[data-tab="reglages"]').click();
+    document.querySelectorAll('.settings-tab')[2].click();
+    if (e('sAirportTraffic').checked || !e('sAirportTraffic').checkVisibility()) return false;
+    e('sAirportTraffic').click();
+    e('save').click();
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    document.querySelector('[data-tab="trafic"]').click();
+    const active=e('scheduleSummary').textContent.includes('LFPG : 1 renfort(s) simulé(s)') &&
+      e('tTraffic').textContent.includes('LFPG · Simulé');
+    window.api.testConnection(true);
+    return active;
+  })()`);
+  assert.ok(airportTraffic,'Réglages et liste de trafic distinguent l’IA aéroport des horaires et de l’ADS-B');
+  await win.webContents.executeJavaScript("document.querySelector('[data-tab=radio]').click()");
   // Nouveau cahier des charges : les trois pages utilisent le même fond et
   // aucun document ne défile, même lorsque la fenêtre devient plus compacte.
   for (const [width,height] of [[1440,900],[1280,720],[920,590]]) {
