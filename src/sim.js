@@ -6,10 +6,11 @@
 // Se reconnecte tout seul si le simulateur est fermé ou pas encore lancé.
 const { groundTrack } = require('./ground-track');
 const { EventEmitter } = require('events');
-const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstants } = require('node-simconnect');
+const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstants, InitPosition, Airspeed, Waypoint } = require('node-simconnect');
 
 const DEF_USER = 1, REQ_USER = 1;
 const DEF_AI = 2;
+const DEF_CRUISE_ROUTE = 5;
 const DEF_FAC = 3;
 const DEF_TAXI = 4; // réseau de roulage (points, parkings, chemins, noms)
 let nextReq = 100;
@@ -46,6 +47,7 @@ class Sim extends EventEmitter {
     this.facReq = new Map();       // requestId → { resolve, data, timer }
     this.objReq = new Map();
     this.stopped = false;
+    this.expiredCruise = new Set();
   }
 
   start() { this.stopped = false; this.connect(); }
@@ -103,8 +105,14 @@ class Sim extends EventEmitter {
       this.live.set(d.objectID, pos);
     });
     h.on('assignedObjectID', (r) => {
+      if(this.handle!==h)return;
       const p = this.pending.get(r.requestID);
-      if (!p) return;
+      if (!p) {
+        if(this.expiredCruise.delete(r.requestID)){
+          try { h.aIRemoveObject(r.objectID,newReq()); } catch { /* connexion perdue */ }
+        }
+        return;
+      }
       this.pending.delete(r.requestID); clearTimeout(p.timer);
       this.watch(r.objectID);
       p.resolve(r.objectID);
@@ -158,7 +166,7 @@ class Sim extends EventEmitter {
       if (this.handle !== h) return;
       this.connected = false; this.handle = null; this.user = null; this.live.clear(); this.objReq.clear();
       for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('Simulateur déconnecté')); }
-      this.pending.clear();
+      this.pending.clear(); this.expiredCruise.clear(); this.cruiseRouteHandle=null;
       this.emit('status', this.status());
       clearTimeout(this.retry); this.retry = setTimeout(() => this.connect(), 5000);
     };
@@ -191,6 +199,44 @@ class Sim extends EventEmitter {
     if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
     const req = newReq();
     return this.wait(req, this.handle.aICreateEnrouteATCAircraft(title, tail, flightNumber, planPath, fraction, false, req), 20000, 'Création en vol');
+  }
+  createGuidedCruise(title, contact) {
+    if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
+    if(!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(contact?.callsign || '') ||
+       ![contact.lat,contact.lon,contact.alt,contact.track].every(Number.isFinite) ||
+       Math.abs(contact.lat)>90 || Math.abs(contact.lon)>180 || contact.alt<17500 ||
+       contact.alt>47000 || contact.track<0 || contact.track>360) return Promise.reject(new Error('Position en croisière invalide'));
+    const req = newReq(), h=this.handle, init=new InitPosition();
+    Object.assign(init,{latitude:contact.lat,longitude:contact.lon,altitude:contact.alt,
+      heading:contact.track,onGround:false,airspeed:Airspeed.Cruise});
+    return this.wait(req,h.aICreateNonATCAircraft(title,contact.callsign,init,req),8500,'Création croisière')
+      .catch(e=>{
+        if(this.handle===h && /pas de réponse/.test(e.message)){
+          this.expiredCruise.add(req);
+          setTimeout(()=>this.expiredCruise.delete(req),60000).unref?.();
+        }
+        throw e;
+      });
+  }
+  async setCruiseWaypoints(objectId, route) {
+    const h=this.handle;
+    if(!h || !this.objReq.has(objectId) || !Array.isArray(route) || route.length<2 || route.length>5 ||
+       route.some(p=>![p.lat,p.lon,p.alt].every(Number.isFinite) || Math.abs(p.lat)>90 ||
+         Math.abs(p.lon)>180 || p.alt<17000 || p.alt>47000))
+      throw new Error('Route invalide ou objet non suivi');
+    if(this.cruiseRouteHandle!==h){
+      h.addToDataDefinition(DEF_CRUISE_ROUTE,'AI WAYPOINT LIST','number',SimConnectDataType.WAYPOINT);
+      this.cruiseRouteHandle=h;
+    }
+    const items=route.map(p=>Object.assign(new Waypoint(),{latitude:p.lat,longitude:p.lon,
+      altitude:p.alt,flags:SimConnectConstants.WAYPOINT_COMPUTE_VERTICAL_SPEED}));
+    const req=newReq(), sendId=h.setDataOnSimObject(DEF_CRUISE_ROUTE,objectId,items);
+    const p=this.wait(req,sendId,4000,'Route de croisière');
+    const timer=setTimeout(()=>{
+      const x=this.pending.get(req);
+      if(x){this.pending.delete(req);clearTimeout(x.timer);x.resolve(true);}
+    },800);
+    try {return await p;} finally {clearTimeout(timer);this.sends.delete(sendId);}
   }
   setPlan(objectId, planPath) {
     if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
@@ -240,7 +286,8 @@ class Sim extends EventEmitter {
 
 function explain(name) {
   const n = String(name || '');
-  if (/CREATE_OBJECT_FAILED|OBJECT_CONTAINER/i.test(n)) return 'modèle d’avion introuvable dans le simulateur';
+  if (/OBJECT_OUTSIDE_REALITY_BUBBLE/i.test(n)) return 'hors zone active du simulateur (' + n + ')';
+  if (/CREATE_OBJECT_FAILED|OBJECT_CONTAINER/i.test(n)) return 'création d’avion refusée par le simulateur (' + n + ')';
   if (/NO_PARKING|PARKING|ATC_FAILED/i.test(n)) return 'aucune place de parking libre';
   if (/FLIGHT_PLAN/i.test(n)) return 'plan de vol refusé par le simulateur';
   return 'refusé par le simulateur (' + n + ')';

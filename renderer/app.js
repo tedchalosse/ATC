@@ -113,7 +113,7 @@ function renderTrafficPage() {
   trafficPage = Math.max(0, Math.min(trafficPage, totalPages - 1));
   const page = flights.slice(trafficPage * pageSize, (trafficPage + 1) * pageSize);
   $('tTraffic').innerHTML = page.length
-    ? page.map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${esc(f.from)} → ${esc(f.to)}</td><td>${hm(f.dep)}</td><td>${hm(f.arr)}</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
+    ? page.map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${f.source==='adsb' ? 'Observation ADS-B' : esc(f.from) + ' → ' + esc(f.to)}</td><td>${f.source==='adsb' ? '—' : hm(f.dep)}</td><td>${f.source==='adsb' ? '—' : hm(f.arr)}</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
     : `<tr class="empty"><td colspan="6">${S.traffic.enabled ? 'Aucun vol pour le moment.' : 'Trafic désactivé (Réglages).'}</td></tr>`;
   $('trafficPageInfo').textContent = 'Page ' + (trafficPage + 1) + ' / ' + totalPages + ' · ' + flights.length + ' vols';
   $('trafficPrev').disabled = trafficPage <= 0;
@@ -398,6 +398,10 @@ function render(s) {
   const schedule = s.traffic.schedule;
   $('scheduleSummary').textContent = 'Horaires réels · ' + schedule.eligible + ' vols affichés autour de ta session · ' +
     schedule.base + ' lignes incluses · ' + schedule.imported + ' lignes importées';
+  const cruiseInfo=s.traffic.cruise;
+  const cruiseStatus={ok:'couverture reçue',rate_limited:'quota atteint','rate-limited':'quota atteint',
+    cooldown:'en attente',unavailable:'données indisponibles',search:'recherche',waiting:'en attente de croisière et de l’heure réelle',cap:'plafond atteint',off:'en attente'};
+  if(cruiseInfo?.enabled)$('scheduleSummary').textContent += ' · ADS-B : '+cruiseInfo.confirmed+' confirmé(s), '+(cruiseStatus[cruiseInfo.status] || 'en attente');
   $('cLat').textContent = s.traffic.counts.lat + ' avion(s) LAT'; $('cOth').textContent = s.traffic.counts.others + ' autre(s) compagnie(s)';
   renderTrafficPage();
   $('tFoot').textContent = `Programme LAT ${s.traffic.program === 'serveur' ? 'synchronisé' : 'intégré'}. ` +
@@ -422,6 +426,7 @@ function fillForm(st) {
   $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false; $('sCopilot').checked = !!st.copilotMode; $('sGsxStand').checked = st.gsxStand !== false; $('sLowMem').checked = st.lowMemory === true; $('sTestChannel').checked = !!st.testChannel;
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
+  $('sLiveCruiseTraffic').checked = st.liveCruiseTraffic === true;
   $('sTraffic').checked = st.traffic; $('sOthers').checked = st.others; $('sRadius').value = st.radiusNm; $('sMax').value = st.maxAi; $('sDensity').value = st.density; $('sBooked').checked = st.skipBooked;
   $('sCommunity').value = st.community || '';
 }
@@ -430,7 +435,7 @@ $('save').addEventListener('click', async () => {
     gsxPushback: $('sGsxPushback').checked, followRealRunways: $('sRealRunways').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
-    traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,
+    liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, others: $('sOthers').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value,
     skipBooked: $('sBooked').checked
   });
   formLoaded = false; render(s);

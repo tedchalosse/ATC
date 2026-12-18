@@ -1,11 +1,11 @@
 {
   "name": "atc-lat",
-  "version": "0.1.0-test.40",
+  "version": "0.1.0-test.41",
   "description": "ATC Les Ailes Tricolores : contrôle aérien, voix de qualité et trafic pour Microsoft Flight Simulator 2024",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/trafic.js && node test/atc.js && node test/sid.js && node test/pushback.js && node test/ground.js && node test/map.js && node test/radio.js && node test/real-schedule.js && node test/fir.js && node test/nd.js && node test/interface-test19.js && node test/wx.js && node test/gsx-reconnect.js && node test/tracker-departure.js && node test/taxi-mini.js && node test/live-runway-infer.js && node --test test/live-runway-source.test.js && node test/live-runway-integration.js && node test/bordeaux-auto-descent.js && node test/departure-climb.js && node --test test/clearance-audio.test.js && node test/expected-approach.js && node test/descent-coverage.js && node test/manual-runway.js",
+    "test": "node test/trafic.js && node test/atc.js && node test/sid.js && node test/pushback.js && node test/ground.js && node test/map.js && node test/radio.js && node test/real-schedule.js && node test/fir.js && node test/nd.js && node test/interface-test19.js && node test/wx.js && node test/gsx-reconnect.js && node test/tracker-departure.js && node test/taxi-mini.js && node test/live-runway-infer.js && node --test test/live-runway-source.test.js && node test/live-runway-integration.js && node test/bordeaux-auto-descent.js && node test/departure-climb.js && node --test test/clearance-audio.test.js && node test/expected-approach.js && node test/descent-coverage.js && node test/manual-runway.js && node test/cruise-traffic.js",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "author": "Les Ailes Tricolores",

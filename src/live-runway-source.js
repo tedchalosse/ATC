@@ -31,9 +31,9 @@ function retryDelay(value, at) {
   const date=Date.parse(value||'');
   return Number.isFinite(date) ? Math.max(AIRPORT_INTERVAL,date-at) : 900_000;
 }
-async function boundedJSON(response) {
+async function boundedJSON(response, maxBytes=MAX_BYTES) {
   const size=Number(response.headers.get('content-length'));
-  if(Number.isFinite(size) && size>MAX_BYTES)throw Error('response too large');
+  if(Number.isFinite(size) && size>maxBytes)throw Error('response too large');
   const type=response.headers.get('content-type')||'';
   if(!/^application\/json(?:\s*;|$)/i.test(type) || !response.body?.getReader)throw Error('unexpected response');
   const reader=response.body.getReader(), chunks=[];
@@ -43,7 +43,7 @@ async function boundedJSON(response) {
       const {done,value}=await reader.read();
       if(done)break;
       bytes+=value.byteLength;
-      if(bytes>MAX_BYTES)throw Error('response too large');
+      if(bytes>maxBytes)throw Error('response too large');
       chunks.push(Buffer.from(value));
     }
   } catch(e) { void reader.cancel().catch(()=>{}); throw e; }
@@ -61,23 +61,30 @@ class LiveRunwaySource {
     this.bucket=-1;
     this.count=0;
   }
-  async sample(apt) {
+  async sampleCruise(pos,radius) {
+    if(!pos || !finite(pos.lat,-90,90) || !finite(pos.lon,-180,180)) return empty('unavailable');
+    const coarse = n => Number(n.toFixed(1)); // pas de coordonnées exactes du pilote dans la requête
+    return this.sample({icao:'CRUZ',lat:coarse(pos.lat),lon:coarse(pos.lon)}, {
+      cruise:true, radius:Math.min(70,Math.max(20,Math.ceil(radius)+6))
+    });
+  }
+  async sample(apt, mode={}) {
     if(!apt || typeof apt.icao!=='string' || !/^[A-Z0-9]{4}$/.test(apt.icao) ||
        !finite(apt.lat,-90,90) || !finite(apt.lon,-180,180))return empty('unavailable');
-    const t=this.now(), key=apt.icao;
+    const t=this.now(), key=mode.cruise ? 'cruise' : apt.icao;
     const day=Math.floor(t/DAY_MS);
     if(day!==this.bucket){this.bucket=day;this.count=0;}
     if(t<this.limitedUntil || this.count>=LOCAL_DAILY_MAX)return empty('rate-limited');
     if(this.inFlight || t<this.nextRequest || t<(this.airports.get(key)||0))return empty('cooldown');
     for(const [k,until] of this.airports)if(until<=t)this.airports.delete(k);
-    this.airports.set(key,t+AIRPORT_INTERVAL);
+    this.airports.set(key,t+(mode.cruise ? 120_000 : AIRPORT_INTERVAL));
     this.inFlight=true;
     this.nextRequest=t+MIN_INTERVAL;
     this.count++;
     const ctl=new AbortController();
     const timeout=setTimeout(()=>ctl.abort(),TIMEOUT);
     try {
-      const url=HOST+'/v2/point/'+apt.lat.toFixed(5)+'/'+apt.lon.toFixed(5)+'/'+RADIUS_NM;
+      const url=HOST+'/v2/point/'+apt.lat.toFixed(5)+'/'+apt.lon.toFixed(5)+'/'+(mode.cruise ? mode.radius : RADIUS_NM);
       const response=await this.fetcher(url,{signal:ctl.signal,redirect:'error',headers:{Accept:'application/json','User-Agent':'Les-Ailes-Tricolores-ATC (MSFS runway observations)'}});
       if(response.status===429) {
         this.limitedUntil=this.now()+retryDelay(response.headers.get('retry-after'),this.now());
@@ -88,7 +95,7 @@ class LiveRunwaySource {
         if(response.body)void response.body.cancel().catch(()=>{});
         throw Error('ADS-B unavailable');
       }
-      const raw=await boundedJSON(response);
+      const raw=await boundedJSON(response,mode.cruise ? 1024*1024 : MAX_BYTES);
       if(!raw || !Array.isArray(raw.ac) || raw.ac.length>4096)throw Error('ADS-B invalid');
       const received=this.now(), n=raw.now??raw.ctime;
       const observedAt=Number.isFinite(n) ? Math.round(n<100_000_000_000?n*1000:n) : received;
@@ -98,8 +105,14 @@ class LiveRunwaySource {
       for(const row of raw.ac) {
         const a=sanitize(row);
         if(!a || seen.has(a.hex))continue;
+        if(mode.cruise){
+          if((Number(row.dbFlags)&13)!==0 || typeof row.flight!=='string' || row.flight.length>16 ||
+             !finite(a.alt_baro,18000,46000))continue;
+          a.flight=row.flight.trim().toUpperCase();
+          if(typeof row.t==='string' && /^[A-Z0-9]{2,4}$/.test(row.t))a.t=row.t;
+        }
         seen.add(a.hex); aircraft.push(a);
-        if(aircraft.length>=MAX_AIRCRAFT)break;
+        if(aircraft.length>=(mode.cruise ? 300 : MAX_AIRCRAFT))break;
       }
       return {status:'ok',aircraft,observedAt};
     } catch(e) {

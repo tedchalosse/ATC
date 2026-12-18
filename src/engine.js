@@ -49,6 +49,8 @@ class Engine {
     this.pendingAirports = new Set();
     this.holds = new Map();             // aéroport → heure jusqu'à laquelle les départs IA attendent
     this.log = opts.log || (() => {});
+    this.extraCount=opts.extraCount || (()=>0);
+    this.extraClaimed=opts.extraClaimed || (()=>new Set());
   }
 
   setFlights(list) { this.flights = list || []; }
@@ -183,10 +185,11 @@ class Engine {
       await this.remove(r.f,r.st,'plafond de trafic');
     }
     const active = [...this.state.values()].filter(st=>st.objectId != null).length;
-    let room = Math.max(0, this.settings.maxAi - active);
+    let room = Math.max(0, this.settings.maxAi - active - this.extraCount());
+    const claimed = this.extraClaimed();
     const want = rows.filter((r) => (!r.st || r.st.objectId == null) && !(r.st && r.st.noRetryUntil > rt)
       && (r.ph === 'parking' || r.ph === 'embarquement' || r.ph === 'vol' || r.ph === 'arrive') && r.dist != null && r.dist <= R
-      && !(this.settings.skipBooked && this.booked.has(r.f.callsign)))
+      && !claimed.has(r.f.callsign) && !(this.settings.skipBooked && this.booked.has(r.f.callsign)))
       .sort((a, b) => (Number(!!b.f.lat) - Number(!!a.f.lat)) || (a.dist - b.dist));
     let created = 0, attempts = 0;
     for (const r of want) {
@@ -215,7 +218,9 @@ class Engine {
         const p = this.plan(f);
         if (!p) return false;
         const frac = Math.min(0.97, Math.max(0.03, progress(f, now)));
-        st.objectId = await this.sim.createEnroute(m.title, f.callsign, f.num || 0, p.path, frac);
+        // SimConnect attend index de point + fraction du segment, pas une fraction de la route totale.
+        const legs = Number.isInteger(p.waypoints) && p.waypoints>=0 ? p.waypoints+1 : 1;
+        st.objectId = await this.sim.createEnroute(m.title, f.callsign, f.num || 0, p.path, frac*legs);
         st.planned = true; st.planAt = rt; st.cruise = p.cruise;
       } else if (ph === 'arrive') {
         // vol déjà arrivé : l'avion est à la porte de l'aéroport d'arrivée (il reste garé jusqu'à la fin de l'escale)
@@ -261,7 +266,7 @@ class Engine {
     }
     this.log('retiré ' + f.callsign + ' : ' + why);
     st.objectId = null; st.removing = false; st.status = 'removed'; st.removedWhy = why;
-    st.noRetryUntil = Number.MAX_SAFE_INTEGER; // un vol retiré ne réapparaît pas
+    st.noRetryUntil = why === 'trop loin' ? (st.seenAt ?? Date.now()) + 60000 : Number.MAX_SAFE_INTEGER;
   }
 
   async removeAll() {

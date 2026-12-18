@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const geo = require('./geo');
 const schedule = require('./schedule');
+const { CruiseTraffic } = require('./cruise-traffic');
 const fsltl = require('./fsltl');
 const plan = require('./plan');
 const simbrief = require('./simbrief');
@@ -53,7 +54,7 @@ async function loadRadioBackground() {
 }
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
-  followRealRunways: false,
+  followRealRunways: false, liveCruiseTraffic: false,
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70, others: true, skipBooked: true, stuckMin: 10,
   community: '', latTitles: { A320: '', B77W: '' }
@@ -77,7 +78,7 @@ function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.write
 
 let win = null;
 let pushStatus = '';
-let sim, engine, company, ctl, voice, liaison, gsx, clearanceAudio;
+let sim, engine, cruise, company, ctl, voice, liaison, gsx, clearanceAudio;
 const metar = new Metar();
 const liveRunwaySource = new LiveRunwaySource();
 const liveRunwayEvidence = new RunwayEvidence();
@@ -245,6 +246,14 @@ async function trafficLoop() {
     engine.setBooked(company.flying);
     engine.setFlights(allFlights(now));
     lastTraffic = u && settings.traffic ? await engine.tick(now, u, Date.now()) : engine.view(now, u || null);
+    const flight = ctl.plan;
+    const enabled = !!(flight && settings.liveCruiseTraffic && settings.traffic && sim.connected);
+    const active = [...engine.state.values()].filter(st=>st.objectId!=null);
+    const blocked = new Set([flight?.callsign,...engine.booked,...active.map(st=>st.flight?.callsign)].filter(Boolean));
+    await cruise.tick({user:sim.user,now:Date.now(),maxAi:settings.maxAi,scheduled:active.length,blocked,enabled,
+      radiusNm:settings.radiusNm,density:settings.density,
+      allowRadio:ctl.station==='center' && ctl.phaseIs('cruise','climb') && ctl.settings.hearOthers && !ctl.expect && !ctl.flags.needCheckin,
+      isCurrent:()=>!quitting && sim.connected && sim.user?.onGround===false && settings.liveCruiseTraffic && settings.traffic && ctl.plan===flight});
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
 }
 async function refreshLiveRunways() {
@@ -272,7 +281,7 @@ function atcLoop() {
   try {
     if (sim.connected && ctl.plan && (!ctl.dep || !ctl.arr)) loadAirports().catch(() => {});
     else if (sim.connected && ctl.plan) loadTaxi();
-    if (sim.user) ctl.tick(sim.user, engine.aircraft());
+    if (sim.user) ctl.tick(sim.user, engine.aircraft().concat(cruise.aircraft()));
     refreshLiveRunways();
   } catch (e) { log('contrôle : ' + (e.message || e)); }
   push();
@@ -287,8 +296,9 @@ async function refreshMetars() {
 
 function state() {
   const u = sim && sim.user;
-  const visible = engine ? engine.aircraft() : [];
-  const ai = lastTraffic.filter((f) => f.kind === 'ai');
+  const adsbRows = cruise?.rows() || [];
+  const visible = engine ? engine.aircraft().concat(cruise.aircraft()) : [];
+  const ai = lastTraffic.filter((f) => f.kind === 'ai').concat(adsbRows);
   return {
     version: app.getVersion(),
     gsxConnected: !!gsx?.connected, pushStatus: ctl?.phase === 'push' ? pushStatus : '',
@@ -303,9 +313,9 @@ function state() {
     ])),
     voice: { ready: voice && voice.ready, error: voice ? voice.error : '' },
     traffic: {
-      enabled: settings.traffic, program: program.source, othersOn: settings.others, schedule: {base:initialSchedules.length, imported:importedSchedules.length,
+      enabled: settings.traffic, program: program.source, othersOn: settings.others, cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length}, schedule: {base:initialSchedules.length, imported:importedSchedules.length,
         eligible:lastTraffic.filter(f=>!f.lat).length},
-      fsltl: { found: fsltlInfo.found, count: models.count }, counts: { lat: ai.filter((f) => f.lat).length, others: ai.filter((f) => !f.lat).length }, flights: lastTraffic
+      fsltl: { found: fsltlInfo.found, count: models.count }, counts: { lat: ai.filter((f) => f.lat).length, others: ai.filter((f) => !f.lat).length }, flights: adsbRows.concat(lastTraffic)
     },
     aircraft: visible,
     settings: Object.assign({}, settings, { azureKey: settings.azureKey ? '••••••••' : '' }),
@@ -357,8 +367,15 @@ app.whenReady().then(async () => {
   loadModels(); saveSettings();
   const airports = {};
   for (const [icao, a] of Object.entries(schedule.BUNDLED.airports)) airports[icao] = { icao, name: a.name, lat: a.lat, lon: a.lon, alt: 0 };
-  engine = new Engine({ sim, models, settings, airports, log, plans: (f, A, B) => plan.write(path.join(dataDir(), 'plans'), f.callsign, A, B) });
+  engine = new Engine({ sim, models, settings, airports, log, extraCount:()=>cruise?.count()||0,extraClaimed:()=>cruise?.claimed()||new Set(), plans: (f, A, B) => plan.write(path.join(dataDir(), 'plans'), f.callsign, A, B) });
   ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true } });
+  cruise = new CruiseTraffic({sim,source:liveRunwaySource,model:c=>engine.titleFor(c),log,
+    announce:(callsign,target,current)=>{
+      if(ctl.station!=='center' || !ctl.settings.hearOthers || ctl.expect || ctl.flags.needCheckin)return;
+      const s=ctl.current(sim.user), fr=s.lang==='fr';
+      const text=P.join([P.callsign(callsign,s.lang),',',target>current?(fr?'montez':'climb'):(fr?'descendez':'descend'),P.level(Math.round(target/100),s.lang)]);
+      ctl.tx('atc-ai',s,text,{to:callsign});
+    }});
   clearanceAudio = new ClearanceAudio(ctl);
   ipcMain.on('clearance-audio-end', (event, id, result) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
@@ -487,7 +504,7 @@ app.whenReady().then(async () => {
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
     const wasFollowing = settings.followRealRunways;
-    for (const k of ['followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['liveCruiseTraffic', 'followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'others', 'skipBooked', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
@@ -507,7 +524,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { if (!s.connected) { engine.state.clear(); lastTraffic=[]; runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (!s.connected) { engine.state.clear(); cruise.reset(); lastTraffic=[]; runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.start();
   company.watchPilots().catch(() => {});
   refreshProgram().catch(() => {});
@@ -540,7 +557,7 @@ let quitting = false;
 app.on('before-quit', async (e) => {
   if (quitting || !engine) return;
   e.preventDefault(); quitting = true;
-  try { await Promise.race([engine.removeAll(), new Promise((r) => setTimeout(r, 2000))]); } catch (err) { /* rien */ }
+  try { await Promise.race([Promise.all([engine.removeAll(),cruise.clear()]), new Promise((r) => setTimeout(r, 2000))]); } catch (err) { /* rien */ }
   try { sim.stop(); } catch (err) { /* rien */ }
   app.quit();
 });
