@@ -10,6 +10,7 @@ const { nextCenter } = require('./next-center');
 const descent = require('./descent');
 const haneda = require('./haneda');
 const approach = require('./approach');
+const goAround = require('./go-around');
 const { sequence: sequenceArrival, order: arrivalOrder } = require('./arrival-sequence');
 const { vector: spacingVectorPlan } = require('./spacing-vector');
 const { publishedInitialClimb } = require('./departure-climb');
@@ -590,6 +591,10 @@ class Controller extends EventEmitter {
         break;
       default: break;
     }
+    if (!this.flags.missed && this.lastUser?.onGround===false &&
+        (this.phaseIs('approach','final') || this.phase==='descent' && this.station==='approach')) {
+      add('goaround', fr ? `${st}, ${cs}, remettons les gaz` : `${st}, ${cs}, going around`);
+    }
     add('sayagain', fr ? `${st}, ${cs}, répétez` : `${st}, ${cs}, say again`);
     const seen = new Set();
     return out.filter((x) => (seen.has(x.text) ? false : seen.add(x.text)));
@@ -666,7 +671,7 @@ class Controller extends EventEmitter {
     const fr = this.lang() === 'fr';
     if (p.intent === 'none') return;
     if (p.intent === 'sayagain') return this.repeatInstruction();
-    if (p.intent === 'goaround') return this.respond(() => this.onGoAround());
+    if (p.intent === 'goaround') return this.onGoAround();
     if (p.intent === 'unablespeed') return this.respondToChange(() => this.onUnableSpeed());
     if (p.intent === 'requestdirect') return this.respondToChange(() => this.onDirectRequest(p.fix || null));
     if (p.intent === 'requestrunway') return this.respondToChange(() => this.onRunwayRequest(p.runway || null));
@@ -1083,6 +1088,11 @@ class Controller extends EventEmitter {
       this.flags.missed.stage = 'rejoin';
       const rwy = this.arrRwy?.name;
       if (rwy) this.recordTrackerArrival(rwy, 'expected');
+      if (!approach.ilsProfile(this.plan.dest.icao,rwy)) {
+        return this.say('approach','arr',[fr ?
+          'identifié, poursuivez la procédure publiée si disponible, annoncez vos intentions ; nouvelle approche non confirmée' :
+          'radar contact, continue the published procedure if available, advise intentions; no approach clearance']);
+      }
       return this.say('approach','arr',[fr ? 'identifié, poursuivez la procédure publiée, attendez une nouvelle approche' :
         'radar contact, continue the published procedure, expect another approach', rwy ? ',' : '', rwy ? (fr ? 'piste' : 'runway') : '', rwy ? P.runway(rwy,lang) : '']);
     }
@@ -1528,17 +1538,19 @@ class Controller extends EventEmitter {
         P.runway('34L',lang)],['5000']);
       return true;
     }
-    const inbound = geometry.ahead >= profile.fafNm+.6 && geometry.ahead <= profile.ifNm+1 &&
-      geometry.cross<1.25 && geometry.heading!=null && geometry.heading<=40;
-    const reached = Number.isFinite(user.ialt) && Math.abs(user.ialt-profile.ft)<=200;
-    if (this.flags.hanedaTerminalDescent && this.clearedFt===profile.ft && inbound && reached) {
+    const inbound = haneda.readyForIls(geometry,user);
+    const rejoin = this.flags.missedRejoin===true;
+    if (inbound && (rejoin || this.flags.hanedaTerminalDescent && this.clearedFt===profile.ft)) {
+      if(rejoin) { this.clearedFt=profile.ft; this.clearedLevel=null; }
       this.flags.ilsPending=true;
       this.recordTrackerArrival('34L','approach');
       this.say('approach','arr',[fr?'autorisé approche ILS Z piste':'cleared ILS Z approach runway',
         P.runway('34L',lang),',',fr?'maintenez':'maintain',P.altitude(profile.ft,lang),
         fr?'jusqu’à interception du plan':'until glide path interception'],['34L','5000'],()=>{
         this.flags.ilsPending=false;
-        if(this.phase==='approach' && this.arrivalRunway()==='34L') this.flags.ilsReady=true;
+        if(this.phase==='approach' && this.arrivalRunway()==='34L') {
+          this.flags.ilsReady=true; delete this.flags.missedRejoin; delete this.flags.missedTraffic;
+        }
       });
     } else if (geometry.ahead>profile.ifNm-1 && geometry.ahead<profile.ifNm+4 &&
         geometry.cross<2 && geometry.heading!=null && geometry.heading<55 &&
@@ -1602,9 +1614,9 @@ class Controller extends EventEmitter {
     return this.say('tower', 'arr', [fr ? 'piste' : 'runway', P.runway(rwy, lang), ',', fr ? 'autorisé atterrissage' : 'cleared to land', ',', P.wind(w, lang)], [rwy]);
   }
 
-  onGoAround(ordered = false) {
-    if (!this.phaseIs('final', 'approach') || this.flags.missed || this.lastUser?.onGround) return;
-    if (!ordered && this.phaseIs('approach') && !this.flags.ilsPending && !this.flags.ilsReady && !this.flags.missedRejoin) return;
+  onGoAround(ordered = false, detected = null) {
+    if (!(this.phaseIs('final','approach') || this.phase==='descent' && this.station==='approach') ||
+        this.flags.missed || this.lastUser?.onGround === true) return;
     const lang = this.lang(this.plan.dest.icao), fr = lang === 'fr';
     const role = this.station === 'approach' ? 'approach' : 'tower';
     const rwy = this.arrRwy?.name;
@@ -1615,16 +1627,43 @@ class Controller extends EventEmitter {
     this.expect = null; this.clearedFt = null; this.clearedLevel = null;
     this.arrivalSpacing = null;
     for (const k of ['landingCleared','waitLanding','toldContinue','ilsReady','ilsPending','ilsTooHigh','ilsVectorAt','estimatedDescent',
-      'needCheckin','approachCheckin','arrivalBriefRunway','missedRejoin','missedTraffic','arrivalVector','descentHoldReason','spokenStarHold']) delete this.flags[k];
+      'needCheckin','approachCheckin','arrivalBriefRunway','missedRejoin','missedTraffic','arrivalVector','descentHoldReason','spokenStarHold',
+      'hanedaTerminalDescent','hanedaTooHigh']) delete this.flags[k];
     this.spacingVector=null;this.arrivalSpacing=null;
-    this.flags.goAroundAt = this.now();
-    this.flags.missed = { stage:'climb', role, started:this.now(), startAlt:this.lastUser?.ialt,
-      sampleAt:this.lastUser?.at ?? this.lastUser?.seenAt ?? this.now(), left:false };
+    const now=this.now();
+    this.flags.goAroundAt = now;
+    delete this.flags.goAroundTrace;
+    this.flags.missed = { stage:'climb', role, started:detected?.started ?? now, startAlt:detected?.startAlt ?? this.lastUser?.ialt,
+      sampleAt:this.lastUser?.at ?? this.lastUser?.seenAt ?? now, left:false };
+    this.emit('arrivalDiagnostic',{phase:this.phase,reason:ordered?'missed-runway-occupied':detected?'missed-climb-detected':'missed-pilot-reported',runway:rwy});
     this.phase = 'approach';
     this.recordTrackerArrival(rwy, 'expected');
+    const verified=this.plan.dest.icao==='LFPG' && rwy==='27R';
     return this.say(role,'arr',[ordered ? (fr ? 'remettez les gaz, je répète, remettez les gaz, piste occupée' : 'go around, I say again, go around, runway occupied') :
-      (fr ? 'remise de gaz reçue' : 'going around acknowledged'),
-      ',',fr ? 'montez suivant la procédure publiée de remise de gaz' : 'climb via the published missed approach']);
+      detected ? (fr ? 'remise de gaz détectée, ancienne autorisation annulée' : 'go-around detected, previous clearance cancelled') :
+      (fr ? 'remise de gaz reçue' : 'going around acknowledged'), ',',
+      verified ? (fr ? 'montez suivant la procédure publiée de remise de gaz' : 'climb via the published missed approach') :
+      (fr ? 'suivez la procédure publiée de remise de gaz si disponible, sinon annoncez vos intentions' :
+        'follow the published missed approach if available, otherwise advise intentions')]);
+  }
+
+  detectGoAround(user) {
+    if (!this.phaseIs('final','approach') || this.flags.missed) {
+      if (user.onGround===true) this.flags.goAroundTrace=goAround.observe(this.flags.goAroundTrace,user,this.now(),false).state;
+      else if (!this.flags.missed && !(this.now()-(this.flags.goAroundTrace?.groundAt ?? -Infinity)<12000))
+        delete this.flags.goAroundTrace;
+      return false;
+    }
+    const e=this.arrRwy;
+    const g=e && [user.lat,user.lon].every(Number.isFinite) ? approach.finalGeometry(e,user) : null;
+    const onAxis=g && g.ahead>=-0.65 && g.ahead<=7 && g.cross<=.45 && g.heading!=null && g.heading<=35;
+    const established=this.phase==='final' ? (g ? onAxis : true) :
+      !!(onAxis && (this.flags.ilsPending || this.flags.ilsReady || g.ahead<=4));
+    const r=goAround.observe(this.flags.goAroundTrace,user,this.now(),established);
+    this.flags.goAroundTrace=r.state;
+    if (!r.detected) return false;
+    this.onGoAround(false,r.detected);
+    return !!this.flags.missed;
   }
 
   updateMissedApproach(user) {
@@ -1653,9 +1692,13 @@ class Controller extends EventEmitter {
       }
       return;
     }
-    if (m.stage!=='rejoin' || !m.left || !g || g.ahead<8 || g.ahead>30 || g.cross>5 || g.heading==null || g.heading>95) return;
+    if (m.stage!=='rejoin' || !m.left || !g || !this.usableRunway('arr',runway.name)) return;
     const profile=approach.ilsProfile(this.plan.dest.icao,runway.name);
-    if (!profile && !this.arr?.ilsRunways?.includes(runway.name)) return;
+    const cdg=this.plan.dest.icao==='LFPG' && runway.name==='27R';
+    const tokyo=haneda.matchingIls(this.plan,runway.name,this.descentProfile);
+    if (tokyo ? !haneda.readyForIls(g,user) :
+      cdg ? (g.ahead<8 || g.ahead>30 || g.cross>5 || g.heading==null || g.heading>95) :
+      !profile || !approach.readyForIls(profile,g,user)) return;
     // Réarme uniquement le guidage ILS, pas la descente ni les paliers de l'ancienne STAR.
     delete this.flags.goAroundAt;
     delete this.flags.missed;
@@ -1676,6 +1719,7 @@ class Controller extends EventEmitter {
       else if (dDep > 5 && this.arr && geo.nm(user, this.arr) < 5) { this.phase = 'parking'; this.station = 'ground'; this.stationAptKey = 'arr'; }
     }
     this.runways();
+    if (this.detectGoAround(user)) return;
     if (this.phaseIs('holding') && this.flags.waitTakeoff) this.departureTraffic(this.depRwy);
     if (busy) return;
     if (user.onGround && this.phaseIs('taxi', 'holding') && this.departureClosed()) {
@@ -2029,9 +2073,13 @@ class Controller extends EventEmitter {
       queue.push({self:true,callsign:this.plan.callsign,what:(fr?'Descente en attente : ':'Descent pending: ')+
         this.descentHoldText(hold,fr).filter(x=>x!==',').join(' ')});
     }
+    const goAroundStage = this.flags.missed?.stage || (this.flags.missedRejoin ? 'rejoin' : null);
+    const goAroundLabels = { climb:'Remise de gaz · montée', contact:'Remise de gaz · contactez l’approche',
+      rejoin:'Remise de gaz · nouvelle approche en attente' };
     return {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
-      phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
+      phase: this.phase, phaseLabel: goAroundLabels[goAroundStage] || PHASE_LABEL[this.phase],
+      goAround: goAroundStage ? { stage:goAroundStage, runway:this.arrivalRunway() || null } : null, station: cur, next, squawk: this.squawk,
       departureInfo: this.departureInfo(), clearanceDeparture: this.clearanceDeparture,
       liveRunway: this.explainObservedRunways(),
       runwayAssignment: { dep: this.runwayAssignment('dep'), arr: this.runwayAssignment('arr') },

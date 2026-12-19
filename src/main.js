@@ -449,6 +449,9 @@ app.whenReady().then(async () => {
   ctl.on('arrivalDiagnostic', d => {
     if (d.reason === 'pilot-runway-request')
       log(`Arrivée : piste ${d.previous || 'non assignée'} → ${d.runway}, demande du pilote (${d.phase})`);
+    const missed = { 'missed-climb-detected':'montée détectée', 'missed-pilot-reported':'annoncée par le pilote',
+      'missed-runway-occupied':'ordonnée, piste occupée' }[d.reason];
+    if (missed) log(`Remise de gaz : ${missed} · ${ctl.plan?.dest.icao || 'aéroport inconnu'} ${d.runway || ''} · ancienne autorisation annulée`);
   });
   ctl.on('tx', onTx);
   const mapFile = path.join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'atc-instructions.log');

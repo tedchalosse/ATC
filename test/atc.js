@@ -303,25 +303,14 @@ const OFP = {
     c.pilotSays(c.readbackText(), 'readback'); await flush();
     t += 5000; c.tick(app, []);
     assert(/contactez la Tour 118\.1/.test(last().text), last().text);
-    // la piste est occupée : continuez, puis remise de gaz
+    // La piste est occupée à la prise de contact, puis se libère avant le seuil.
+    // Les remises de gaz sont testées séparément : on ne réinvente pas de profil
+    // de retour à Marseille à partir d'une simple présence d'ILS dans MSFS.
     const onRwy = Object.assign({ callsign: 'RYR9', onGround: true, gs: 5, alt: 74 }, a.center);
     c.pilotSays(c.checkinText(), 'checkin'); c.tick(app, [onRwy]); await flush();
     assert(/continuez l’approche, piste occupée/.test(last().text), last().text);
-    t += 120000; const short = Object.assign({ onGround: false, gs: 140, ialt: 300, agl: 230 }, geo.dest(a.threshold, (a.hdg + 180) % 360, 0.6));
-    c.tick(short, [onRwy]);
-    assert(/remettez les gaz/.test(last().text), last().text);
-    assert.strictEqual(c.phase, 'approach');
-    // Confirmer la remontée et quitter l'axe avant de rejouer l'approche.
-    t += 120000; c.tick({...app,...geo.dest(a.threshold,a.hdg,2),hdg:a.hdg}, []);
-    assert.equal(c.station,'approach');
-    c.pilotSays(c.checkinText(), 'checkin'); await flush();
-    assert(/attendez une nouvelle approche/.test(last().text),last().text);
-    t += 5000; c.tick({...app,hdg:a.hdg}, []);
-    t += 5000; c.tick({...app,hdg:a.hdg}, []);
-    assert(/autorisé approche ILS piste 31R/.test(last().text), last().text);
-    c.pilotSays(c.readbackText(), 'readback'); await flush();
-    t += 5000; c.tick(app, []);
-    c.pilotSays(c.checkinText(), 'checkin'); await flush();
+    t += 30000;
+    c.tick(app, []);
     assert(/piste 31R, autorisé atterrissage/.test(last().text), last().text);
     c.pilotSays('autorisé atterrissage 31 droite Tricolore 1204'); await flush();
     // au sol : dégagement, Sol, parking

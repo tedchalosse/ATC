@@ -50,4 +50,10 @@ function afterWedge(user) {
     ? {remaining} : null;
 }
 
-module.exports={points, sequence, starRoute, matchesStar, matchingIls, afterWedge, ils};
+function readyForIls(geometry,user) {
+  return geometry.ahead >= ils.fafNm+.6 && geometry.ahead <= ils.ifNm+1 &&
+    geometry.cross<1.25 && geometry.heading!=null && geometry.heading<=40 &&
+    Number.isFinite(user.ialt) && Math.abs(user.ialt-ils.ft)<=200;
+}
+
+module.exports={points, sequence, starRoute, matchesStar, matchingIls, afterWedge, readyForIls, ils};

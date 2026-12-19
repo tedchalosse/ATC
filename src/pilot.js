@@ -90,6 +90,8 @@ function parse(raw) {
   if (has(t, 'repetez', 'repeter', 'redis(?:ez)?', 'say again', 'repeat', 'pardon')) out.intent = 'sayagain';
   else if (/\b(confirm(?:ez|er)?|confirmation)\b/.test(t) && /\b(niveau|altitude|level)\b/.test(t)) out.intent = 'confirmlevel';
   else if (has(t, 'radio check', 'essai radio')) out.intent = 'radiocheck';
+  else if (/\b(?:remise de gaz|go ?around|going around|(?:remettons|remets|remet|remis|remettre|remettez) les gaz|executing (?:the )?missed approach|missed approach in progress)\b/.test(t) &&
+    !/\b(?:negatif|annul\w*|not going around|not executing|no go ?around|pas de remise de gaz|ne remet\w* pas les gaz)\b/.test(t)) out.intent = 'goaround';
   else if (speedUnable(t)) out.intent='unablespeed';
   else if (/\b(?:demand\w*|request\w*|est il possible|possible d avoir|peut on|pouvons nous|can we|could we|would like|d like|voudr\w*|aimer\w*|souhait\w*)\b/.test(t) &&
     /\b(?:direct|directe|directement)\b/.test(t)) {
@@ -106,7 +108,6 @@ function parse(raw) {
   else if (out.level && has(t, 'demand\\w*', 'request\\w*', 'requesting', 'souhait\\w*', 'aimerions')) out.intent = 'level';
   else if (/(avec vous|with you|bonjour|hello|good (morning|afternoon|evening)|bonsoir)/.test(t) && !/(roulons|taxi to|monte|climb|descend)/.test(t)) out.intent = 'checkin';
   else if (/(degageons|piste degagee|runway vacated|vacated)/.test(t)) out.intent = 'vacated';
-  else if (/(remise de gaz|go ?around|remettons les gaz)/.test(t)) out.intent = 'goaround';
   return out;
 }
 

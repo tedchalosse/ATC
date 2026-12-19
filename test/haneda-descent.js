@@ -84,3 +84,19 @@ tooLate.tick(airborne(between('WEDGE','ARLON',.85),8000,geo.bearing(h.points.WED
 assert.equal(tooLate.clearedFt,8000,'pas de clairance improvisée trop tard');
 assert.notEqual(tooLate.flags.ilsPending,true);
 console.log('Haneda : contraintes exactes en ft, 13 000 → 8 000 → 5 000, ILS Z uniquement dans le bon couloir');
+
+{
+  const c = fixture();
+  c.phase='approach'; c.station='approach'; c.stationAptKey='arr';
+  c.flags.missed = {stage:'rejoin', left:true, started:now-60000, startAlt:200, sampleAt:now-2000};
+  c.flags.goAroundAt=now-60000;
+  c.clearedFt = null;
+  let p = between('ARLON','APOLO',.25);
+  c.tick({...airborne(p,8000),at:now+=2000},[]);
+  assert.equal(c.clearedFt,null,'en remise de gaz, ne réutilise pas l’ancienne descente');
+  assert.equal(c.flags.missed.stage,'rejoin');
+  c.tick({...airborne(p,5000),at:now+=2000},[]);
+  assert.equal(c.flags.missed,undefined,'une nouvelle approche devient possible seulement sur l’axe à 5000');
+  c.tick({...airborne(p,5000),at:now+=2000},[]);
+  assert.match(c.lastToUser.text,/cleared ILS Z approach runway 34L/i);
+}
