@@ -377,7 +377,7 @@ app.whenReady().then(async () => {
   terminal = new TerminalTraffic({sim,source:liveRunwaySource,model:observedModel,
     nativePlan:(c,origin,airport,end)=>plan.writeTerminal(path.join(dataDir(),'plans'),c.callsign,origin,airport,end,c),log});
   cruise = new CruiseTraffic({sim,source:liveRunwaySource,model:observedModel,log,
-    ...createCruiseRadio(()=>ctl,()=>sim.user)});
+    ...createCruiseRadio(()=>ctl,()=>sim.user,()=>radioEpoch)});
   clearanceAudio = new ClearanceAudio(ctl);
   ipcMain.on('clearance-audio-end', (event, id, result) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;
