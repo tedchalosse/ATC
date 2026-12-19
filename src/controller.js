@@ -110,6 +110,12 @@ class Controller extends EventEmitter {
   }
   taxiNet(aptKey) { const apt = this.aptFor(aptKey); return apt ? this.taxiNets.get(apt.icao) : null; }
 
+  invalidateTaxiScene() {
+    this.taxiNets.clear();
+    this.taxiRoute = null; this.mapInstruction = null;
+    delete this.flags.parkedSince; delete this.flags.parkedSample;
+  }
+
   lang(where) {
     const l = this.settings.lang;
     if (l === 'fr' || l === 'en') return l;
@@ -1034,13 +1040,17 @@ class Controller extends EventEmitter {
         try { r = net.toStand(this.lastUser, busy, 18); } catch (e) { r = null; }
       }
       if (r && r.stand) {
-        this.taxiRoute = { points: [{ lat: this.lastUser.lat, lon: this.lastUser.lon }].concat(r.points), via: r.via, to: 'poste ' + r.stand };
+        this.taxiRoute = { points: r.points, names: r.names, via: r.via, to: 'poste ' + r.stand,
+          stand: r.stand, standPos: r.standPos, standLinked: r.standLinked, gate: r.gate, source: 'msfs' };
+        delete this.flags.parkedSince;
         this.sendMap('taxi to stand ' + r.stand, r.via);
         this.emit('stand', { icao: this.arr && this.arr.icao, stand: r.stand }); // pour préparer le poste dans GSX
         const via = viaPhrase(r.via, lang);
-        return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand]);
+        const finish = r.standLinked ? '' : (fr ? ', dernier raccord non vérifié, suivez le marquage près du poste' : ', final connection unverified, follow the stand markings');
+        return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, finish, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand]);
       }
-      return this.say('ground', 'arr', [fr ? `roulez vers votre poste de stationnement${city ? ', bienvenue à ' + city : ''}` : `taxi to your stand${city ? ', welcome to ' + city : ''}`]);
+      this.taxiRoute = null; this.mapInstruction = null; delete this.flags.parkedSince;
+      return this.say('ground', 'arr', [fr ? `roulez vers votre poste de stationnement${city ? ', bienvenue à ' + city : ''}, itinéraire non confirmé par la scène` : `taxi to your stand${city ? ', welcome to ' + city : ''}, scenery route not confirmed`]);
     }
     return this.say(this.station, this.stationAptKey || 'dep', [fr ? 'reçu' : 'roger']);
   }
@@ -1651,12 +1661,20 @@ class Controller extends EventEmitter {
           this.handoff('ground', 'arr');
         }
         break;
-      case 'parking':
-        if (user.gs < 1 && (!user.engines || user.parkingBrake) && dArr < 5) {
-          if (this.flags.parkedSince == null) this.flags.parkedSince = this.now();
-        } else delete this.flags.parkedSince;
-        if (this.flags.parkedSince && this.now() - this.flags.parkedSince > 20000) this.phase = 'done';
+      case 'parking': {
+        const spot = this.taxiRoute?.source === 'msfs' && this.taxiRoute.standPos;
+        const fresh = user.at == null || (this.now() - user.at >= 0 && this.now() - user.at <= 3500);
+        if (spot && fresh && user.onGround === true && Number.isFinite(user.gs) && user.gs >= 0 && user.gs < 1 &&
+            (user.engines === false || user.parkingBrake === true) && geo.nm(user, spot) * geo.M_PER_NM <= 15) {
+          const now = this.now();
+          if (this.flags.parkedSince == null || now - this.flags.parkedSample > 5000) this.flags.parkedSince = now;
+          this.flags.parkedSample = now;
+          if (now - this.flags.parkedSince >= 20000) this.phase = 'done';
+        } else {
+          delete this.flags.parkedSince; delete this.flags.parkedSample;
+        }
         break;
+      }
       default: break;
     }
     this.aiChatter(user);

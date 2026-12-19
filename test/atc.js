@@ -332,7 +332,7 @@ const OFP = {
     assert(/roulez vers votre poste de stationnement, bienvenue à Marseille/.test(last().text), last().text);
     const parked = Object.assign({ onGround: true, gs: 0, ialt: 74, agl: 0, engines: false, parkingBrake: true }, LFML);
     t += 300000; c.tick(parked, []); t += 30000; c.tick(parked, []);
-    assert.strictEqual(c.phase, 'done');
+    assert.strictEqual(c.phase, 'parking', 'sans poste connu de la scène, aucun état arrivé automatique');
     assert(out.filter((m) => m.kind === 'atc').length >= 20);
   });
 
@@ -797,6 +797,8 @@ const OFP = {
     // poste sans chemin « parking » (certaines scènes) : rejoint par le point de roulage le plus proche
     const s2 = new TaxiNet(raw(false, false), [rwy]).toStand({ lat: ref.lat - 1500 / 110540, lon: ref.lon }, () => false, 18);
     assert.strictEqual(s2.stand, 'B12');
+    assert.strictEqual(s2.standLinked, false);
+    assert(geo.nm(s2.points.at(-1), s2.standPos) * geo.M_PER_NM > 25, 'ne pas tracer un raccord inventé vers le poste');
     // dans la clearance du sol
     const c = new Controller({ delay: 0 });
     const out = []; c.on('tx', (m) => out.push(m));
@@ -809,6 +811,42 @@ const OFP = {
     assert(/roulez point d’arrêt piste 36, via K, T, S4/.test(m.text), m.text);
     assert(/via Kilo, Tango, Sierra 4/.test(m.say), m.say);
     assert(c.view().taxi && c.view().taxi.points.length > 3, 'itinéraire pour la carte');
+  });
+
+  await test('Bordeaux B10 : dernière voie ≠ poste de la scène, immobilisation confirmée uniquement au vrai poste', () => {
+    const { TaxiNet } = require('../src/taxi');
+    const { Liaison } = require('../src/liaison');
+    const arr = { icao:'LFBD', lat:44.83, lon:-0.70, runways:[], freqs:[] };
+    const plac = (x,y) => ({ lat: arr.lat + y / 110540, lon: arr.lon + x / (111320 * Math.cos(arr.lat * Math.PI / 180)) });
+    const raw = { ...arr, points: [{ type:1,x:0,z:0 },{ type:1,x:0,z:90 },{ type:1,x:0,z:180 }],
+      parkings:[{ type:9,name:13,number:10,radius:20,x:70,z:180 }],
+      paths:[{type:1,start:0,end:1,nameIndex:1},{type:1,start:1,end:2,nameIndex:1}], names:['','B'] };
+    const net = new TaxiNet(raw, []);
+    let now = Date.now();
+    const c = new Controller({ delay:0, now:() => now });
+    c.setPlan({ callsign:'LAT351', generatedAt:1, origin:{ icao:'LFPG' }, dest:arr, fixes:[], steps:[] });
+    c.setAirports(null, arr);
+    c.taxiNets.set('LFBD',net);
+    c.phase='landed'; c.station='ground'; c.stationAptKey='arr';
+    const pos = (x,y,gs=0,onGround=true) => ({ ...plac(x,y), gs, onGround, engines:false, parkingBrake:true, at:now });
+    c.lastUser=pos(0,0);
+    const tx = c.onCheckin();
+    assert.match(tx.text, /poste B10.*raccord non vérifié/);
+    const packet = new Liaison({ ctl:c }).trackerTaxiArrival();
+    assert.equal(packet.stand,'B10');
+    assert.equal(packet.dest,'LFBD');
+    assert.equal(packet.standLinked,false);
+    assert(geo.nm(packet.points.at(-1), packet.standPos)*geo.M_PER_NM>65);
+    const tick = (x,y,gs,onGround) => { now += 2000; c.tick(pos(x,y,gs,onGround),[]); };
+    for(let i=0;i<13;i++) tick(0,180,0,true);
+    assert.equal(c.phase,'parking','l’avion arrêté à l’accès B10 n’est pas à B10');
+    for(let i=0;i<13;i++) tick(70,180,5,true);
+    assert.equal(c.phase,'parking','un passage en mouvement n’est pas une arrivée');
+    for(let i=0;i<13;i++) tick(70,180,0,false);
+    assert.equal(c.phase,'parking','pas de validation avec télémétrie en vol');
+    for(let i=0;i<12;i++) tick(70,180,0,true);
+    assert.equal(c.phase,'done');
+    c.reset();
   });
 
   await test('en route : passage d’un centre de contrôle au suivant', async () => {

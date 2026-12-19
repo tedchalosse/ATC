@@ -78,11 +78,32 @@ class Liaison {
     };
   }
 
+  trackerTaxiArrival() {
+    const { plan, phase, lastUser, taxiRoute: route } = this.ctl;
+    if (!plan || phase !== 'parking' || !lastUser?.onGround || route?.source !== 'msfs' ||
+        (lastUser.at != null && Math.abs(Date.now() - lastUser.at) > 4000) ||
+        !route.standPos || !Array.isArray(route.points) || !route.points.length ||
+        route.points.length > 500 || route.names.length !== route.points.length - 1) return null;
+    const point = p => ({ lat: +p.lat.toFixed(7), lon: +p.lon.toFixed(7) });
+    const pos = point(route.standPos);
+    const nearby = this.ctl.taxiNet('arr')?.mapGeometry()?.paths || [];
+    // Le plan de fond est issu de la scène, pas du parking OSM. Réponse bornée pour IPC.
+    const ways = nearby.filter(w => Math.abs(w.a.lat - pos.lat) < .035 && Math.abs(w.a.lon - pos.lon) < .055).slice(0, 180).map(w => {
+      const a = point(w.a), b = point(w.b);
+      return { k: w.parking ? 'lane' : 'twy', ref: w.name, g: [[a.lat, a.lon], [b.lat, b.lon]] };
+    });
+    return { app: 'ATC', schema: 1, source: 'msfs', callsign: plan.callsign, origin: plan.origin.icao,
+      dest: plan.dest.icao, generatedAt: plan.generatedAt || null,
+      stand: route.stand, standPos: pos, standLinked: route.standLinked, gate: route.gate,
+      points: route.points.map(point), names: route.names, ways };
+  }
+
   handle(req, res) {
     // pas d'accès depuis une page web (seul le logiciel Copilote appelle la liaison)
     if (req.headers.origin) return this.reply(res, 403, { error: 'refusé' });
     const url = (req.url || '').split('?')[0];
     if (req.method === 'GET' && url === '/tracker/departure') return this.reply(res, 200, this.trackerDeparture());
+    if (req.method === 'GET' && url === '/tracker/taxi-arrival') return this.reply(res, 200, this.trackerTaxiArrival());
     if (req.method === 'GET' && url === '/copilote/etat') {
       if (!this.connected) this.log('Copilote relié');
       this.lastSeen = Date.now();

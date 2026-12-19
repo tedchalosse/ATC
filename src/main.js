@@ -226,12 +226,15 @@ async function loadAirports() {
 }
 // réseau des taxiways (départ et arrivée), pour donner l'itinéraire de roulage « via … »
 const taxiLoading = new Set(), taxiFailed = new Map();
+let taxiSceneEpoch = 0;
 function loadTaxi() {
   if (!ctl.plan || !sim.connected) return;
   for (const icao of [ctl.plan.origin.icao, ctl.plan.dest.icao]) {
     if (ctl.taxiNets.has(icao) || taxiLoading.has(icao) || Date.now() - (taxiFailed.get(icao) || 0) < 5 * 60000) continue;
     taxiLoading.add(icao);
+    const epoch = taxiSceneEpoch;
     sim.airportTaxi(icao).then((raw) => {
+      if (!sim.connected || epoch !== taxiSceneEpoch) return;
       if (raw) ctl.setTaxi(icao, raw);
       if (!ctl.taxiNets.has(icao)) taxiFailed.set(icao, Date.now());
       if (raw) { log(`${icao} : taxiways ${ctl.taxiNets.has(icao) ? 'chargés' : 'illisibles'} (${raw.points.length} points, ${raw.paths.length} chemins, ${raw.names.filter(Boolean).length} noms, ${raw.parkings.length} postes)`); }
@@ -590,6 +593,9 @@ app.whenReady().then(async () => {
   company.watchPilots().catch(() => {});
   refreshProgram().catch(() => {});
   if (settings.simbriefUser || process.env.ATC_DEMO_OFP) loadPlan();
+  sim.on('status', (s) => {
+    if (!s.connected) { taxiSceneEpoch++; taxiFailed.clear(); ctl.invalidateTaxiScene(); }
+  });
   setInterval(atcLoop, 2000);
   setInterval(() => refreshMetars().catch(() => {}), 10 * 60000);
   setInterval(trafficLoop, 5000);
