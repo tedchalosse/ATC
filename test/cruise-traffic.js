@@ -107,7 +107,7 @@ const {Engine}=require('../src/engine');
   assert.equal(scenario.row.verticalStatus,'wrong_target');
   scenario=await verticalScenario({steps:[[33100],[33250,14000,'stale']],loss:true});
   assert.deepEqual(scenario.reply,[]);
-  assert.equal(scenario.row.status,'removed');
+  assert.equal(scenario.row.status,'stale');
   assert.equal(scenario.row.verticalStatus,'lost');
   scenario=await verticalScenario({accept:false,steps:[[33100],[33250]]});
   assert.deepEqual(scenario.reply,[]);
