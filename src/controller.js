@@ -8,6 +8,7 @@ const P = require('./phrases');
 const fir = require('./fir');
 const { nextCenter } = require('./next-center');
 const descent = require('./descent');
+const haneda = require('./haneda');
 const approach = require('./approach');
 const { sequence: sequenceArrival, order: arrivalOrder } = require('./arrival-sequence');
 const { vector: spacingVectorPlan } = require('./spacing-vector');
@@ -1180,10 +1181,16 @@ class Controller extends EventEmitter {
     return true;
   }
 
+  matchesArrivalProcedure(rwy = this.arrivalRunway()) {
+    if (this.descentProfile?.haneda) return rwy === '34L';
+    const planned=runway(this.plan?.dest?.runway);
+    return !!planned && rwy===planned;
+  }
+
   descentHold() {
     const planned = this.plan?.dest.runway;
     return descent.holdReason(this.descentProfile, this.lastUser, this.clearedFt,
-      planned ? this.arrivalRunway() === runway(planned) : null);
+      planned ? this.matchesArrivalProcedure() : null);
   }
 
   descentHoldText(reason, fr) {
@@ -1210,9 +1217,10 @@ class Controller extends EventEmitter {
   descentTarget() {
     if (!this.descentProfile || !this.lastUser || this.lastUser.onGround || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt || this.flags.missedRejoin) return null;
     const plannedRunway = runway(this.plan.dest.runway);
-    const matches = !!plannedRunway && this.arrivalRunway() === plannedRunway;
+    const matches = this.matchesArrivalProcedure();
     const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt, matches, this.arr?.alt || 0);
     if (target) return target;
+    if (this.descentProfile.haneda && matches) return null;
     const profile = this.arrRwy && approach.ilsProfile(this.plan.dest.icao, this.arrRwy.name);
     const enroute = this.station === 'center' && this.phaseIs('cruise', 'climb', 'descent');
     const beforeApproach = this.station === 'approach' && this.phaseIs('descent', 'approach') &&
@@ -1272,7 +1280,7 @@ class Controller extends EventEmitter {
     }
 
     const ft = target.fl * 100;
-    const asAltitude = /^K/.test(this.plan.dest.icao) && ft < 18000;
+    const asAltitude = target.unit === 'alt' || /^K/.test(this.plan.dest.icao) && ft < 18000;
     this.clearedLevel = asAltitude ? null : target.fl;
     this.clearedFt = ft;
     this.flags.descentAt = this.now();
@@ -1284,20 +1292,20 @@ class Controller extends EventEmitter {
       ft, action:previousHold ? 'resume' : 'descent',
       source: (previousHold ? 'reprise après ' + previousHold.code + ' · ' : '') +
         (target.basis || (target.published ? 'STAR' : 'navlog')), distance: target.distance });
-    const planned = this.plan.dest.runway;
     const rwy = this.arrivalRunway();
     if (initial && this.arrRwy?.name) {
       this.flags.arrivalCommittedRunway = this.arrRwy.name;
       this.flags.arrivalBriefRunway = this.arrRwy.name;
     }
     if (initial && rwy) this.recordTrackerArrival(rwy, 'expected');
-    const star = initial && this.plan.star && rwy === planned ? (fr ? ', attendez l’arrivée ' : ', expect arrival ') + this.plan.star : '';
+    const star = initial && this.plan.star && this.matchesArrivalProcedure(rwy) ? (fr ? ', attendez l’arrivée ' : ', expect arrival ') + this.plan.star : '';
     const atDiscretion = initial && (!asked || !descent.descentDue(this.descentProfile, this.lastUser, target, distanceToAirport, this.arr?.alt || 0));
     const instruction = atDiscretion ? (fr ? 'descendez à votre discrétion' : 'descend at your discretion') : (fr ? 'descendez' : 'descend');
     const vertical = asAltitude ? P.altitude(ft, lang) : P.level(target.fl, lang);
-    const crossing = target.published && target.max != null ?
-      (fr ? ', franchissez ' + target.ident + ' à ce niveau ou en dessous' : ', cross ' + target.ident + ' at or below this level') : '';
-    return this.say(role, aptKey, [instruction, vertical, crossing, star, initial && rwy ? ',' : '',
+    const crossing = target.exact ? [',',fr ? 'franchissez ' + target.ident + ' à' : 'cross ' + target.ident + ' at', vertical]
+      : target.published && target.max != null ?
+        [fr ? ', franchissez ' + target.ident + ' à ce niveau ou en dessous' : ', cross ' + target.ident + ' at or below this level'] : [];
+    return this.say(role, aptKey, [instruction, vertical, ...crossing, star, initial && rwy ? ',' : '',
       initial && rwy ? (fr ? 'piste' : 'runway') : '', initial && rwy ? P.runway(rwy, lang) : ''],
     [String(asAltitude ? ft : target.fl), ...(initial && rwy ? [rwy] : [])]);
   }
@@ -1314,7 +1322,7 @@ class Controller extends EventEmitter {
       callsign: p.callsign, origin: p.origin.icao, dest: p.dest.icao,
       generatedAt: p.generatedAt || null, rwy, status, source, reason: changeReason,
       previous: changed ? prior.rwy : prior?.previous || null,
-      star: runway(p.dest.runway) === rwy ? p.star || '' : ''
+      star: this.matchesArrivalProcedure(rwy) ? p.star || '' : ''
     };
   }
 
@@ -1330,7 +1338,7 @@ class Controller extends EventEmitter {
     if (!previous && (!this.phaseIs('cruise') || remaining > speed / 3)) return false;
     const lang = this.lang(), fr = lang === 'fr';
     const ils = this.arr?.ilsRunways?.includes(rwy);
-    const star = this.plan.star && this.plan.dest.runway === rwy ? this.plan.star : '';
+    const star = this.plan.star && this.matchesArrivalProcedure(rwy) ? this.plan.star : '';
     this.recordTrackerArrival(rwy, 'expected');
     this.flags.arrivalBriefRunway = rwy;
     this.flags.arrivalCommittedRunway = rwy;
@@ -1498,6 +1506,47 @@ class Controller extends EventEmitter {
     const lead=P.callsign(row.callsign,lang);
     this.say('approach','arr',[fr?'si possible, réduisez à':'if able, reduce speed to',speed,fr?'nœuds jusqu’à 12 nautiques du seuil':'knots until 12 miles from threshold',
       ',',fr?'trafic devant vous':'traffic ahead',lead],null,null,{purpose:'arrival-spacing'});
+    return true;
+  }
+
+  handleHaneda34L(user, end) {
+    if (!haneda.matchingIls(this.plan,end?.name,this.descentProfile)) return false;
+    const profile=haneda.ils;
+    const geometry=approach.finalGeometry(end,user);
+    const lang=this.lang(), fr=lang==='fr';
+    const target=haneda.afterWedge(user);
+    if (!this.flags.hanedaTerminalDescent && target && this.clearedFt === 8000 &&
+        Math.abs(user.ialt-8000)<=350 && (user.ialt-profile.ft) <= Math.max(0,target.remaining-.3)*590) {
+      // The short published leg starts only after WEDGE at 8000 ft.
+      this.flags.hanedaTerminalDescent=true;
+      this.clearedFt=profile.ft; this.clearedLevel=null;
+      delete this.flags.descentHoldReason; delete this.flags.spokenStarHold;
+      this.emit('descentDiagnostic',{ airport:'RJTT',runway:'34L',ft:profile.ft,action:'descent',
+        source:'ILS Z · après WEDGE, via ARLON',distance:target.remaining });
+      this.say('approach','arr',[fr?'descendez à':'descend to',P.altitude(profile.ft,lang),',',
+        fr?'via ARLON, attendez approche ILS Z piste':'via ARLON, expect ILS Z approach runway',
+        P.runway('34L',lang)],['5000']);
+      return true;
+    }
+    const inbound = geometry.ahead >= profile.fafNm+.6 && geometry.ahead <= profile.ifNm+1 &&
+      geometry.cross<1.25 && geometry.heading!=null && geometry.heading<=40;
+    const reached = Number.isFinite(user.ialt) && Math.abs(user.ialt-profile.ft)<=200;
+    if (this.flags.hanedaTerminalDescent && this.clearedFt===profile.ft && inbound && reached) {
+      this.flags.ilsPending=true;
+      this.recordTrackerArrival('34L','approach');
+      this.say('approach','arr',[fr?'autorisé approche ILS Z piste':'cleared ILS Z approach runway',
+        P.runway('34L',lang),',',fr?'maintenez':'maintain',P.altitude(profile.ft,lang),
+        fr?'jusqu’à interception du plan':'until glide path interception'],['34L','5000'],()=>{
+        this.flags.ilsPending=false;
+        if(this.phase==='approach' && this.arrivalRunway()==='34L') this.flags.ilsReady=true;
+      });
+    } else if (geometry.ahead>profile.ifNm-1 && geometry.ahead<profile.ifNm+4 &&
+        geometry.cross<2 && geometry.heading!=null && geometry.heading<55 &&
+        Number.isFinite(user.ialt) && user.ialt>profile.ft+300 && !this.flags.hanedaTooHigh) {
+      this.flags.hanedaTooHigh=true;
+      this.say('approach','arr',[fr?'approche ILS Z non autorisée, trop haut pour l’interception, annoncez vos intentions' :
+        'unable ILS Z clearance, too high for intercept, advise intentions']);
+    }
     return true;
   }
 
@@ -1714,6 +1763,7 @@ class Controller extends EventEmitter {
           else break;
         }
         if (this.continueDescent(user)) break;
+        if (!this.flags.ilsReady && this.handleHaneda34L(user,e)) break;
         const profile = e && approach.ilsProfile(this.plan.dest.icao, e.name);
         const ils = e && (profile || this.arr?.ilsRunways?.includes(e.name));
         if (ils && !this.flags.ilsReady) {

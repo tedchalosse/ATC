@@ -1,6 +1,7 @@
 'use strict';
 
 const geo = require('./geo');
+const haneda = require('./haneda');
 
 // SIA, AD 2 LFBD DATA STAR RWY ALL RNAV CODE 01 et CONV INSTR 01 (eAIP du 26 NOV 2026).
 // Valeurs de passage en niveaux de vol : [minimum, maximum] aux seuls points publiés.
@@ -37,6 +38,8 @@ function profile(plan) {
     return { ...p, at: length };
   });
   const tod = points.find(p => p.ident === 'TOD');
+  const oshima = haneda.starRoute(plan, points);
+  if (oshima) return { points, tod, restrictions: oshima, haneda: true };
   const star = procedureId(plan.star);
   const published = plan.dest.icao === 'LFBD' && Object.hasOwn(LFBD_STAR, star) ? LFBD_STAR[star] : {};
   const terminal = points.filter((p, i) => descendFix(p) && procedureId(p.via) === star ||
@@ -74,7 +77,7 @@ function minimumAhead(data, user) {
 // A direct is intentionally limited to the next existing STAR fix. The imported
 // navlog's calculated altitude is not a published crossing constraint.
 function directCandidate(data, plan, runway, user, clearedFt, contacts, requested) {
-  if (!data || !runway || plan?.dest?.runway !== runway || !Number.isFinite(clearedFt) ||
+  if (!data || data.haneda || !runway || plan?.dest?.runway !== runway || !Number.isFinite(clearedFt) ||
       !Number.isFinite(user?.ialt) || user.onGround !== false) return { reason:'procedure' };
   const at = progress(data.points, user, 5);
   if (at == null) return { reason:'geometry' };
@@ -112,15 +115,18 @@ function holdReason(data, user, clearedFt, runwayMatches) {
 }
 
 function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
-  const at = progress(data.points, user);
+  const at = progress(data.points, user, data.haneda && runwayMatches ? 4 : 20);
   if (at == null || !Number.isFinite(user.ialt)) return null;
   const ceiling = Math.min(user.ialt, currentClearance || user.ialt);
   const fix = runwayMatches ? data.restrictions.find(p => p.at >= at - 0.5) : null;
   if (fix) {
     const fl = fix.max ?? fix.min;
     if (fl * 100 >= ceiling - 99) return null;
-    return { fl, at, distance: Math.max(0, fix.at - at), ident: fix.ident, published: true, min: fix.min, max: fix.max };
+    return { fl, at, distance: Math.max(0, fix.at - at), ident: fix.ident, published: true, min: fix.min, max: fix.max, exact: fix.exact, unit: fix.unit };
   }
+
+  // Les paliers sous WEDGE sont gérés par le raccord ILS Z, pas par le navlog.
+  if (data.haneda && runwayMatches) return null;
 
   // Les altitudes calculées du navlog peuvent guider le profil en route. Elles ne servent
   // pas à inventer une clairance d'approche ou une altitude minimale certifiée.
