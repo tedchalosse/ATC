@@ -456,9 +456,10 @@ function render(s) {
   if (a.liveRunway) {
     const explain = (r) => r?.source === 'manual' ? r.runway + ' (choix manuel)' : r?.source === 'observed'
       ? r.runway + ' estimée (ADS-B, ' + r.count + ' observations distinctes)' + (r.locked ? ' · conservée' : '')
+      : r?.source === 'simbrief' ? r.runway+' (plan SimBrief)'+(r.locked?' · conservée':'')
       : 'choix habituel' + (r?.locked ? ' · conservé' : '');
     runwayInfo.textContent = 'Départ : ' + explain(a.liveRunway.dep) + ' · Arrivée : ' + explain(a.liveRunway.arr) +
-      '. Source : adsb.lol, temps réel ; choix habituel si données insuffisantes ou incompatibles.';
+      '. Source : adsb.lol, temps réel ; piste SimBrief si les données ne suffisent pas et si la piste est ouverte.';
   } else runwayInfo.textContent = '';
   $('qTitle').textContent = 'File d’attente piste ' + (['approach', 'final', 'landed'].includes(a.phase) ? (a.arrRwy || '') : (a.depRwy || ''));
   $('queue').innerHTML = (a.queue || []).length ? a.queue.map(x => `<div><span><b>${esc(x.callsign)}</b></span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Aucun trafic suivi sur cet axe.</div>';

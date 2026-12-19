@@ -87,7 +87,7 @@ class Controller extends EventEmitter {
     this.centerCur = null; this.centerChannel = null; this.centerAt = 0;
     this.phase = 'noplan'; this.station = 'clearance'; this.stationApt = null; this.stationAptKey = 'dep'; // nouveau vol : on repart du prévol du départ
     clearTimeout(this.copilotTimer);
-    this.depRwy = null; this.arrRwy = null; this.observedSelection = {}; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
+    this.depRwy = null; this.arrRwy = null; this.observedSelection = {}; this.simbriefSelection = {}; this.squawk = null; this.initialAlt = null; this.clearedLevel = null; this.clearedFt = null;
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
     this.arrivalSpacing = null;
     this.spacingVector = null;
@@ -285,6 +285,13 @@ class Controller extends EventEmitter {
     return { ok:true };
   }
 
+  plannedOpenRunway(role) {
+    const planned = role === 'dep' ? this.plan?.origin?.runway : this.plan?.dest?.runway;
+    if (!planned) return null;
+    const name=runway(planned);
+    return this.openRunwayEnds(role).find(end=>end.name===name) || null;
+  }
+
   explainObservedRunways() {
     if (!this.settings.followRealRunways) return null;
     return Object.fromEntries(['dep', 'arr'].map(role => {
@@ -296,6 +303,7 @@ class Controller extends EventEmitter {
       if (this.manualRunways[role]?.name === selected && selected) return [role, { source: 'manual', runway: selected, locked }];
       return [role, used?.runway === selected && (recent || locked)
         ? { source: 'observed', runway: used.runway, count: used.count, at: used.at, locked }
+        : this.simbriefSelection[role] === selected && selected ? { source: 'simbrief', runway: selected, locked }
         : { source: 'default', locked }];
     }));
   }
@@ -310,9 +318,11 @@ class Controller extends EventEmitter {
       const w = this.weather('dep'), wind = w?.wind?.dir != null ? w.wind : null;
       const manual = this.manualRunway('dep');
       const observed = !manual && this.observedRunway(this.dep, 'dep', wind, closed);
-      this.depRwy = manual || observed?.end || maxRunway(this.plan, this.dep, 'dep', wind, closed) ||
+      const planned = this.plannedOpenRunway('dep');
+      this.depRwy = manual || observed?.end || planned || maxRunway(this.plan, this.dep, 'dep', wind, closed) ||
         RW.chooseFor('dep', this.dep, wind, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
       this.observedSelection.dep = observed?.obs || null;
+      this.simbriefSelection.dep = !manual && !observed && planned?.name===this.depRwy?.name ? planned?.name || null : null;
     }
     if (this.arr && this.arr.runways && (!this.arrRwy || !this.phaseIs('approach', 'final', 'landed', 'parking', 'done'))) {
       const w = this.weather('arr');
@@ -321,13 +331,18 @@ class Controller extends EventEmitter {
       const shut = RW.closedSet(closed, all);
       const manual = this.manualRunway('arr');
       const observed = !manual && this.observedRunway(this.arr, 'arr', wind, closed);
-      const candidate = manual || observed?.end || maxRunway(this.plan, this.arr, 'arr', wind, closed) ||
+      const planned = this.plannedOpenRunway('arr');
+      const candidate = manual || observed?.end || planned || maxRunway(this.plan, this.arr, 'arr', wind, closed) ||
         RW.chooseFor('arr', this.arr, wind, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime });
       const wasLocked = this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway;
       this.arrRwy = manual || this.stableArrivalRunway(all, shut, candidate, wind);
       if (manual) this.observedSelection.arr = null;
       else if (observed && this.arrRwy?.name === observed.end.name) this.observedSelection.arr = observed.obs;
       else if (!wasLocked || wasLocked !== this.arrRwy?.name) this.observedSelection.arr = null;
+      if (manual || (observed && this.arrRwy?.name===observed.end.name)) this.simbriefSelection.arr=null;
+      else if (!observed && planned?.name===this.arrRwy?.name && candidate?.name===planned?.name &&
+               this.observedSelection.arr?.runway!==this.arrRwy?.name) this.simbriefSelection.arr=planned?.name || null;
+      else if (!wasLocked || wasLocked!==this.arrRwy?.name) this.simbriefSelection.arr=null;
     }
   }
 

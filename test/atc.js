@@ -487,6 +487,11 @@ const OFP = {
       assert.equal(out.length, 1);
       estimate = '09L'; metar(90, 12);
       assert.equal(refresh(0), false);
+      assert.equal(refresh(121000), false, 'vent seul : une piste SimBrief valide reste la référence');
+      assert.equal(c.arrRwy.name, '27R');
+      // Sans piste dans le plan, la sélection météo et sa temporisation restent disponibles.
+      c.plan.dest.runway = '';
+      assert.equal(refresh(0), false);
       assert.equal(refresh(119000), false);
       metar(270, 10); estimate = '27R';
       assert.equal(refresh(1000), false, 'une rafale interrompue ne provoque aucune bascule');

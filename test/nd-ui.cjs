@@ -109,10 +109,12 @@ app.whenReady().then(async () => {
     const e=document.getElementById('liveRunwayInfo');
     const active=e.checkVisibility() && e.textContent.includes('23L estimée (ADS-B, 3 observations distinctes)') &&
       e.textContent.includes('Arrivée : choix habituel');
+    window.api.testLiveRunway(true);
+    const simbrief=e.textContent.includes('Arrivée : 34R (plan SimBrief)');
     window.api.testConnection(true);
     const inactive=e.hidden;
     document.querySelectorAll('.radio-tools summary')[2].click();
-    return active && inactive;
+    return active && simbrief && inactive;
   })()`);
   assert.ok(runwayInfo,'Radio distingue la piste estimée du choix habituel');
   const airportTraffic=await win.webContents.executeJavaScript(`(async () => {

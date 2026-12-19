@@ -18,10 +18,10 @@ contextBridge.exposeInMainWorld('api',{
   onTx:()=>{}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
   state:()=>Promise.resolve(state(true)),
   testConnection:connected=>stateListener(state(connected)),
-  testLiveRunway:()=>{
+  testLiveRunway:(fallback=false)=>{
     const s = state(true);
     s.settings.followRealRunways = true;
-    s.atc.liveRunway = {dep:{source:'observed',runway:'23L',count:3,locked:false},arr:{source:'default',locked:false}};
+    s.atc.liveRunway = {dep:{source:'observed',runway:'23L',count:3,locked:false},arr:fallback?{source:'simbrief',runway:'34R',locked:false}:{source:'default',locked:false}};
     stateListener(s);
   },
   testRunwayChoices:()=>{
