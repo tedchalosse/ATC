@@ -12,6 +12,7 @@ const { open, Protocol, SimConnectDataType, SimConnectPeriod, SimConnectConstant
 const DEF_USER = 1, REQ_USER = 1;
 const DEF_AI = 2;
 const DEF_CRUISE_ROUTE = 5, DEF_AI_STATE = 6;
+const DEF_LOCAL_CLOCK=7, REQ_LOCAL_CLOCK=7;
 const DEF_FAC = 3;
 const EVT_FRAME_TRAFFIC=70;
 const { FramePressure }=require('./frame-pressure');
@@ -45,7 +46,7 @@ class Sim extends EventEmitter {
   constructor() {
     super();
     this.handle = null; this.connected = false; this.simName = '';
-    this.user = null;
+    this.user = null; this.localClock = null;
     this.framePressure=new FramePressure(); this.measureTrafficFrames=false; this.frameSubscription=null;
     this.live = new Map();         // objectId → { lat, lon, alt, gs, onGround, hdg, at }
     this.pending = new Map();      // requestId → { resolve, reject, timer }
@@ -92,7 +93,7 @@ class Sim extends EventEmitter {
   }
 
   setup(h) {
-    this.framePressure.reset();this.frameSubscription=null;
+    this.framePressure.reset();this.frameSubscription=null;this.localClock=null;
     h.on('eventFrame',evt=>{
       if(this.handle===h&&this.measureTrafficFrames&&(evt.clientEventId??evt.eventId)===EVT_FRAME_TRAFFIC)
         this.framePressure.observe(evt.frameRate,evt.simSpeed);
@@ -100,6 +101,11 @@ class Sim extends EventEmitter {
     this.setTrafficFrames(this.measureTrafficFrames);
     for (const [n, u] of USER_VARS) h.addToDataDefinition(DEF_USER, n, u, SimConnectDataType.FLOAT64);
     h.requestDataOnSimObject(REQ_USER, DEF_USER, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.SECOND);
+    // Horloge facultative : elle ne doit pas compromettre la télémétrie de vol principale.
+    try {
+      h.addToDataDefinition(DEF_LOCAL_CLOCK,'LOCAL TIME','seconds',SimConnectDataType.FLOAT64);
+      h.requestDataOnSimObject(REQ_LOCAL_CLOCK,DEF_LOCAL_CLOCK,SimConnectConstants.OBJECT_ID_USER,SimConnectPeriod.SECOND);
+    } catch { /* pas d’heure locale : pas de salutation */ }
     try {
       h.addToDataDefinition(DEF_AI_STATE,'AI TRAFFIC STATE',null,SimConnectDataType.STRING32);
       h.addToDataDefinition(DEF_AI_STATE,'AI TRAFFIC ASSIGNED RUNWAY',null,SimConnectDataType.STRING32);
@@ -119,6 +125,13 @@ class Sim extends EventEmitter {
 
     h.on('simObjectData', (d) => {
       const b = d.data;
+      if (d.requestID===REQ_LOCAL_CLOCK) {
+        if(this.handle===h) {
+          const seconds=f64(b);
+          this.localClock=Number.isFinite(seconds)&&seconds>=0&&seconds<86400 ? {seconds,at:Date.now()} : null;
+        }
+        return;
+      }
       if (this.nativeReq.get(d.objectID)===d.requestID) {
         try {
           const value=String(b.readString32()).replace(/\0/g,'').trim().toLowerCase();
@@ -135,7 +148,7 @@ class Sim extends EventEmitter {
         const track = groundTrack(this.user, {lat, lon, gs, at, onGround: ground > 0.5});
         const rawPressure=pressureAlt(baro);
         const validPressure=rawPressure!==null&&Number.isFinite(alt)&&Math.abs(rawPressure-alt)<=2500?rawPressure:null;
-        this.user = { at, track, lat, lon, alt, ialt, pressureAlt:validPressure, agl, gs, ias, vs, hdg, magHdg, onGround: ground > 0.5, engines: eng > 0.5, parkingBrake: pbrake > 0.5,
+        this.user = { at, localClock:this.localClock, track, lat, lon, alt, ialt, pressureAlt:validPressure, agl, gs, ias, vs, hdg, magHdg, onGround: ground > 0.5, engines: eng > 0.5, parkingBrake: pbrake > 0.5,
           wind: { dir: wdir, kt: wspd }, wx: { temp: Math.round(temp), qnh: Math.round(slp), visKm: Math.round(vis / 100) / 10 }, simTime: Number.isFinite(simTime) ? simTime : Date.now() };
         this.emit('user', this.user);
         return;

@@ -3,6 +3,7 @@
 const geo = require('./geo');
 const P = require('./phrases');
 const { levelParts } = require('./traffic-level');
+const { radioGreeting } = require('./radio-greeting');
 
 function nearby(c, user, now) {
   const role = c.station;
@@ -33,12 +34,13 @@ function contactKey(c, station, callsign) {
 function hasContact(c, station, callsign) {
   return !!c.aiState?.get(contactKey(c,station,callsign))?.count;
 }
-function introduceCenter(c,station,callsign,report,now,instruction=[]) {
+function introduceCenter(c,station,callsign,report,now,instruction=[],user=c.lastUser) {
   if (hasContact(c,station,callsign)) return false;
   const cs=P.callsign(callsign,station.lang);
   const fr=station.lang==='fr';
   c.aiState.set(contactKey(c,station,callsign),{at:now,count:1});
-  c.tx('ai',station,P.join([station.name,',',cs,...(report.length?[',',...report]:[])]),
+  const greeting=radioGreeting(user,station.lang,now);
+  c.tx('ai',station,P.join([station.name,',',cs,...(greeting?[',',greeting]:[]),...(report.length?[',',...report]:[])]),
     {from:callsign,voiceKey:'pilot-'+callsign,purpose:'ai-first-contact'});
   c.tx('atc-ai',station,P.join([cs,',',fr?'identifié':'radar contact',...(instruction.length?[',',...instruction]:[])]),
     {to:callsign,purpose:instruction.length?'ai-identified-clearance':'ai-identification'});
@@ -57,7 +59,7 @@ function exchange(c, user, traffic, now) {
     const call=(...parts)=>c.tx('ai',station,P.join([station.name,',',cs,',',...parts]),{from:a.callsign,voiceKey:'pilot-'+a.callsign});
     const control=(...parts)=>c.tx('atc-ai',station,P.join([cs,',',...parts]),{to:a.callsign});
     if(role==='center') {
-      if(introduceCenter(c,station,a.callsign,levelParts(a,P,lang),now))return true;
+      if(introduceCenter(c,station,a.callsign,levelParts(a,P,lang),now,[],user))return true;
       continue;
     }
     if(role==='clearance'){
@@ -67,7 +69,8 @@ function exchange(c, user, traffic, now) {
       control(fr?'attendez':'stand by');
     }else{
       const parts=levelParts(a,P,lang);
-      if(parts.length) call(...parts);
+      const greeting=radioGreeting(user,lang,now);
+      if(parts.length || greeting) call(...(greeting?[greeting,...(parts.length?[',']:[])]:[]),...parts);
       else c.tx('ai',station,P.join([station.name,',',cs]),{from:a.callsign,voiceKey:'pilot-'+a.callsign,purpose:'ai-first-contact'});
       control(fr?'identifié':'radar contact');
     }

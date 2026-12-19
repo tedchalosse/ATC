@@ -7,7 +7,8 @@ let s={name:'Incheon Control',role:'center',freq:125.7,lang:'en'}, epoch=0;
 const ctl={plan:{},station:'center',centerAt:100,phaseIs:(...p)=>p.includes('cruise'),
   settings:{hearOthers:true},flags:{},aiState:new Map(),now:()=>200,aircraft:[],
   current:()=>s,tx:(kind,station,text,extra)=>sent.push({kind,text,extra})};
-const {announce,readback}=createCruiseRadio(()=>ctl,()=>null,()=>epoch);
+let user=null;
+const {announce,readback}=createCruiseRadio(()=>ctl,()=>user,()=>epoch);
 assert(active(ctl));
 const context=announce('CCA161',32000,34000);
 assert.deepEqual(sent.map(m=>m.kind),['ai','atc-ai']);
@@ -42,8 +43,9 @@ assert.equal(sent.length,prior+1,'an ambient check-in also counts');
 ctl.plan={};
 assert.equal(readback('CCA161',32000,34000,afterAmbient),false);
 s={name:'Bordeaux Contrôle',role:'center',freq:125.8,lang:'fr'};
+user={localClock:{seconds:20*3600+37*60,at:200}};
 const f=announce('RAM691T',35000,36200);
-assert.match(sent.at(-2).text.text,/Bordeaux Contrôle, Royal Air Maroc 691T, niveau 362/);
+assert.match(sent.at(-2).text.text,/Bordeaux Contrôle, Royal Air Maroc 691T, bonsoir, niveau 362/);
 assert.doesNotMatch(sent.at(-2).text.text,/bonjour/);
 assert.match(sent.at(-1).text.text,/identifié, descendez niveau 350/);
 assert(readback('RAM691T',35000,36200,f));

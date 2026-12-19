@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const {checkinLevel}=require('../src/checkin-level');
 const {Controller}=require('../src/controller');
 const {parse}=require('../src/simbrief');
+const {radioGreeting}=require('../src/radio-greeting');
 const now=Date.UTC(2026,11,18,22,36);
 const user={lat:49.12,lon:2.78,alt:14120,ialt:14380,pressureAlt:14120,at:now,vs:1100,onGround:false};
 assert.equal(checkinLevel(user,150,15000,'fr',now),'passons niveau 141, montons niveau 150');
@@ -17,6 +18,14 @@ assert.equal(checkinLevel({...user,at:now-6001},150,15000,'fr',now),'');
 assert.equal(checkinLevel({...user,onGround:true},150,15000,'fr',now),'');
 const plan=parse({general:{icao_airline:'LFV',flight_number:'1812',initial_altitude:'30000'},
  origin:{icao_code:'LFPG',pos_lat:'49.01',pos_long:'2.55'},destination:{icao_code:'LFLL',pos_lat:'45.73',pos_long:'5.09'},navlog:{fix:[]}});
+assert.equal(radioGreeting({localClock:{seconds:18*3600,at:now}},'fr',now),'bonsoir');
+assert.equal(radioGreeting({localClock:{seconds:18*3600-1,at:now}},'fr',now),'bonjour');
+assert.equal(radioGreeting({localClock:{seconds:0,at:now}},'fr',now),'bonsoir');
+assert.equal(radioGreeting({localClock:{seconds:6*3600,at:now}},'fr',now),'bonjour');
+assert.equal(radioGreeting({localClock:{seconds:16*3600,at:now}},'en',now),'good afternoon');
+assert.equal(radioGreeting({localClock:{seconds:8*3600,at:now}},'en',now),'good morning');
+assert.equal(radioGreeting({localClock:{seconds:17*3600,at:now-6001}},'fr',now),'');
+assert.equal(radioGreeting({localClock:{seconds:86400,at:now}},'en',now),'');
 async function integration(lang){
  const c=new Controller({delay:0,now:()=>now,settings:{lang,hearOthers:false}});
  c.setPlan(plan);
@@ -26,6 +35,9 @@ async function integration(lang){
  assert(call);
  assert.match(call.text,lang==='fr'?/passons niveau 141, montons niveau 150/:/passing flight level 141, climbing to flight level 150/);
  assert.doesNotMatch(call.text,/bonjour|bonsoir|hello|good evening/i);
+ c.lastUser={...user,localClock:{at:now,seconds:20*3600+37*60}};
+ assert.match(c.checkinText(),lang==='fr'?/bonsoir, passons niveau/:/good evening, passing flight level/);
+ c.lastUser=user;
  const transmissions=[];
  c.on('tx',x=>transmissions.push(x));
  c.pilotSays(call.text,call.intent);

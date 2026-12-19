@@ -22,6 +22,7 @@ const RW = require('./runways');
 const { eligibleRunway } = require('./live-runway-evidence');
 const pilot = require('./pilot');
 const { checkinLevel } = require('./checkin-level');
+const { radioGreeting } = require('./radio-greeting');
 const { groundConflict } = require('./ground-conflict');
 const trafficRadio = require('./traffic-radio');
 const ATIS = require('./atis');
@@ -623,9 +624,10 @@ class Controller extends EventEmitter {
     const u = this.lastUser || {};
     const level=checkinLevel(u,this.clearedLevel,this.clearedFt,lang,this.now());
     const lvl=level?', '+level:'';
+    const greeting=radioGreeting(u,lang,this.now());
     const L = this.station === 'approach' && this.flags.atisHeard && this.flags.atisHeard.arr;
     const info = L ? (fr ? `, avec l’information ${L}` : `, information ${L}`) : '';
-    return `${st}, ${cs}${lvl}${info}`;
+    return `${st}, ${cs}${greeting?', '+greeting:''}${lvl}${info}`;
   }
   readbackText() {
     const e = this.expect; if (!e) return '';

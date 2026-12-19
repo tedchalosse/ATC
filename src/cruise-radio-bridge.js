@@ -17,7 +17,7 @@ function createCruiseRadio(getController,getUser,getRadioEpoch=()=>0){
     const now=c.now();
     const contact=c.aircraft?.find(a=>a.callsign===callsign&&Number.isFinite(a.seenAt)&&now-a.seenAt>=0&&now-a.seenAt<=8000);
     const report=contact?levelParts(contact,P,s.lang):[];
-    if(!introduceCenter(c,s,callsign,report.length?report:[P.level(Math.round(current/100),s.lang)],now,instruction))
+    if(!introduceCenter(c,s,callsign,report.length?report:[P.level(Math.round(current/100),s.lang)],now,instruction,getUser()))
       c.tx('atc-ai',s,P.join([P.callsign(callsign,s.lang),',',...instruction]),{to:callsign,purpose:'ai-clearance'});
     return {plan:c.plan,station:s.name,freq:s.freq,role:s.role,centerAt:c.centerAt,radioEpoch:getRadioEpoch(),callsign,target};
   }
