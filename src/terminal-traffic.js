@@ -4,6 +4,8 @@ const geo=require('./geo');
 const { Diagnostics, positionState } = require('./traffic-diagnostics');
 const RW=require('./runways');
 const {separated}=require('./cruise-traffic');
+const SUPPORTED_AIRPORTS = new Set(['LFPG', 'LFBO']);
+const supportsTerminalTraffic = airport => SUPPORTED_AIRPORTS.has(airport?.icao);
 const CAP=2, MIN_NM=13, MAX_NM=25, RELEASE_NM=7, LIVE_MS=8500;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const position=p=>finite(p?.lat,-90,90)&&finite(p?.lon,-180,180);
@@ -143,7 +145,7 @@ class TerminalTraffic {
   }
   async clear(){this.epoch++;this.status='off';this.observed=0;for(const u of this.units.values())await this.remove(u);this.diagnosticDetected=[];}
   async tick({user,airport,end,enabled,now,maxAi,scheduled=0,blocked=new Set(),contacts=[],density,radiusNm=25,nativeEnabled=false,scheduledFlights=[],airportDb={},nativeAllowed=()=>nativeEnabled,isCurrent=()=>true,currentUser=()=>user}) {
-    const ready=enabled&&airport?.icao==='LFPG'&&position(airport)&&position(end?.threshold)&&position(user)&&
+    const ready=enabled&&supportsTerminalTraffic(airport)&&position(airport)&&position(end?.threshold)&&position(user)&&
       finite(user.at,now-9000,now+1000)&&finite(user.simTime,now-900000,now+900000)&&geo.nm(user,airport)<=32&&
       (user.onGround||finite(user.alt,0,12000));
     const key=ready?airport.icao+'/'+end.name:null;
@@ -211,4 +213,4 @@ class TerminalTraffic {
     }
   }
 }
-module.exports={TerminalTraffic,candidate,route,scheduledOrigin};
+module.exports={TerminalTraffic,supportsTerminalTraffic,candidate,route,scheduledOrigin};

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { supportsTerminalTraffic } = require('../src/terminal-traffic');
 const { observedTraffic } = require('../src/observed-traffic');
 const contacts = [
   {callsign:'ZQA1001',source:'airport-sim'},
@@ -26,7 +27,7 @@ const end = {name:'27R'};
 const ctx = {
   ticking:false, quitting:false, settings, sim:{user:{onGround:false},connected:true}, ctl:{plan:flight,arr:airport,arrRwy:end},
   airports:{LFPG:airport}, geo:{nm:()=>3}, initialSchedules:[contacts[1]], importedSchedules:[contacts[2]],
-  mergeFlights:(a,b)=>a.concat(b), observedTraffic, canUseCruiseRadio:()=>false,
+  mergeFlights:(a,b)=>a.concat(b), observedTraffic, supportsTerminalTraffic, canUseCruiseRadio:()=>false,
   cruise:{async tick(x){seen.cruise=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>contacts},
   terminal:{async tick(x){seen.terminal=x;},count:()=>0,claimed:()=>new Set()},
   log(e){throw Error(e);}
@@ -39,7 +40,14 @@ async function run(){
   assert.equal(seen.terminal.scheduled,0);
   assert.deepEqual(seen.terminal.contacts,contacts.slice(-2),'only observed positions may inform separation');
   assert.equal(seen.terminal.scheduledFlights.length,2,'schedules are passed as origin metadata only');
+  ctx.ctl.arr={icao:'LFBO'};
+  await vm.runInNewContext(loop+'; trafficLoop()',ctx);
+  assert.equal(seen.terminal.airport.icao,'LFBO','Toulouse uses observed approach traffic');
+  ctx.ctl.arr={icao:'LFBD'};
+  await vm.runInNewContext(loop+'; trafficLoop()',ctx);
+  assert.equal(seen.terminal.airport,null,'unsupported airport gets no synthetic fallback');
   settings.traffic=false;
+  ctx.ctl.arr=airport;
   await vm.runInNewContext(loop+'; trafficLoop()',ctx);
   assert.equal(seen.cruise.enabled,false);
   assert.equal(seen.terminal.enabled,false);

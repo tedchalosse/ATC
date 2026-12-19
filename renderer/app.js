@@ -131,7 +131,7 @@ const DIAG_STATES={
 const DIAG_PROBLEM=new Set(['missing_model','refused','no_telemetry','stale']);
 const DIAG_PENDING=new Set(['detected','awaiting_telemetry']);
 const DIAG_SOURCES={
-  'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B CDG'
+  'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B approche'
 };
 let trafficDiagKey='';
 function renderTrafficDiagnostic() {
@@ -151,7 +151,7 @@ function renderTrafficDiagnostic() {
     const hint=[];
     const modes=[
       [tInfo?.cruise,'ADS-B croisière','attend la croisière et l’heure réelle'],
-      [tInfo?.terminal,'ADS-B CDG','attend un vol à CDG et l’heure réelle']
+      [tInfo?.terminal,'ADS-B approche','attend un vol à CDG ou Toulouse et l’heure réelle']
     ];
     for(const [mode,label,waiting] of modes)if(mode?.enabled) {
       const status={waiting,off:waiting,search:'recherche en cours',cooldown:'nouvelle lecture en attente',
@@ -481,7 +481,7 @@ function render(s) {
     cooldown:'en attente',unavailable:'données indisponibles',search:'recherche',waiting:'en attente de croisière et de l’heure réelle',cap:'plafond atteint',off:'en attente'};
   if(cruiseInfo?.enabled)$('scheduleSummary').textContent += ' · ADS-B : '+cruiseInfo.confirmed+' confirmé(s), '+(cruiseStatus[cruiseInfo.status] || 'en attente');
   const terminal=s.traffic.terminal;
-  if(terminal?.enabled)$('scheduleSummary').textContent += ' · CDG ADS-B : '+terminal.observed+' observé(s), '+terminal.confirmed+' injecté(s) confirmé(s) · '+(cruiseStatus[terminal.status]||'en attente');
+  if(terminal?.enabled)$('scheduleSummary').textContent += ' · Approche ADS-B : '+terminal.observed+' observé(s), '+terminal.confirmed+' injecté(s) confirmé(s) · '+(cruiseStatus[terminal.status]||'en attente');
   const fps=s.traffic.performance;
   if(fps?.fps!=null && s.traffic.enabled)
     $('scheduleSummary').textContent += ' · '+fps.fps+' FPS MSFS'+(fps.level?' · trafic lointain réduit':'');

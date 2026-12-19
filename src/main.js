@@ -12,7 +12,7 @@ const schedule = require('./schedule');
 const { CruiseTraffic } = require('./cruise-traffic');
 const { active: canUseCruiseRadio,createCruiseRadio }=require('./cruise-radio-bridge');
 const { summary: summarizeTraffic } = require('./traffic-overview');
-const { TerminalTraffic } = require('./terminal-traffic');
+const { TerminalTraffic, supportsTerminalTraffic } = require('./terminal-traffic');
 const { observedTraffic } = require('./observed-traffic');
 const fsltl = require('./fsltl');
 const plan = require('./plan');
@@ -241,7 +241,9 @@ async function trafficLoop() {
       radiusNm:settings.radiusNm,density:settings.density,
       allowRadio:canUseCruiseRadio(ctl),
       isCurrent:()=>!quitting && sim.connected && sim.user?.onGround===false && settings.liveCruiseTraffic && settings.traffic && ctl.plan===flight});
-    const airport=ctl.arr?.icao==='LFPG' && sim.user && geo.nm(sim.user,ctl.arr)<=32 ? ctl.arr : ctl.dep?.icao==='LFPG' ? ctl.dep : null;
+    const nearbyAirport = () => [ctl.arr,ctl.dep].filter(a => supportsTerminalTraffic(a) && sim.user && geo.nm(sim.user,a)<=32)
+      .sort((a,b)=>geo.nm(sim.user,a)-geo.nm(sim.user,b))[0] || null;
+    const airport=nearbyAirport();
     const chooseEnd=()=>!airport ? null : airport===ctl.arr && ctl.arrRwy ? ctl.arrRwy :
       RW.chooseFor('arr',airport,ctl.weather(airport===ctl.arr?'arr':'dep')?.wind,{closed:settings.closed,pos:sim.user,time:sim.user?.simTime});
     const end=chooseEnd();
@@ -250,7 +252,7 @@ async function trafficLoop() {
       blocked:new Set([...blocked,...cruise.claimed()]),contacts:observedTraffic(settings.traffic,cruise.aircraft()),currentUser:()=>sim.user,
       nativeEnabled:settings.liveTerminalNative===true,nativeAllowed:()=>settings.liveTerminalNative===true,scheduledFlights:settings.liveTerminalNative ? mergeFlights(initialSchedules,importedSchedules) : [],airportDb:airports,
       isCurrent:()=>!quitting && sim.connected && sim.user && settings.liveTerminalTraffic && settings.traffic && ctl.plan===flight &&
-        airport && end && geo.nm(sim.user,airport)<=32 && chooseEnd()?.name===end.name});
+        airport && end && nearbyAirport()===airport && chooseEnd()?.name===end.name});
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
 }
 async function refreshLiveRunways() {

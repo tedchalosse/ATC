@@ -58,5 +58,22 @@ assert(!candidate({...contact,geom_rate:300},now,now,airport,end));
   objects.set(5,{...objects.get(5),...at(end,6)});
   await terminal.tick(input());assert.deepEqual(events,['create','route','remove']);
   assert.equal(terminal.aircraft(now).length,0);
+  // Arrivée extérieure Toulouse : même validation ADS-B, jamais de plan natif CDG.
+  const lfbo={icao:'LFBO',lat:43.63,lon:1.36,alt:499,runways:[
+    {lat:43.634,lon:1.363,hdg:145,lengthM:3500,widthM:45,primary:'14L',secondary:'32R'}
+  ]};
+  const e=RW.ends(lfbo.runways).find(r=>r.name==='32R');
+  const actual={...contact,...at(e,17),flight:'AFR726',track:e.hdg,alt_geom:lfbo.alt+17*320};
+  let lfboCreates=0, raw=[];
+  const tls=new TerminalTraffic({
+    sim:{objects:()=>new Map(),createGuidedTerminal:async(_,c)=>{assert.equal(c.to,'LFBO');lfboCreates++;return 6;},
+      setTerminalWaypoints:async()=>{},remove:async()=>{}},
+    source:{sampleTerminal:async a=>{assert.equal(a.icao,'LFBO');return {status:'ok',aircraft:raw,observedAt:now};}},
+    clock:()=>now,model:()=>({title:'FSLTL'}),nativePlan:()=>{throw new Error('CDG only');}
+  });
+  const tlsInput=()=>input({airport:lfbo,end:e,user:{...lfbo,at:now,simTime:now,onGround:true,gs:0},nativeEnabled:true});
+  await tls.tick(tlsInput());assert.equal(lfboCreates,0,'no observation, no injection');
+  now+=90001;raw=[actual];
+  await tls.tick(tlsInput());assert.equal(lfboCreates,1);
   console.log('Trafic ADS-B CDG : filtrage piste, limite courte finale, budget partagé, dédoublonnage et télémétrie SimConnect simulée OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});
