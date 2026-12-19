@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const geo=require('../src/geo');
 const RW=require('../src/runways');
 const {Controller}=require('../src/controller');
+const {extensionOffer,ilsProfile}=require('../src/approach');
 const {parse}=require('../src/simbrief');
 const cdg={icao:'LFPG',name:'Paris Charles de Gaulle',lat:49.01,lon:2.55,alt:392,runways:[
   {lat:49.02,lon:2.57,hdg:90,lengthM:4200,widthM:45,primary:'09L',secondary:'27R'}],ilsRunways:['27R'],
@@ -11,6 +12,11 @@ const LYS={icao:'LFLL',name:'Lyon',lat:45.73,lon:5.09,alt:821,runways:[]};
 const end=RW.ends(cdg.runways).find(r=>r.name==='27R');
 const pos=(n)=>geo.dest(end.threshold,n>=0?(end.hdg+180)%360:end.hdg,Math.abs(n));
 const ghost={...pos(-.04),objectId:11,callsign:'AFR1534',to:'LFPG',onGround:true,alt:392,gs:30};
+const lead={...pos(14),objectId:12,callsign:'AFR2468',to:'LFPG',onGround:false,alt:4450,gs:150,track:end.hdg};
+const supported=ilsProfile('LFPG','27R');
+assert.deepEqual(extensionOffer('LFPG','27R',supported,{ahead:18,cross:0,heading:0},{ialt:6400}),{minRejoin:22});
+assert.equal(extensionOffer('LFPG','27R',supported,{ahead:18,cross:0,heading:0},{ialt:9900}),null);
+assert.equal(extensionOffer('LFPG','27L',supported,{ahead:18,cross:0,heading:0},{ialt:6400}),null);
 const delay=()=>new Promise(r=>setTimeout(r,12));
 
 function rig(lang) {
@@ -25,9 +31,9 @@ function rig(lang) {
   c.phase='final'; c.station='tower'; c.stationAptKey='arr';
   const tx=[];
   c.on('tx',m=>{ if(m.kind==='atc')tx.push(m); });
-  const tick=(dt,n,ialt,contacts=[],hdg=end.hdg)=>{
+  const tick=(dt,n,ialt,contacts=[],hdg=end.hdg,more={})=>{
     now+=dt;
-    c.tick({...pos(n),at:now,ialt,alt:ialt,agl:ialt-392,onGround:false,hdg,gs:150,engines:true},contacts.map(o=>({...o,at:now})));
+    c.tick({...pos(n),at:now,ialt,alt:ialt,agl:ialt-392,onGround:false,hdg,gs:150,engines:true,...more},contacts.map(o=>({...o,at:now})));
   };
   const last=()=>tx.at(-1)?.text;
   const say=async (text,intent)=>{c.pilotSays(text,intent); await delay();};
@@ -46,7 +52,11 @@ function rig(lang) {
   assert.equal(c.expect,null);
   tick(100000,0.65,785,[ghost]);
   assert.equal(c.station,'tower','le temps écoulé ne prouve pas une remontée');
-  tick(10000,-1.7,1600);
+  tick(10000,-1.7,1600,[],end.hdg,{at:c.lastUser.at});
+  assert.equal(c.station,'tower','une trame réutilisée ne confirme pas la montée');
+  tick(10000,-1.7,1600,[],end.hdg,{vs:-300});
+  assert.equal(c.station,'tower','une descente en cours ne confirme pas la montée');
+  tick(5000,-1.7,1650);
   assert.match(last(),/contactez.*Approche/i);
   assert.equal(c.station,'approach'); assert(c.flags.needCheckin);
   tick(20000,18,5000);
@@ -54,9 +64,17 @@ function rig(lang) {
   await say(c.checkinText(),'checkin');
   assert.match(last(),/attendez une nouvelle approche/);
   tick(4000,18,6000);
+  tick(4000,18,6000);
   assert(!c.flags.ilsPending,'trop haut pour la nouvelle interception');
-  tick(4000,18,5000);
-  tick(4000,17.2,5000);
+  assert.match(last(),/approche rallongée.*21 nautiques/);
+  assert.equal(c.clearedFt,null,'la proposition ne change pas l’altitude');
+  tick(4000,18,5000,[lead]);
+  assert.match(last(),/nouvelle approche en attente.*Air France 2468/i);
+  assert(!c.flags.ilsPending);
+  assert(c.view().queue.some(x=>x.self && /Réinsertion.*4 NM derrière AFR2468/.test(x.what)));
+  tick(4000,17.4,5000);
+  assert(!c.flags.ilsPending,'une brève perte de télémétrie ne libère pas la finale');
+  tick(5000,17.2,5000);
   assert.match(last(),/autorisé approche ILS piste 27R/);
   assert(c.flags.ilsPending); assert.equal(c.flags.goAroundAt,undefined);
   await say(c.readbackText(),'readback'); assert(c.flags.ilsReady);

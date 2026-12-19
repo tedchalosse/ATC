@@ -54,4 +54,15 @@ function readyForIls(profile, geometry, user) {
     user.ialt >= profile.ft - 250 && user.ialt <= profile.ft + 200;
 }
 
-module.exports = { ilsProfile, finalGeometry, interceptAltitude, readyForIls, referenceNm };
+// Distances de préparation pour la simulation, pas une trajectoire ou un cap.
+// On ne propose un retour sur l'axe que dans le corridor documenté de l'IF 27R.
+function extensionOffer(icao, runway, profile, geometry, user) {
+  if (icao !== 'LFPG' || runway !== '27R' || !Number.isFinite(profile?.ifNm) ||
+      !Number.isFinite(user.ialt) || user.ialt <= profile.ft + 200 ||
+      ![geometry.ahead,geometry.cross,geometry.heading].every(Number.isFinite) ||
+      geometry.ahead < 8 || geometry.ahead > 25 || geometry.cross >= 5 || geometry.heading > 60) return null;
+  const minRejoin = Math.ceil(profile.ifNm + Math.max(2.5, (user.ialt - profile.ft) / 350 + 1));
+  return minRejoin > geometry.ahead && minRejoin <= 25 ? { minRejoin } : null;
+}
+
+module.exports = { ilsProfile, finalGeometry, interceptAltitude, readyForIls, referenceNm, extensionOffer };

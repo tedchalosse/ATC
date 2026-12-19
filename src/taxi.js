@@ -151,8 +151,16 @@ class TaxiNet {
     const start = this.nearest(pos);
     if (!start || start.m > 300) return null;
     const sp = this.dijkstra(start.n.id);
-    const fits = (k) => ((k.radius || 0) >= (minRadius || 16) || !k.radius) && !occupied(k);
-    // un poste relié au réseau par un chemin « parking », sinon par le point de roulage le plus proche (150 m au plus)
+    // Un numéro vide ou dupliqué ne permet pas de confirmer le poste de la scène.
+    const counts = new Map();
+    for (const k of this.parkings) {
+      const name = standName(k);
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    const fits = (k) => /^[A-Z]?\d+$/.test(standName(k)) && counts.get(standName(k)) === 1 &&
+      Number.isFinite(k.lat) && Number.isFinite(k.lon) &&
+      ((k.radius || 0) >= (minRadius || 16) || !k.radius) && !occupied(k);
+    // Sans chemin « parking », le dernier point connu reste une voie, et non le poste.
     const cost = (k) => {
       if (sp.dist.has(k.id)) return { via: k.id, d: sp.dist.get(k.id) };
       const near = this.nearest(k, (n) => n.id[0] === 'p' && sp.dist.has(n.id));
@@ -165,8 +173,8 @@ class TaxiNet {
     const best = cands.sort((a, b) => a.c.d - b.c.d)[0];
     const path = this.pathTo(sp, best.c.via);
     if (!path) return null;
-    if (best.c.via !== best.k.id) path.nodes.push(best.k);
-    return Object.assign(this.describe(path), { stand: standName(best.k), standPos: { lat: best.k.lat, lon: best.k.lon } });
+    return Object.assign(this.describe(path), { stand: standName(best.k), standPos: { lat: best.k.lat, lon: best.k.lon },
+      standLinked: best.c.via === best.k.id, gate: GATE_TYPES.has(best.k.type) });
   }
 
   // noms des taxiways dans l'ordre (sans répétition), et pistes traversées
@@ -181,7 +189,8 @@ class TaxiNet {
       via.push(item);
     }
     // on garde 6 éléments au plus
-    return { via: via.slice(0, 6), points: path.nodes.map((n) => ({ lat: n.lat, lon: n.lon })), end: path.nodes[path.nodes.length - 1] };
+    const names = path.edges.map(e => e.type === PATH_RUNWAY ? (e.rwy ? 'piste ' + e.rwy : '') : e.type === PATH_PARKING ? '' : e.name);
+    return { via: via.slice(0, 6), names, points: path.nodes.map((n) => ({ lat: n.lat, lon: n.lon })), end: path.nodes[path.nodes.length - 1] };
   }
 }
 

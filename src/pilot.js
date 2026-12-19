@@ -10,7 +10,7 @@ const WORD_NUM = {
 
 function norm(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .replace(/[’']/g, ' ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    .replace(/œ/g, 'oe').replace(/[’']/g, ' ').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 // « trois cinq zéro » → « 350 » (chiffres dits un par un, collés)
@@ -29,11 +29,40 @@ function requestedLevel(t) {
 
 const has = (t, ...words) => words.some((w) => new RegExp('\\b' + w + '\\b').test(t));
 
+const RUNWAY_DESIGNATOR = '(0?[1-9]|[12]\\d|3[0-6])(?: *(left|right|centre|center|gauche|droite|lima|romeo|charlie|[lcr]))?(?=\\b)';
+const RUNWAY_SIDE = {left:'L',right:'R',centre:'C',center:'C',gauche:'L',droite:'R',lima:'L',romeo:'R',charlie:'C',l:'L',c:'C',r:'R'};
+
+function runwayDesignators(text, context = 'piste|runway|ils') {
+  const pattern = new RegExp('\\b(?:' + context + ') (?:la |the )?(?:piste |runway )?' + RUNWAY_DESIGNATOR, 'g');
+  return [...text.matchAll(pattern)].map(([, number, side])=>String(+number).padStart(2,'0')+(RUNWAY_SIDE[side]||''));
+}
+
+function shortRunwayRequests(t) {
+  const pattern = new RegExp('\\b(?:prefer\\w*|souhait\\w*|aimer\\w*|would like|d like|voudr\\w*|request\\w*|demand\\w*|(?:can|could) we (?:get|take|have)) (?:plutot |rather )?(la |the )?' + RUNWAY_DESIGNATOR, 'g');
+  return [...t.matchAll(pattern)].filter(([,article,,side])=>article || side)
+    .map(([,,number,side])=>String(+number).padStart(2,'0')+(RUNWAY_SIDE[side]||''));
+}
 function runwayRequested(t) {
-  const match=/\b(?:piste|runway) (?:la )?(0?[1-9]|[12]\d|3[0-6])(?: *(left|right|centre|center|gauche|droite|[lcr]))?(?=\b)/.exec(t);
-  if (!match) return null;
-  const side={left:'L',right:'R',centre:'C',center:'C',gauche:'L',droite:'R',l:'L',c:'C',r:'R'}[match[2]] || '';
-  return String(+match[1]).padStart(2,'0')+side;
+  const paired = new RegExp('\\b(?:ou|or) (?:la |the )?' + RUNWAY_DESIGNATOR);
+  if (paired.test(t)) return null;
+  const named = runwayDesignators(t,'piste|runway');
+  if (named.length) return named.every(r=>r===named[0]) ? named[0] : null;
+  // « on préfère la 34L » / « we'd prefer 34 left ». Short forms must be
+  // attached to the request, so a spoken callsign or level is never the runway.
+  if (/\b(?:piste|runway)\b/.test(t)) return null;
+  const preferred=shortRunwayRequests(t);
+  return preferred.length===1 ? preferred[0] : null;
+}
+
+function headings(text) {
+  return [...text.matchAll(/\b(?:cap|heading) (\d{1,3})\b/g)].map(([,value])=>Number(value));
+}
+
+function speedUnable(t) {
+  if (!/\b(?:unable|cannot|can t|can not|impossible|incapable|(?:ne )?(?:pouvons|peux|peut) pas|trop (?:vite|rapide|lent))\b/.test(t)) return false;
+  if (/\b(?:speed|vitesse|knots?|noeuds?|kts?|kias|ias)\b/.test(t)) return true;
+  return /\b(?:unable|cannot|can t|can not|impossible|incapable)(?: de| to)?(?: maintenir| maintain)? (?:les |the )?(?:[12]\d{2}|3[0-4]\d|350)\b/.test(t) &&
+    !/\b(?:niveau|fl|level|altitude|pieds|feet|ft|heading|cap|runway|piste)\b/.test(t);
 }
 
 function directRequested(t) {
@@ -61,13 +90,12 @@ function parse(raw) {
   if (has(t, 'repetez', 'repeter', 'redis(?:ez)?', 'say again', 'repeat', 'pardon')) out.intent = 'sayagain';
   else if (/\b(confirm(?:ez|er)?|confirmation)\b/.test(t) && /\b(niveau|altitude|level)\b/.test(t)) out.intent = 'confirmlevel';
   else if (has(t, 'radio check', 'essai radio')) out.intent = 'radiocheck';
-  else if (/\b(unable|cannot|can t|impossible|incapable|ne (?:pouvons|peux|peut) pas)\b/.test(t) &&
-    /\b(speed|vitesse|knots?|noeuds?)\b/.test(t)) out.intent='unablespeed';
-  else if (/\b(?:demand\w*|request\w*|est il possible|possible d avoir|peut on|pouvons nous|can we|could we|would like)\b/.test(t) &&
+  else if (speedUnable(t)) out.intent='unablespeed';
+  else if (/\b(?:demand\w*|request\w*|est il possible|possible d avoir|peut on|pouvons nous|can we|could we|would like|d like|voudr\w*|aimer\w*|souhait\w*)\b/.test(t) &&
     /\b(?:direct|directe|directement)\b/.test(t)) {
     out.intent='requestdirect'; out.fix=directRequested(t);
-  } else if (/\b(?:demand\w*|request\w*|est il possible|possible d avoir|peut on|pouvons nous|can we|could we|would like|prefererions)\b/.test(t) &&
-    /\b(?:piste|runway)\b/.test(t) && (runwayRequested(t) || /\b(?:autre|different|another|alternate|changer|change)\b/.test(t))) {
+  } else if (/\b(?:demand\w*|request\w*|est il possible|possible d avoir|peut on|pouvons nous|can we|could we|would like|d like|vou(?:dr|l)\w*|prefer\w*|aimer\w*|souhait\w*|can i|could i)\b/.test(t) &&
+    (/\b(?:piste|runway)\b/.test(t) || shortRunwayRequests(t).length)) {
     out.intent='requestrunway'; out.runway=runwayRequested(t);
   }
   else if (/(clearance|clairance|autorisation|ifr|plan de vol)/.test(t) && has(t, 'demand\\w*', 'request\\w*', 'pret a copier', 'ready to copy', 'pour', 'to')) out.intent = 'clearance';
@@ -99,17 +127,19 @@ function readbackOk(parsed, required) {
   });
 }
 
-// Une montée initiale collationnée doit nommer le niveau (ou l'altitude), pas un
+// Le collationnement vertical doit nommer le niveau (ou l'altitude), pas un
 // nombre du transpondeur, de la piste ou de l'indicatif qui lui ressemble.
-function initialClimbReadbackOk(parsed, climb) {
-  if (!climb) return true;
+function verticalReadbackOk(parsed, vertical, allowTerseLevel=false) {
+  if (!vertical) return true;
   const t = parsed.norm;
   const levels = [...t.matchAll(/\b(?:flight level|fl|niveau|level) ?(\d{1,3})\b/g)].map(m=>Number(m[1]));
-  const alts = [...t.matchAll(/\b(?:(\d{1,2}) (?:mille|thousand|000)|(\d{4,5})|(mille)) (?:pieds|feet|foot|ft)\b/g)]
-    .map(m => m[1] ? Number(m[1])*1000 : m[2] ? Number(m[2]) : 1000);
-  const values = climb.kind==='fl' ? levels : alts;
-  const expected = climb.kind==='fl' ? climb.fl : climb.ft;
-  return values.length>0 && values.every(value=>value===expected) && (climb.kind==='fl' ? !alts.length : !levels.length);
+  if (allowTerseLevel) for (const m of t.matchAll(/\b(?:montons|descendons|maintenons|climbing|descending|maintaining|climb|descend|maintain)(?: vers| to| au| at)? (\d{2,3})\b(?! (?:pieds|feet|foot|ft|knots?|noeuds?|kts?|kias|ias)\b)/g)) levels.push(Number(m[1]));
+  const alts = [...t.matchAll(/\b(?:(?:(\d{1,2}) )?(?:mille|thousand)(?: (\d) (?:cent|cents|hundred))?|(\d{1,2}) 000|(\d{3,5})) (?:pieds|feet|foot|ft)\b/g)]
+    .map(m => m[3] ? Number(m[3])*1000 : m[4] ? Number(m[4]) : (m[1] ? Number(m[1]) : 1)*1000 + Number(m[2]||0)*100);
+  const values = vertical.kind==='fl' ? levels : alts;
+  const expected = vertical.kind==='fl' ? vertical.fl : vertical.ft;
+  return values.length>0 && values.every(value=>value===expected) && (vertical.kind==='fl' ? !alts.length : !levels.length);
 }
+const initialClimbReadbackOk = verticalReadbackOk;
 
-module.exports = { parse, readbackOk, initialClimbReadbackOk, norm, wordsToDigits, requestedLevel };
+module.exports = { parse, readbackOk, initialClimbReadbackOk, verticalReadbackOk, runwayDesignators, headings, norm, wordsToDigits, requestedLevel };

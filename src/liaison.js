@@ -34,17 +34,20 @@ class Liaison {
   }
 
   // ATIS de l'arrivée (pour que le copilote contrôle la page PERF APPR) : recalculé toutes les 10 s au plus
-  arrAtis() {
+  arrAtis(arrival) {
     const ctl = this.ctl;
     if (!ctl.plan) return null;
-    if (this._arrAt && Date.now() - this._arrAt < 10000) return this._arr;
+    const rwy = arrival?.rwy || null;
+    const key = JSON.stringify([ctl.plan.callsign, ctl.plan.origin?.icao, ctl.plan.dest?.icao,
+      ctl.plan.generatedAt, rwy]);
+    if (this._arrKey === key && this._arrAt && Date.now() - this._arrAt < 10000) return this._arr;
     let out = null;
     try {
       const a = ctl.atis('arr'), w = ctl.weather('arr');
-      if (a && w) out = { letter: a.letter, rwy: ctl.arrRwy ? ctl.arrRwy.name : null, qnh: w.qnh || null, temp: w.temp != null ? Math.round(w.temp) : null,
+      if (a && w) out = { letter: a.letter, rwy, qnh: w.qnh || null, temp: w.temp != null ? Math.round(w.temp) : null,
         wind: w.wind && w.wind.dir != null ? { dir: Math.round(w.wind.dir), kt: Math.round(w.wind.kt || 0) } : null };
     } catch (e) { out = null; }
-    this._arr = out; this._arrAt = Date.now();
+    this._arr = out; this._arrAt = Date.now(); this._arrKey = key;
     return out;
   }
 
@@ -52,16 +55,19 @@ class Liaison {
     const ctl = this.ctl;
     const v = ctl.view();
     const last = ctl.lastToUser;
+    const trafficPlan = this.trackerDeparture();
     return {
       app: 'ATC', version: this.version,
       plan: v.plan ? { callsign: v.plan.callsign, origin: v.plan.origin && v.plan.origin.icao, dest: v.plan.dest && v.plan.dest.icao } : null,
       phase: v.phase, station: v.station ? { name: v.station.name, freq: v.station.freq } : null,
       // le code transpondeur n'est donné qu'avec la clearance (avant, l'équipage ne le connaît pas)
       squawk: v.phase === 'noplan' || v.phase === 'gate' ? null : v.squawk, clearedFt: v.clearedFt, clearedLevel: v.clearedLevel, expect: v.expect,
-      stepOffer: v.stepOffer, depRwy: v.depRwy, arrRwy: v.arrRwy,
+      stepOffer: v.stepOffer, depRwy: trafficPlan.departure?.rwy || null, arrRwy: trafficPlan.arrival?.rwy || null,
+      runwayAssignment: { dep: trafficPlan.departure, arr: trafficPlan.arrival,
+        ...(trafficPlan.arrivalUnavailable ? { arrivalUnavailable: trafficPlan.arrivalUnavailable } : {}) },
       depQnh: (ctl.weather('dep') || {}).qnh || null, arrQnh: (ctl.weather('arr') || {}).qnh || null,
       lastAtc: last ? { at: last.at, station: last.station, text: last.text } : null,
-      arrAtis: this.arrAtis(),
+      arrAtis: this.arrAtis(trafficPlan.arrival),
       initialClearanceAudio: this.clearanceAudio?.view() ?? null,
     };
   }
@@ -72,10 +78,34 @@ class Liaison {
     const sameOfp = x => !!plan && !!x && (plan.generatedAt || null) === x.generatedAt &&
       plan.callsign === x.callsign && plan.origin?.icao === x.origin && plan.dest?.icao === x.dest;
     const a = flags?.trackerArrival;
+    const usable = (role, rwy) => !this.ctl.usableRunway || this.ctl.usableRunway(role, rwy);
     return { app: 'ATC', schema: 1,
-      departure: sameOfp(p) && c?.rwy ? { ...p, rwy: c.rwy, sid: c.sid || '' } : null,
-      arrival: sameOfp(a) ? a : null,
+      departure: sameOfp(p) && c?.rwy && usable('dep', c.rwy)
+        ? { ...p, rwy: c.rwy, sid: c.sid || '', ...(c.source ? { source: c.source } : {}) } : null,
+      arrival: sameOfp(a) && usable('arr', a.rwy) ? a : null,
+      ...(sameOfp(a) && !usable('arr', a.rwy) ? { arrivalUnavailable: {
+        callsign: a.callsign, origin: a.origin, dest: a.dest, generatedAt: a.generatedAt, rwy: a.rwy } } : {}),
     };
+  }
+
+  trackerTaxiArrival() {
+    const { plan, phase, lastUser, taxiRoute: route } = this.ctl;
+    if (!plan || phase !== 'parking' || !lastUser?.onGround || route?.source !== 'msfs' ||
+        (lastUser.at != null && Math.abs(Date.now() - lastUser.at) > 4000) ||
+        !route.standPos || !Array.isArray(route.points) || !route.points.length ||
+        route.points.length > 500 || route.names.length !== route.points.length - 1) return null;
+    const point = p => ({ lat: +p.lat.toFixed(7), lon: +p.lon.toFixed(7) });
+    const pos = point(route.standPos);
+    const nearby = this.ctl.taxiNet('arr')?.mapGeometry()?.paths || [];
+    // Le plan de fond est issu de la scène, pas du parking OSM. Réponse bornée pour IPC.
+    const ways = nearby.filter(w => Math.abs(w.a.lat - pos.lat) < .035 && Math.abs(w.a.lon - pos.lon) < .055).slice(0, 180).map(w => {
+      const a = point(w.a), b = point(w.b);
+      return { k: w.parking ? 'lane' : 'twy', ref: w.name, g: [[a.lat, a.lon], [b.lat, b.lon]] };
+    });
+    return { app: 'ATC', schema: 1, source: 'msfs', callsign: plan.callsign, origin: plan.origin.icao,
+      dest: plan.dest.icao, generatedAt: plan.generatedAt || null,
+      stand: route.stand, standPos: pos, standLinked: route.standLinked, gate: route.gate,
+      points: route.points.map(point), names: route.names, ways };
   }
 
   handle(req, res) {
@@ -83,6 +113,7 @@ class Liaison {
     if (req.headers.origin) return this.reply(res, 403, { error: 'refusé' });
     const url = (req.url || '').split('?')[0];
     if (req.method === 'GET' && url === '/tracker/departure') return this.reply(res, 200, this.trackerDeparture());
+    if (req.method === 'GET' && url === '/tracker/taxi-arrival') return this.reply(res, 200, this.trackerTaxiArrival());
     if (req.method === 'GET' && url === '/copilote/etat') {
       if (!this.connected) this.log('Copilote relié');
       this.lastSeen = Date.now();

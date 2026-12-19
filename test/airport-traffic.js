@@ -4,13 +4,15 @@ const geo=require('../src/geo');
 const {AirportTraffic,localAirport}=require('../src/airport-traffic');
 const {Engine}=require('../src/engine');
 const {build}=require('../src/plan');
+const {airportGroundStatus}=require('../src/traffic-diagnostics');
 
 const MIN=60000, t=Date.UTC(2026,11,18,21,32);
 const CDG={icao:'LFPG',lat:49.01,lon:2.55,alt:392};
 const EHAM={icao:'EHAM',lat:52.308,lon:4.768,alt:-11};
 const EBBR={icao:'EBBR',lat:50.901,lon:4.484,alt:184};
 const A={LFPG:CDG,EHAM,EBBR};
-const user={lat:49.01,lon:2.57,onGround:true,alt:390,gs:0};
+// Position de banc d’essai près du terminal 2E (scénario E26, pas une coordonnée de poste publiée).
+const user={lat:49.006,lon:2.576,onGround:true,alt:390,gs:0};
 const cfg={enabled:true,now:t,user,candidates:[CDG],airports:A,density:100,maxAi:30};
 assert.equal(localAirport({...user,onGround:false,alt:31000},[CDG]),null);
 assert.equal(localAirport({...user,onGround:false,alt:2900},[CDG]),CDG);
@@ -28,6 +30,69 @@ assert.equal(movements.filter(f=>f.airportRole==='arrival').length,2);
 assert.ok(movements.every(f=>f.source==='airport-sim' && f.callsign!=='ZQA1001'));
 const same=ambient.update({...cfg,now:t+1000,contacts:base});
 assert.deepEqual(same.map(f=>f.id),movements.map(f=>f.id));
+const stale=new AirportTraffic().update({...cfg,realNow:t,contacts:base.map(a=>({...a,at:t-30000}))});
+assert.equal(stale.filter(f=>f.airportRole==='stand').length,2,'les positions périmées ne remplissent pas les portes');
+
+const localDiag={user,airport:CDG,models:true,hasPlan:true,airportEnabled:true,enabled:true,connected:true,now:t,density:100,maxAi:15,occupied:3};
+const ground=(name,source,nm,gs,at=t)=>({...geo.dest(user,70,nm),onGround:true,gs,at,callsign:name,source});
+const good=airportGroundStatus({...localDiag,positions:[
+  ground('AFR100','schedule',0.6,0),ground('ZQA1002','airport-sim',0.4,6),ground('EZY200','adsb-terminal',2.2,15),
+  ground('STALE','airport-sim',0.3,25,t-20000),ground('FAR','schedule',7,15)
+]});
+assert.equal(good.code,'confirmed');
+assert.equal(good.ground,3);
+assert.equal(good.rolling,2);
+assert.equal(good.nearestNm,0.4);
+assert.deepEqual(good.sourceCounts,{simulated:1,scheduled:1,observed:1});
+assert.equal(airportGroundStatus({...localDiag,diagnostics:[{airport:'EHAM',status:'refused',at:t}]}).code,'no_ground');
+assert.equal(airportGroundStatus({...localDiag,diagnostics:[{airport:'LFPG',status:'refused',at:t}]}).code,'refused');
+assert.equal(airportGroundStatus({...localDiag,models:false}).code,'missing_model');
+assert.equal(airportGroundStatus({...localDiag,airportEnabled:false}).code,'renfort_off');
+assert.equal(airportGroundStatus({...localDiag,occupied:15}).code,'cap');
+
+async function priorities(){
+  let id=10;const live=new Map(),calls=[];
+  const from=geo.dest(user,0,180),to=geo.dest(user,90,220);
+  const fields={XXXX:{...from,icao:'XXXX',alt:400},YYYY:{...to,icao:'YYYY',alt:300},LFPG:CDG};
+  const real={id:'xy',callsign:'ABC777',type:'A320',from:'XXXX',to:'YYYY',dep:t-180*MIN,arr:t+180*MIN,source:'schedule'};
+  const local={id:'ground',callsign:'ZQA1900',type:'A320',from:'LFPG',to:'LFPG',dep:t,arr:t,expires:t+40*MIN,
+    source:'airport-sim',airportRole:'stand',baseAirport:'LFPG'};
+  const flight=(name)=>({...geo.dest(user,90,40),alt:22000,gs:390,onGround:false,at:t,callsign:name});
+  const sim={
+    objects:()=>live,
+    createParked:async(_,cs,icao)=>{assert.equal(icao,'LFPG');calls.push('park:'+cs);live.set(++id,ground(cs,'airport-sim',.3,0));return id;},
+    createEnroute:async(_,cs)=>{calls.push('air:'+cs);live.set(++id,flight(cs));return id;},
+    remove:async n=>{calls.push('remove:'+n);live.delete(n);}
+  };
+  const make=()=>new Engine({sim,airports:fields,models:{pick:(_,type)=>({title:type,type})},
+    plans:()=>({path:'test-plan',cruise:22000,waypoints:0}),
+    settings:{airportTraffic:true,maxAi:1,density:100,radiusNm:300}});
+  const first=make();
+  first.setFlights([real,local]);
+  await first.tick(t,user,t);
+  assert.deepEqual(calls,['park:ZQA1900'],'le créneau disponible va d’abord à un appareil ATC local au sol');
+
+  calls.length=0;live.clear();
+  const saturation=make();
+  saturation.setFlights([real]);
+  await saturation.tick(t,user,t);
+  const remote=saturation.state.get(real.id)?.objectId;
+  assert.ok(remote!=null);
+  saturation.setFlights([real,local]);
+  await saturation.tick(t+1000,user,t+1000);
+  assert.deepEqual(calls,['air:ABC777','remove:'+remote,'park:ZQA1900']);
+  assert.equal(live.size,1,'plafond inchangé');
+
+  calls.length=0;live.clear();
+  const protectedFlight=make();
+  protectedFlight.setFlights([real]);
+  await protectedFlight.tick(t,user,t);
+  protectedFlight.state.get(real.id).observedAt=t;
+  protectedFlight.setFlights([real,local]);
+  await protectedFlight.tick(t+1000,user,t+1000);
+  assert.deepEqual(calls,['air:ABC777'],'pas de retrait quand le vol est réconcilié avec une observation réelle');
+}
+
 
 async function integrate() {
   const gen=new AirportTraffic();
@@ -80,4 +145,4 @@ const hint=build(CDG,EHAM,{dep:'09R',arr:'18C'}).xml;
 assert.match(hint,/<RunwayNumberFP>9<\/RunwayNumberFP>\s+<RunwayDesignatorFP>RIGHT/);
 assert.match(hint,/<RunwayNumberFP>18<\/RunwayNumberFP>\s+<RunwayDesignatorFP>CENTER/);
 assert.doesNotMatch(build(CDG,EHAM,{arr:'<x>'}).xml,/RunwayNumberFP|<x>/);
-integrate().then(()=>console.log('Trafic aéroport : LFPG, portes, départs, arrivées, espacement, protection et retrait vérifiés sur SimConnect simulé')).catch(e=>{console.error(e);process.exitCode=1;});
+integrate().then(priorities).then(()=>console.log('Trafic aéroport : LFPG, portes, départs, arrivées, espacement, protection et retrait vérifiés sur SimConnect simulé')).catch(e=>{console.error(e);process.exitCode=1;});

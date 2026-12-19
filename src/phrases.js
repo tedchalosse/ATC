@@ -34,22 +34,28 @@ function callsign(cs, lang) {
   return { text: `${name} ${m[2]}${m[3]}`, say };
 }
 
+// Keep machine-readable readback constraints internal to the controller, not to the
+// radio/audio payload or the existing {text, say} public shape.
+function readbackPart(phrase, required) {
+  return Object.defineProperty(phrase, 'readback', {value:required});
+}
+
 const DES = { L: ['gauche', 'left'], R: ['droite', 'right'], C: ['centre', 'center'] };
 function runway(r, lang) {
   const m = /^(\d{2})([LRC]?)$/.exec(String(r || ''));
   if (!m) return { text: r, say: r };
   const fr = lang === 'fr';
   const say = (fr ? `${+m[1]}` : digits(m[1], 'en')) + (m[2] ? ' ' + DES[m[2]][fr ? 0 : 1] : '');
-  return { text: m[1] + m[2], say };
+  return readbackPart({ text: m[1] + m[2], say }, { kind:'runway', runway:m[1]+m[2] });
 }
 function level(fl, lang) {
   const fr = lang === 'fr';
-  return { text: (fr ? 'niveau ' : 'flight level ') + fl, say: (fr ? 'niveau ' : 'flight level ') + digits(String(fl), lang) };
+  return readbackPart({ text: (fr ? 'niveau ' : 'flight level ') + fl, say: (fr ? 'niveau ' : 'flight level ') + digits(String(fl), lang) }, {kind:'fl', fl:Number(fl)});
 }
 function altitude(ft, lang) {
   const fr = lang === 'fr';
   const t = ft >= 1000 ? `${ft / 1000 === Math.round(ft / 1000) ? (ft / 1000) + (fr ? ' mille' : ' thousand') : ft}` : String(ft);
-  return { text: `${ft} ft`, say: `${t} ${fr ? 'pieds' : 'feet'}` };
+  return readbackPart({ text: `${ft} ft`, say: `${t} ${fr ? 'pieds' : 'feet'}` }, {kind:'alt', ft:Number(ft)});
 }
 function freq(mhz, lang) {
   const full = Number(mhz).toFixed(3);

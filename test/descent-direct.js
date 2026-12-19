@@ -48,6 +48,7 @@ c.lastUser=point(83,20000);
 assert.match(c.giveDescent(true).text,/maintenez votre niveau.*CNA/);
 assert.equal(diagnostics.at(-1).action,'hold');
 assert.equal(diagnostics.at(-1).ft,null);
+assert(c.view().queue.some(x=>x.self && /Descente en attente.*CNA/.test(x.what)));
 const prior=diagnostics.length;
 c.giveDescent(true);
 assert.equal(diagnostics.length,prior,'journal non dupliqué si le motif est inchangé');
@@ -56,6 +57,7 @@ c.tick(point(80,20000),[]);
 assert.equal(c.clearedFt,8000,'le tick reprend la descente après la restriction, sans nouvelle demande');
 assert.equal(diagnostics.at(-1).action,'resume');
 assert.match(diagnostics.at(-1).source,/reprise après star/);
+assert(!c.view().queue.some(x=>/Descente en attente/.test(x.what)));
 
 const c2=new Controller({delay:0,settings:{lang:'en'}});
 c2.setPlan(plan);c2.setAirports(plan.origin,dest);c2.lastUser={...user,...geo.dest(user,90,35)};

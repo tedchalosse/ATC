@@ -9,7 +9,7 @@ const fir = require('./fir');
 const { nextCenter } = require('./next-center');
 const descent = require('./descent');
 const approach = require('./approach');
-const { sequence: sequenceArrival } = require('./arrival-sequence');
+const { sequence: sequenceArrival, order: arrivalOrder } = require('./arrival-sequence');
 const { vector: spacingVectorPlan } = require('./spacing-vector');
 const { publishedInitialClimb } = require('./departure-climb');
 const { runway, procedure } = require('./simbrief');
@@ -109,6 +109,12 @@ class Controller extends EventEmitter {
     } } catch (e) { /* réseau illisible : roulage sans « via » */ }
   }
   taxiNet(aptKey) { const apt = this.aptFor(aptKey); return apt ? this.taxiNets.get(apt.icao) : null; }
+
+  invalidateTaxiScene() {
+    this.taxiNets.clear();
+    this.taxiRoute = null; this.mapInstruction = null;
+    delete this.flags.parkedSince; delete this.flags.parkedSample;
+  }
 
   lang(where) {
     const l = this.settings.lang;
@@ -238,13 +244,14 @@ class Controller extends EventEmitter {
   runwayChoices() {
     const flight = this.runwayChoiceFlight();
     if (!flight) return null;
+    const sources = this.explainObservedRunways();
     return Object.fromEntries(['dep', 'arr'].map(role => {
       const apt = this.aptFor(role), wx = this.weather(role), wind = wx?.wind;
       const speed = Number.isFinite(wind?.kt) && wind.kt >= 0 ? wind.kt : null;
       const dir = !wind?.vrb && Number.isFinite(wind?.dir) ? wind.dir : null;
       const ends = this.openRunwayEnds(role);
       return [role, { flight, icao: apt?.icao, locked: this.runwayChoiceLocked(role),
-        active: (role === 'dep' ? this.departureRunway() : this.arrivalRunway()) || null,
+        active: sources?.[role]?.runway || null, source: sources?.[role]?.source || 'unavailable',
         manual: this.manualRunway(role)?.name || null,
         wind: speed == null ? null : { kt: speed, dir, gust: wind.gust || null, source: wx.source },
         ends: ends.map(end => ({ name: end.name, m: Math.round(end.lengthM),
@@ -270,12 +277,17 @@ class Controller extends EventEmitter {
     return { ok:true };
   }
 
-  plannedRunwayName(role) {
-    const name = runway(role === 'dep' ? this.plan?.origin?.runway : this.plan?.dest?.runway);
-    if (!/^(0[1-9]|[12][0-9]|3[0-6])[LRC]?$/.test(name)) return '';
+  usableRunway(role, value) {
+    const name = runway(value);
+    if (!name) return false;
     const all = RW.ends(this.aptFor(role)?.runways);
-    if (RW.closedSet(this.settings.closed, all).has(name)) return '';
-    return !all.length || all.some(end => end.name === name) ? name : '';
+    return !RW.closedSet(this.settings.closed, all).has(name) &&
+      (!all.length || all.some(end => end.name === name));
+  }
+
+  plannedRunwayName(role) {
+    const planned = role === 'dep' ? this.plan?.origin?.runway : this.plan?.dest?.runway;
+    return this.usableRunway(role, planned) ? runway(planned) : '';
   }
 
   plannedOpenRunway(role) {
@@ -284,7 +296,8 @@ class Controller extends EventEmitter {
   }
 
   arrivalRunway() {
-    return this.arrRwy?.name || this.plannedRunwayName('arr');
+    const name = this.arrRwy?.name;
+    return name && this.usableRunway('arr', name) ? name : (!name ? this.plannedRunwayName('arr') : '');
   }
 
   explainObservedRunways() {
@@ -293,7 +306,12 @@ class Controller extends EventEmitter {
       const used = this.observedSelection[role];
       const locked = role === 'dep' ? !!this.clearanceDeparture?.rwy
         : !!(this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway);
-      const selected = role === 'dep' ? this.departureRunway() : this.arrivalRunway();
+      const value = role === 'dep' ? this.departureRunway() : this.arrivalRunway();
+      const selected = this.usableRunway(role, value) ? value : null;
+      const confirmed = role === 'dep' ? this.clearanceDeparture : this.flags.trackerArrival;
+      if (selected && confirmed?.rwy === selected && confirmed.source) {
+        return [role, {source: confirmed.source, runway: selected, locked, count: used?.count, at: used?.at}];
+      }
       const recent = used && this.now() - used.at <= 4 * 60 * 1000;
       if (this.manualRunways[role]?.name === selected && selected) return [role, { source: 'manual', runway: selected, locked }];
       return [role, used?.runway === selected && (recent || locked)
@@ -302,6 +320,16 @@ class Controller extends EventEmitter {
         : { source: 'unavailable', locked }];
     }));
   }
+  runwayAssignment(role) {
+    const row = this.explainObservedRunways()?.[role];
+    if (!row?.runway) return null;
+    const issued = role === 'dep' ? this.clearanceDeparture : this.flags.trackerArrival;
+    const confirmed = issued?.rwy === row.runway && this.usableRunway(role, row.runway);
+    return { runway: row.runway, source: confirmed && issued.source ? issued.source : row.source,
+      status: confirmed ? (role === 'dep' ? 'cleared' : issued.status) : 'planned',
+      reason: confirmed ? issued.reason || null : null, previous: confirmed ? issued.previous || null : null };
+  }
+
   runways() {
     const closed = this.settings.closed;
     const cleared = this.clearanceDeparture?.rwy;
@@ -464,7 +492,13 @@ class Controller extends EventEmitter {
     const msg = P.join([cs, ','].concat(parts));
     this.station = stationRole; this.stationAptKey = aptKey;
     this.stationApt = st.apt || this.stationApt;
-    this.expect = required ? { required, msg, then, station:st, initialClimb:['initial-clearance','initial-clearance-correction'].includes(meta?.purpose) ? this.initialAlt : null } : null;
+    const initialClimb = ['initial-clearance','initial-clearance-correction'].includes(meta?.purpose) ? this.initialAlt : null;
+    const elements = required ? parts.flatMap(part=>part?.readback ? [part.readback] : []) : [];
+    const verticals = elements.filter(x=>['alt','fl'].includes(x.kind) && required.includes(String(x.ft ?? x.fl)));
+    const vertical = !initialClimb && verticals.length===1 ? verticals[0] : null;
+    const runways = vertical ? elements.filter(x=>x.kind==='runway' && required.includes(x.runway)).map(x=>x.runway) : [];
+    const headings = vertical ? pilot.headings(pilot.norm(msg.text)).filter(h=>required.some(r=>/^\d+$/.test(r) && Number(r)===h)) : [];
+    this.expect = required ? { required, msg, then, station:st, initialClimb, vertical, runways, headings } : null;
     return this.tx('atc', st, msg, meta);
   }
   respond(fn) { this.later(this.delay, fn); }
@@ -475,7 +509,7 @@ class Controller extends EventEmitter {
     return this.respond(() => {
       const current = this.current(this.lastUser);
       if (!sameChannel(requestedOn,current)) return;
-      const pending = this.expect && sameChannel(this.expect.station,current) ? this.expect.msg : null;
+      const pending = this.expect && sameChannel(this.expect.station,current) ? this.expect.correction || this.expect.msg : null;
       const last = this.lastToUser;
       const message = pending || (sameChannel(last && { role:last.role,name:last.station,freq:last.freq },current) && !last.noRepeat ? last : null);
       const reply = message || P.join([P.callsign(this.plan.callsign,current.lang), ',',
@@ -578,6 +612,12 @@ class Controller extends EventEmitter {
       return this.lang()==='fr' ? `Montons ${this.levelPart(e.initialClimb,'fr').text}, ${cs}` :
         `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}, ${cs}`;
     }
+    if (e.verticalOnly) {
+      const lang=this.lang();
+      const label=e.vertical.kind==='alt' ? 'Altitude ' : '';
+      const phrase=this.levelPart(e.vertical,lang).text;
+      return `${label}${phrase.charAt(0).toUpperCase()+phrase.slice(1)}, ${cs}`;
+    }
     let t = e.msg.text.replace(new RegExp('^' + cs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ',\\s*'), '');
     if (this.phase === 'cleared') t = t.replace(/^(?:negative, I say again:|négatif, je répète :)\s*/i, '').replace(/^information [^,]+,\s*/i, '');
     t = t.replace(/^(bonjour|hello),?\s*/i, '');
@@ -590,9 +630,21 @@ class Controller extends EventEmitter {
     return this.tx('atc',current,P.join([P.callsign(this.plan.callsign,current.lang),',',...parts]));
   }
 
+  // Une demande de changement ne doit pas être exécutée sur la fréquence
+  // suivante ou sur un autre plan après le délai de réponse radio.
+  respondToChange(fn) {
+    const plan=this.plan, station=this.current(this.lastUser);
+    return this.respond(()=>{
+      if (this.plan!==plan) return;
+      const now=this.current(this.lastUser);
+      if (now.role===station.role && now.name===station.name && now.freq===station.freq) fn();
+    });
+  }
+
   onUnableSpeed() {
     if(this.trySpacingVector?.()) return;
-    return this.radioReply([this.lang()==='fr' ? 'reçu, vitesse non réalisable' : 'roger, unable speed']);
+    return this.radioReply([this.lang()==='fr' ? 'reçu, vitesse non réalisable, annoncez votre vitesse réalisable' :
+      'roger, unable speed, advise speed you can maintain']);
   }
 
   onDirectRequest(fix) {
@@ -614,9 +666,9 @@ class Controller extends EventEmitter {
     if (p.intent === 'none') return;
     if (p.intent === 'sayagain') return this.repeatInstruction();
     if (p.intent === 'goaround') return this.respond(() => this.onGoAround());
-    if (p.intent === 'unablespeed') return this.respond(() => this.onUnableSpeed());
-    if (p.intent === 'requestdirect') return this.respond(() => this.onDirectRequest(p.fix || null));
-    if (p.intent === 'requestrunway') return this.respond(() => this.onRunwayRequest(p.runway || null));
+    if (p.intent === 'unablespeed') return this.respondToChange(() => this.onUnableSpeed());
+    if (p.intent === 'requestdirect') return this.respondToChange(() => this.onDirectRequest(p.fix || null));
+    if (p.intent === 'requestrunway') return this.respondToChange(() => this.onRunwayRequest(p.runway || null));
     if (p.intent === 'confirmlevel') {
       const ft = this.clearedFt, fl = this.clearedLevel;
       return this.respond(() => this.tx('atc', this.current(this.lastUser), P.join([
@@ -641,25 +693,50 @@ class Controller extends EventEmitter {
       const side = readbackRunway?.slice(2);
       const variants = { L: ['l','left','gauche'], R: ['r','right','droite'], C: ['c','center','centre'] };
       const wrongSide = side && !variants[side].some(s => compact.includes(readbackRunway.slice(0,2)+s));
-      const otherItemsCorrect = !wrongSid && !wrongSide &&
+      const heardRunways = e.runways?.length ? pilot.runwayDesignators(p.norm) : [];
+      const runwayFieldsCorrect = !e.runways?.length || (heardRunways.length>0 &&
+        heardRunways.every(r=>e.runways.includes(r)) && e.runways.every(r=>heardRunways.includes(r)));
+      const heardHeadings = e.headings?.length ? pilot.headings(p.norm) : [];
+      const headingFieldsCorrect = !e.headings?.length || (heardHeadings.length>0 &&
+        heardHeadings.every(h=>e.headings.includes(h)) && e.headings.every(h=>heardHeadings.includes(h)));
+      const verticalValue = e.vertical && String(e.vertical.ft ?? e.vertical.fl);
+      const otherRequired = verticalValue ? e.required.filter(x=>x!==verticalValue) : e.required;
+      const otherItemsCorrect = !wrongSid && !wrongSide && runwayFieldsCorrect && headingFieldsCorrect &&
         (!approachRunway || (compact.includes('ils') && compact.includes(approachRunway.slice(0,2)))) &&
-        pilot.readbackOk(p, e.required);
-      const climbCorrect = pilot.initialClimbReadbackOk(p,e.initialClimb);
-      // Si les autres éléments sont confirmés, ne redemander que la montée initiale.
-      const onlyClimb = e.climbOnly && !/\b(?:piste|runway|transpondeur|squawk|sid|depart|departure)\b/.test(p.norm);
-      if ((otherItemsCorrect && !climbCorrect) || onlyClimb) {
-        if (!climbCorrect) {
-          e.climbOnly = true;
+        pilot.readbackOk(p, otherRequired);
+      const vertical = e.initialClimb || e.vertical;
+      const verticalCorrect = pilot.verticalReadbackOk(p,vertical,!e.initialClimb);
+      // Seul le champ vertical est redemandé si les autres champs étaient justes.
+      // Si le pilote redit une autre partie de la clairance, celle-ci est revalidée.
+      const onlyVertical = (e.climbOnly || e.verticalOnly) &&
+        !/\b(?:piste|runway|ils|transpondeur|squawk|sid|depart|departure|cap|heading|franchissez|franchissons|cross|crossing)\b/.test(p.norm);
+      if ((otherItemsCorrect && !verticalCorrect) || onlyVertical) {
+        if (!verticalCorrect) {
+          if (e.initialClimb) e.climbOnly = true;
+          else e.verticalOnly = true;
+          const field = e.initialClimb ? (fr ? 'montée initiale' : 'initial climb') :
+            vertical.kind==='alt' ? 'altitude' : (fr ? 'niveau' : 'level');
+          const lang=this.lang();
+          const phrase=this.levelPart(vertical,lang);
+          const parts = [fr ? 'négatif' : 'negative', ',', e.initialClimb || vertical.kind==='alt' ? field : '',
+            phrase, ',', fr ? (e.initialClimb ? 'collationnez la montée initiale' : 'collationnez uniquement ' + (field==='altitude' ? 'l’altitude' : 'le niveau')) :
+              (e.initialClimb ? 'read back initial climb' : 'read back '+field+' only')];
+          const st=this.current(this.lastUser);
+          e.correction=P.join([P.callsign(this.plan.callsign,st.lang),',',...parts]);
           return this.respond(() => {
-            if (this.expect !== e) return;
-            this.radioReply([fr ? 'négatif, montée initiale' : 'negative, initial climb',
-              this.levelPart(e.initialClimb,this.lang()),',',fr ? 'collationnez la montée initiale' : 'read back initial climb']);
+            if (this.expect !== e || this.current(this.lastUser).freq !== st.freq) return;
+            this.tx('atc',st,e.correction);
           });
         }
       } else if (!otherItemsCorrect) {
+        e.climbOnly=false; e.verticalOnly=false; delete e.correction;
         this.respond(() => {
           if (this.expect !== e) return;
-          this.say(this.station, this.stationAptKey || 'dep', [fr ? 'négatif, je répète :' : 'negative, I say again:', { text: e.msg.text.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, ''), say: e.msg.say.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, '') }], e.required, e.then, e.initialClimb ? {purpose:'initial-clearance-correction'} : null);
+          const st=this.current(this.lastUser);
+          const remainder=t=>t.split(', ').slice(1).join(', ').replace(/^(negative, I say again:|négatif, je répète :) /i, '');
+          const full=P.join([P.callsign(this.plan.callsign,st.lang),',',
+            fr ? 'négatif, je répète :' : 'negative, I say again:', {text:remainder(e.msg.text),say:remainder(e.msg.say)}]);
+          this.tx('atc',st,full,e.initialClimb ? {purpose:'initial-clearance-correction'} : null);
         });
         return;
       }
@@ -758,7 +835,8 @@ class Controller extends EventEmitter {
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     const rwy = this.departureRunway();
     if (!rwy) return this.say('clearance', 'dep', [fr ? 'aucune piste de départ confirmée, indiquez la piste souhaitée' : 'no departure runway confirmed, report requested runway']);
-    this.clearanceDeparture = this.departureInfo();
+    const source = this.explainObservedRunways()?.dep?.source;
+    this.clearanceDeparture = { ...this.departureInfo(), ...(source ? { source } : {}) };
     const c = this.initialClimb(this.clearanceDeparture);
     this.initialAlt = c;
     this.clearedFt = c ? (c.kind === 'fl' ? c.fl * 100 : c.ft) : null;
@@ -1013,14 +1091,18 @@ class Controller extends EventEmitter {
       if (!rwy) return this.say('approach', 'arr', [fr ? 'identifié, aucune piste d’arrivée confirmée, indiquez la piste souhaitée' : 'radar contact, no arrival runway confirmed, report requested runway']);
       delete this.flags.approachCheckin;
       this.phase = 'approach';
+      const former = this.flags.trackerArrival?.rwy;
+      const changed = former && former !== rwy && !this.usableRunway('arr', former);
+      const reason = changed ? [fr ? 'piste' : 'runway', P.runway(former,lang),
+        fr ? 'indisponible' : 'unavailable', ','] : [];
       this.recordTrackerArrival(rwy, 'expected');
       const cur = this.atis('arr');
       const info = cur && this.atisAck.arr !== cur.letter ? this.atisPart('arr', lang) : [];
       const ils = this.arr?.ilsRunways?.includes(rwy);
       if (ils) {
-        return this.say('approach', 'arr', [...info, fr ? 'identifié, attendez approche ILS piste' : 'radar contact, expect ILS approach runway', P.runway(rwy, lang)], [rwy]);
+        return this.say('approach', 'arr', [...info, ...reason, fr ? 'identifié, attendez approche ILS piste' : 'radar contact, expect ILS approach runway', P.runway(rwy, lang)], [rwy]);
       }
-      return this.say('approach', 'arr', [...info, fr ? 'identifié, attendez approche piste' : 'radar contact, expect approach runway', P.runway(rwy, lang)], [rwy]);
+      return this.say('approach', 'arr', [...info, ...reason, fr ? 'identifié, attendez approche piste' : 'radar contact, expect approach runway', P.runway(rwy, lang)], [rwy]);
     }
     if (this.phaseIs('final')) return this.tryLanding(true);
     if (this.phaseIs('landed', 'parking')) {
@@ -1034,13 +1116,17 @@ class Controller extends EventEmitter {
         try { r = net.toStand(this.lastUser, busy, 18); } catch (e) { r = null; }
       }
       if (r && r.stand) {
-        this.taxiRoute = { points: [{ lat: this.lastUser.lat, lon: this.lastUser.lon }].concat(r.points), via: r.via, to: 'poste ' + r.stand };
+        this.taxiRoute = { points: r.points, names: r.names, via: r.via, to: 'poste ' + r.stand,
+          stand: r.stand, standPos: r.standPos, standLinked: r.standLinked, gate: r.gate, source: 'msfs' };
+        delete this.flags.parkedSince;
         this.sendMap('taxi to stand ' + r.stand, r.via);
         this.emit('stand', { icao: this.arr && this.arr.icao, stand: r.stand }); // pour préparer le poste dans GSX
         const via = viaPhrase(r.via, lang);
-        return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand]);
+        const finish = r.standLinked ? '' : (fr ? ', dernier raccord non vérifié, suivez le marquage près du poste' : ', final connection unverified, follow the stand markings');
+        return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, finish, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand]);
       }
-      return this.say('ground', 'arr', [fr ? `roulez vers votre poste de stationnement${city ? ', bienvenue à ' + city : ''}` : `taxi to your stand${city ? ', welcome to ' + city : ''}`]);
+      this.taxiRoute = null; this.mapInstruction = null; delete this.flags.parkedSince;
+      return this.say('ground', 'arr', [fr ? `roulez vers votre poste de stationnement${city ? ', bienvenue à ' + city : ''}, itinéraire non confirmé par la scène` : `taxi to your stand${city ? ', welcome to ' + city : ''}, scenery route not confirmed`]);
     }
     return this.say(this.station, this.stationAptKey || 'dep', [fr ? 'reçu' : 'roger']);
   }
@@ -1193,6 +1279,7 @@ class Controller extends EventEmitter {
     if (target.fallback) this.flags.estimatedDescent = true;
     const previousHold = this.flags.descentHoldReason;
     delete this.flags.descentHoldReason;
+    delete this.flags.spokenStarHold;
     this.emit('descentDiagnostic', { airport: this.plan.dest.icao, runway: this.arrRwy?.name || '?',
       ft, action:previousHold ? 'resume' : 'descent',
       source: (previousHold ? 'reprise après ' + previousHold.code + ' · ' : '') +
@@ -1215,13 +1302,19 @@ class Controller extends EventEmitter {
     [String(asAltitude ? ft : target.fl), ...(initial && rwy ? [rwy] : [])]);
   }
 
-  recordTrackerArrival(rwy, status) {
-    if (!this.plan || !rwy) return;
-    const p = this.plan;
+  recordTrackerArrival(rwy, status, reason = null) {
+    if (!this.plan || !this.usableRunway('arr', rwy)) return;
+    const p = this.plan, prior = this.flags.trackerArrival;
+    const changed = prior?.rwy && prior.rwy !== rwy;
+    const sourceRow = this.explainObservedRunways()?.arr;
+    const source = changed || !prior?.source ? (sourceRow?.runway === rwy ? sourceRow.source : null) : prior.source;
+    const changeReason = changed ? (reason || (!this.usableRunway('arr', prior.rwy) ? 'runway_unavailable' : 'atc_update'))
+      : (reason || prior?.reason || null);
     this.flags.trackerArrival = {
       callsign: p.callsign, origin: p.origin.icao, dest: p.dest.icao,
-      generatedAt: p.generatedAt || null, rwy, status,
-      star: rwy === p.dest.runway ? p.star || '' : ''
+      generatedAt: p.generatedAt || null, rwy, status, source, reason: changeReason,
+      previous: changed ? prior.rwy : prior?.previous || null,
+      star: runway(p.dest.runway) === rwy ? p.star || '' : ''
     };
   }
 
@@ -1241,7 +1334,10 @@ class Controller extends EventEmitter {
     this.recordTrackerArrival(rwy, 'expected');
     this.flags.arrivalBriefRunway = rwy;
     this.flags.arrivalCommittedRunway = rwy;
-    this.say('center', null, [previous ? (fr ? 'changement de piste prévue,' : 'change of expected runway,') : '',
+    const reason = previous && !this.usableRunway('arr', previous)
+      ? (fr ? 'piste ' + previous + ' indisponible, changement de piste prévue,' : 'runway ' + previous + ' unavailable, change of expected runway,')
+      : previous ? (fr ? 'changement de piste prévue,' : 'change of expected runway,') : '';
+    this.say('center', null, [reason,
       fr ? 'attendez' : 'expect', star ? (fr ? 'arrivée ' : 'arrival ') + star + ',' : '',
       ils ? (fr ? 'approche ILS piste' : 'ILS approach runway') : (fr ? 'approche piste' : 'approach runway'), P.runway(rwy, lang)], null, null, { expectedApproach: { rwy, ils: !!ils, star } });
     return true;
@@ -1290,7 +1386,7 @@ class Controller extends EventEmitter {
       const star=request===this.plan.dest.runway?this.plan.star||'':'';
       this.flags.arrivalBriefRunway=request;
       this.flags.arrivalCommittedRunway=request;
-      this.recordTrackerArrival(request,'expected');
+      this.recordTrackerArrival(request,'expected','pilot_request');
       this.say(this.station,this.stationAptKey,[fr?'à votre demande, changement de piste prévue, attendez':
         'at your request, change of expected runway, expect',ils?(fr?'approche ILS piste':'ILS approach runway'):(fr?'piste':'runway'),
         P.runway(request,lang)],null,null,{expectedApproach:{rwy:request,ils,star}});
@@ -1357,6 +1453,30 @@ class Controller extends EventEmitter {
     return true;
   }
 
+  arrivalOrder(user = this.lastUser) {
+    return arrivalOrder({airport:this.arr, runway:this.arrRwy, user, contacts:this.aircraft,
+      now:this.now(), ownCallsign:this.plan?.callsign});
+  }
+
+  missedTrafficHold(user) {
+    if (!this.flags.missedRejoin || this.arr?.icao!=='LFPG' || this.arrRwy?.name!=='27R') return false;
+    const sequence=this.arrivalOrder(user), now=this.now();
+    const current=this.flags.missedTraffic;
+    if (sequence && sequence.gap<6) {
+      this.flags.missedTraffic={...sequence,lastSeen:now};
+      if (!current || current.objectId!==sequence.objectId) {
+        const lang=this.lang(),fr=lang==='fr';
+        this.say('approach','arr',[fr?'nouvelle approche en attente, trafic devant vous':'new approach on hold, traffic ahead',
+          P.callsign(sequence.callsign,lang),',',fr?'n’interceptez pas sans autorisation':'do not intercept without clearance']);
+      }
+      return true;
+    }
+    // Une brève perte de télémétrie ne suffit pas à réautoriser une nouvelle approche.
+    if (!sequence && current && now-current.lastSeen<8000) return true;
+    delete this.flags.missedTraffic;
+    return false;
+  }
+
   tryArrivalSpacing(user) {
     if (this.station!=='approach' || this.phase!=='approach' || this.expect ||
         this.flags.needCheckin || this.flags.ilsPending || this.flags.missed || this.flags.missedRejoin || Number.isFinite(this.flags.goAroundAt)) return false;
@@ -1378,6 +1498,31 @@ class Controller extends EventEmitter {
     const lead=P.callsign(row.callsign,lang);
     this.say('approach','arr',[fr?'si possible, réduisez à':'if able, reduce speed to',speed,fr?'nœuds jusqu’à 12 nautiques du seuil':'knots until 12 miles from threshold',
       ',',fr?'trafic devant vous':'traffic ahead',lead],null,null,{purpose:'arrival-spacing'});
+    return true;
+  }
+
+  holdUnavailableArrival(role) {
+    const old = this.flags.trackerArrival?.rwy || this.arrRwy?.name;
+    if (!old || this.usableRunway('arr',old) || this.arrivalRunway()) {
+      delete this.flags.arrivalClosureNotice;
+      return false;
+    }
+    const key = role + '/' + old;
+    if (this.flags.arrivalClosureNotice !== key) {
+      this.flags.arrivalClosureNotice = key;
+      if (this.flags.ilsPending || this.flags.landingCleared) this.expect = null;
+      this.flags.ilsPending = false;
+      this.flags.ilsReady = false;
+      this.flags.landingCleared = false;
+      this.spacingVector = null;
+      const fr = this.lang(this.plan.dest.icao) === 'fr';
+      this.say(role,'arr',[fr ? 'piste' : 'runway',P.runway(old,fr ? 'fr' : 'en'),',',
+        role === 'tower'
+          ? (fr ? 'indisponible, atterrissage non autorisé, annoncez vos intentions' :
+            'unavailable, not cleared to land, advise intentions')
+          : (fr ? 'indisponible, n’interceptez pas sans autorisation, indiquez la piste souhaitée' :
+            'unavailable, do not intercept without clearance, report requested runway')]);
+    }
     return true;
   }
 
@@ -1421,10 +1566,11 @@ class Controller extends EventEmitter {
     this.expect = null; this.clearedFt = null; this.clearedLevel = null;
     this.arrivalSpacing = null;
     for (const k of ['landingCleared','waitLanding','toldContinue','ilsReady','ilsPending','ilsTooHigh','ilsVectorAt','estimatedDescent',
-      'needCheckin','approachCheckin','arrivalBriefRunway','missedRejoin','arrivalVector']) delete this.flags[k];
+      'needCheckin','approachCheckin','arrivalBriefRunway','missedRejoin','missedTraffic','arrivalVector','descentHoldReason','spokenStarHold']) delete this.flags[k];
     this.spacingVector=null;this.arrivalSpacing=null;
     this.flags.goAroundAt = this.now();
-    this.flags.missed = { stage:'climb', role, started:this.now(), startAlt:this.lastUser?.ialt, left:false };
+    this.flags.missed = { stage:'climb', role, started:this.now(), startAlt:this.lastUser?.ialt,
+      sampleAt:this.lastUser?.at ?? this.lastUser?.seenAt ?? this.now(), left:false };
     this.phase = 'approach';
     this.recordTrackerArrival(rwy, 'expected');
     return this.say(role,'arr',[ordered ? (fr ? 'remettez les gaz, je répète, remettez les gaz, piste occupée' : 'go around, I say again, go around, runway occupied') :
@@ -1437,12 +1583,15 @@ class Controller extends EventEmitter {
     if (!m || user.onGround !== false) return;
     const runway=this.arrRwy;
     const g=runway && Number.isFinite(user.lat) && Number.isFinite(user.lon) ? approach.finalGeometry(runway,user) : null;
+    const sampleAt=user.at ?? user.seenAt ?? this.now();
+    if (!Number.isFinite(sampleAt) || sampleAt<=m.sampleAt || sampleAt>this.now()+1000 ||
+        this.now()-sampleAt>8000 || !Number.isFinite(user.ialt)) return;
+    m.sampleAt=sampleAt;
     if (g && (g.ahead<=2 || g.cross>3 || (g.heading!=null && g.heading>=100))) m.left=true;
     if (m.stage==='climb') {
-      const confirmedClimb=Number.isFinite(user.ialt) &&
-        (Number.isFinite(m.startAlt) ? user.ialt>=m.startAlt+500 : Number.isFinite(user.vs) && user.vs>400);
-      if (this.now()-m.started<10000 || !Number.isFinite(user.agl) || user.agl<900 ||
-          (!confirmedClimb && !(m.left && user.agl>=2500))) return;
+      if (!Number.isFinite(m.startAlt)) { m.startAlt=user.ialt; return; }
+      const confirmedClimb=user.ialt>=m.startAlt+500 && (!Number.isFinite(user.vs) || user.vs>=-100);
+      if (this.now()-m.started<10000 || !Number.isFinite(user.agl) || user.agl<900 || !confirmedClimb) return;
       if (m.role==='tower') {
         const a=this.stationInfo('approach','arr');
         m.stage='contact';
@@ -1555,6 +1704,7 @@ class Controller extends EventEmitter {
         const e = this.arrRwy;
         const dThr = e ? geo.nm(user, e.threshold) : dArr;
         if (this.flags.missed) { this.updateMissedApproach(user); break; }
+        if (!user.onGround && this.holdUnavailableArrival('approach')) break;
         if (!this.flags.missedRejoin && this.continueSpacingVector(user)) break;
         if (this.expect || this.flags.ilsPending || this.flags.needCheckin || user.onGround) break;
         if (this.spacingVector?.stage==='unable') {
@@ -1580,6 +1730,11 @@ class Controller extends EventEmitter {
             const lang = this.lang();
             this.clearedFt = altitude;
             this.clearedLevel = null;
+            const hold=this.flags.descentHoldReason;
+            delete this.flags.descentHoldReason;
+            delete this.flags.spokenStarHold;
+            if (hold) this.emit('descentDiagnostic', {airport:this.plan.dest.icao,runway:e.name,ft:altitude,action:'resume',
+              source:'reprise après '+hold.code+' · profil ILS',distance:dThr});
             if (vector) this.flags.ilsVectorAt = this.now();
             this.say('approach', 'arr', [
               vector ? (fr ? 'prenez le cap' : 'fly heading') : '', vector ? {text:vector, say:P.digits(vector,lang)} : '',
@@ -1592,6 +1747,7 @@ class Controller extends EventEmitter {
             Number.isFinite(this.arr?.alt) && Number.isFinite(user.ialt) &&
             user.ialt <= this.arr.alt + Math.max(0, geometry.ahead) * 320 + 200) &&
             approach.readyForIls(profile, geometry, user)) {
+            if (this.missedTrafficHold(user)) break;
             const lang = this.lang();
             this.recordTrackerArrival(e.name, 'approach');
             this.flags.ilsPending = true;
@@ -1601,14 +1757,32 @@ class Controller extends EventEmitter {
               profile ? (fr ? 'jusqu’à interception du plan' : 'until glide path interception') : ''
             ], profile ? [e.name, String(profile.ft)] : [e.name], () => {
                 if (this.phase !== 'approach') return;
-                this.flags.ilsReady = true; this.flags.ilsPending = false; delete this.flags.missedRejoin;
+                this.flags.ilsReady = true; this.flags.ilsPending = false; delete this.flags.missedRejoin; delete this.flags.missedTraffic;
               });
-          } else if (beforeIf && !readyAltitude && !starBlocks && !this.flags.ilsTooHigh &&
-                     !Number.isFinite(altitude) && (this.clearedFt || Infinity) > profile.ft) {
+          } else if (profile && !readyAltitude && !starBlocks && !this.flags.ilsTooHigh && !Number.isFinite(altitude) &&
+                     (beforeIf || (this.plan.dest.icao==='LFPG' && e.name==='27R' &&
+                       geometry.ahead>=8 && geometry.ahead<approach.referenceNm(profile) &&
+                       geometry.cross<5 && geometry.heading!=null && geometry.heading<=60))) {
             this.flags.ilsTooHigh = true;
-            const lang = this.lang();
-            this.say('approach', 'arr', [fr ? 'approche ILS non autorisée, trop haut pour l’interception, annoncez vos intentions' :
-              'unable ILS clearance, too high for intercept, advise intentions']);
+            const proposal=approach.extensionOffer(this.plan.dest.icao,e.name,profile,geometry,user);
+            const lang=this.lang();
+            const miles=proposal && {text:String(proposal.minRejoin),say:P.digits(String(proposal.minRejoin),lang)};
+            this.say('approach', 'arr', [fr ? 'approche ILS non autorisée, trop haut pour l’interception' :
+              'unable ILS clearance, too high for intercept', ',', proposal ?
+                (fr ? 'prévoyez une approche rallongée, retour sur l’axe à partir de' :
+                  'expect an extended approach, rejoin final no closer than') :
+                (fr ? 'annoncez vos intentions' : 'advise intentions'),
+              miles, proposal ? (fr ? 'nautiques du seuil, dernière clairance inchangée, annoncez vos intentions' :
+                'miles from threshold, last clearance unchanged, advise intentions') : ''],
+              null,null,{purpose:proposal?'approach-extension':'approach-too-high'});
+          } else if (starBlocks && !readyAltitude) {
+            const hold=this.descentHold();
+            if (hold.code==='star' && this.flags.spokenStarHold!==hold.ident) {
+              this.flags.spokenStarHold=hold.ident;
+              this.noteDescentHold(hold,dThr);
+              this.say('approach','arr',[fr?'dernière autorisation de descente inchangée':'last descent clearance unchanged',
+                ',',...this.descentHoldText(hold,fr)]);
+            }
           } else if (vector && this.now() - (this.flags.ilsVectorAt ?? -Infinity) >= 45000) {
             this.flags.ilsVectorAt = this.now();
             const lang = this.lang();
@@ -1621,7 +1795,7 @@ class Controller extends EventEmitter {
           break;
         }
         if (this.tryArrivalSpacing(user)) break;
-        if (dThr < 12 && user.agl < 5000) {
+        if (this.arrivalRunway() && dThr < 12 && user.agl < 5000) {
           const t = this.stationInfo('tower', 'arr');
           this.phase = 'final';
           this.say('approach', 'arr', [t.lang === 'fr' ? 'contactez la Tour' : 'contact Tower', t.freq ? P.freq(t.freq, t.lang) : '']);
@@ -1631,6 +1805,7 @@ class Controller extends EventEmitter {
       }
       case 'final': {
         const e = this.arrRwy;
+        if (!user.onGround && this.holdUnavailableArrival('tower')) break;
         if (this.flags.waitLanding && !this.expect) this.tryLanding(false);
         if (e && !user.onGround && Number.isFinite(user.agl) && user.agl < 500) {
           const q = RW.project(e, user);
@@ -1651,12 +1826,20 @@ class Controller extends EventEmitter {
           this.handoff('ground', 'arr');
         }
         break;
-      case 'parking':
-        if (user.gs < 1 && (!user.engines || user.parkingBrake) && dArr < 5) {
-          if (this.flags.parkedSince == null) this.flags.parkedSince = this.now();
-        } else delete this.flags.parkedSince;
-        if (this.flags.parkedSince && this.now() - this.flags.parkedSince > 20000) this.phase = 'done';
+      case 'parking': {
+        const spot = this.taxiRoute?.source === 'msfs' && this.taxiRoute.standPos;
+        const fresh = user.at == null || (this.now() - user.at >= 0 && this.now() - user.at <= 3500);
+        if (spot && fresh && user.onGround === true && Number.isFinite(user.gs) && user.gs >= 0 && user.gs < 1 &&
+            (user.engines === false || user.parkingBrake === true) && geo.nm(user, spot) * geo.M_PER_NM <= 15) {
+          const now = this.now();
+          if (this.flags.parkedSince == null || now - this.flags.parkedSample > 5000) this.flags.parkedSince = now;
+          this.flags.parkedSample = now;
+          if (now - this.flags.parkedSince >= 20000) this.phase = 'done';
+        } else {
+          delete this.flags.parkedSince; delete this.flags.parkedSample;
+        }
         break;
+      }
       default: break;
     }
     this.aiChatter(user);
@@ -1749,6 +1932,7 @@ class Controller extends EventEmitter {
   }
 
   view() {
+    if (this.plan) this.runways();
     const u = this.lastUser;
     const cur = this.plan ? this.current(u) : null;
     let next = null;
@@ -1770,20 +1954,14 @@ class Controller extends EventEmitter {
       for (const a of st.on) queue.push({ callsign: a.callsign, what: a.gs > 30 ? 'sur la piste (roule)' : 'sur la piste' });
       for (const a of st.final) queue.push({ callsign: a.callsign, what: `finale ${a.distNm} NM` });
       const seq=this.arrivalSpacing;
-      if (e && u && ['approach','final'].includes(this.phase) && this.arr?.icao==='LFPG' &&
-          [u.lat,u.lon,u.track??u.hdg].every(Number.isFinite) && !u.onGround) {
-        const pos=RW.project(e,u), nm=-pos.along/geo.M_PER_NM;
-        if(nm>0&&nm<=24&&Math.abs(pos.cross)<=.45*geo.M_PER_NM&&geo.angle(u.track??u.hdg,e.hdg)<=20){
-          const leaders=this.runwayContacts('arr',this.now()).filter(a=>!a.onGround&&a.to==='LFPG'&&a.objectId!=null&&
-            [a.track??a.hdg,a.at??a.seenAt].every(Number.isFinite)&&geo.angle(a.track??a.hdg,e.hdg)<=22).map(a=>({a,q:RW.project(e,a)}))
-            .filter(({q})=>q.along>pos.along&&q.along<0&&Math.abs(q.cross)<.4*geo.M_PER_NM)
-            .sort((a,b)=>a.q.along-b.q.along);
-          if(leaders.length){
-            const lead=leaders[0], gap=Math.round((lead.q.along-pos.along)/geo.M_PER_NM*10)/10;
-            queue.unshift({self:true,callsign:this.plan.callsign,what:cur.lang==='fr'?
-              `Vous · n° ${leaders.length+1}, ${gap.toLocaleString('fr-FR')} NM derrière ${lead.a.callsign}`:
-              `You · no. ${leaders.length+1}, ${gap} NM behind ${lead.a.callsign}`});
-          }
+      if (u && ['approach','final'].includes(this.phase)) {
+        const order=this.arrivalOrder(u);
+        if (order) {
+          const gap=Math.round(order.gap*10)/10;
+          const rejoin=this.flags.missed?.stage==='rejoin' || this.flags.missedRejoin;
+          queue.unshift({self:true,callsign:this.plan.callsign,what:cur.lang==='fr'?
+            `${rejoin?'Réinsertion':'Vous'} · n° ${order.rank}, ${gap.toLocaleString('fr-FR')} NM derrière ${order.callsign}`:
+            `${rejoin?'Resequencing':'You'} · no. ${order.rank}, ${gap} NM behind ${order.callsign}`});
         }
       }
       if (this.phase==='approach' && seq?.issuedAt && seq.runway===e.name && u && !queue.some(x=>x.callsign===seq.callsign)) {
@@ -1795,12 +1973,19 @@ class Controller extends EventEmitter {
         }
       }
     }
+    const hold=this.flags.descentHoldReason;
+    if (hold && cur && ['cruise','descent','approach'].includes(this.phase) && !this.flags.ilsPending && !this.flags.ilsReady) {
+      const fr=cur.lang==='fr';
+      queue.push({self:true,callsign:this.plan.callsign,what:(fr?'Descente en attente : ':'Descent pending: ')+
+        this.descentHoldText(hold,fr).filter(x=>x!==',').join(' ')});
+    }
     return {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
       phase: this.phase, phaseLabel: PHASE_LABEL[this.phase], station: cur, next, squawk: this.squawk,
       departureInfo: this.departureInfo(), clearanceDeparture: this.clearanceDeparture,
       liveRunway: this.explainObservedRunways(),
-      depRwy: this.depRwy && this.depRwy.name, arrRwy: this.arrRwy && this.arrRwy.name, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel, clearedFt: this.clearedFt, stepOffer: this.stepOffer(),
+      runwayAssignment: { dep: this.runwayAssignment('dep'), arr: this.runwayAssignment('arr') },
+      depRwy: this.usableRunway('dep', this.departureRunway()) ? this.departureRunway() : null, arrRwy: this.arrivalRunway() || null, initialAlt: this.initialAlt, clearedLevel: this.clearedLevel, clearedFt: this.clearedFt, stepOffer: this.stepOffer(),
       taxi: this.taxiRoute && this.phaseIs('taxi', 'holding', 'push', 'landed', 'parking') ? this.taxiRoute : null,
       stepIdx: this.stepIdx, expect: !!this.expect, copilotMode: !!this.settings.copilotMode, atis: this.plan ? { dep: this.atis('dep'), arr: this.atis('arr') } : null, atisAck: this.atisAck, queue, suggestions: this.suggestions(),
       runwayChoices: this.runwayChoices(),

@@ -41,4 +41,18 @@ function sequence({airport, runway, user, contacts, now, ownCallsign}) {
   if (user.ias-speed<15) return null;
   return {objectId:lead.a.objectId,callsign:lead.a.callsign,leadAt:lead.a.at ?? lead.a.seenAt,gap:Math.round(lead.gap*10)/10,speed,runway:runway.name};
 }
-module.exports={sequence};
+// Position de réinsertion sur un axe connu, sans extrapoler une future position.
+function order({airport, runway, user, contacts, now, ownCallsign}) {
+  if (airport?.icao !== 'LFPG' || !runway || !usable(user,now)) return null;
+  const mine = aligned(user,runway,.45);
+  if (mine == null || mine <= 0 || mine > 25) return null;
+  const leaders = (contacts || []).filter(a=>a.objectId!=null && a.callsign && a.callsign!==ownCallsign &&
+    a.to===airport.icao && usable(a,now))
+    .map(a=>({a,d:aligned(a,runway,.4)}))
+    .filter(({d})=>d!=null && d>0 && d<mine)
+    .sort((a,b)=>b.d-a.d);
+  const lead = leaders[0];
+  return lead ? {rank:leaders.length+1, callsign:lead.a.callsign, objectId:lead.a.objectId,
+    gap:mine-lead.d, runway:runway.name} : null;
+}
+module.exports={sequence,order};

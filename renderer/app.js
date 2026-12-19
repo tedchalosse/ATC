@@ -134,13 +134,32 @@ const DIAG_SOURCES={
   'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B CDG',
   'schedule':'Horaires', 'airport-sim':'Renfort simulé', 'programme':'Programme LAT', 'lat':'Programme LAT'
 };
+const GROUND_HINT={
+  no_plan:'Charge un plan SimBrief pour le trafic aéroport.', outside:'Le renfort attend que tu sois à un aéroport chargé dans ton plan.',
+  missing_model:'Modèles manquants : vérifie que la base de modèles FSLTL est installée puis relance ATC.',
+  refused:'MSFS a refusé un avion local. Consulte le motif par avion ci-dessous.',
+  no_telemetry:'MSFS ne renvoie pas de position récente. Attends la fin du chargement ou vérifie SimConnect.',
+  awaiting_telemetry:'Avion créé : première position MSFS en attente.',
+  renfort_off:'Pour peupler les portes, active « Trafic aéroport simulé » dans Réglages → Trafic.',
+  zero:'Aucun créneau disponible : augmente la densité ou le nombre maximal d’avions.',
+  cap:'Le plafond d’avions est atteint ; les contacts proches au sol sont prioritaires.',
+  no_reserve:'Le renfort aéroport demande un plafond d’au moins deux avions.',
+  no_ground:'Aucun avion ATC au sol confirmé à moins de 3 NM ; vérifie les vols en attente ci-dessous.'
+};
+function groundTrafficHint(v) {
+  if(v?.code!=='confirmed')return GROUND_HINT[v?.code]||'';
+  const c=v.sourceCounts;
+  return v.icao+' : '+v.ground+' avion(s) ATC au sol à moins de 3 NM, dont '+v.rolling+' en mouvement. '+
+    'Horaires/LAT '+c.scheduled+' · Renfort simulé '+c.simulated+' · Issu d’ADS-B '+c.observed+
+    '. Positions MSFS confirmées, rendu 3D non vérifié.';
+}
 let trafficDiagKey='';
 function renderTrafficDiagnostic() {
   const d=S?.traffic?.diagnostics, dialog=$('trafficDiag');
   if(!dialog.open)return;
   const filter=$('trafficDiagFilter').value;
   const tInfo=S?.traffic;
-  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,S?.atc?.plan?.callsign]);
+  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,tInfo?.airport?.ground,S?.atc?.plan?.callsign]);
   if(fingerprint===trafficDiagKey)return;
   trafficDiagKey=fingerprint;
   const t=d?.totals;
@@ -150,6 +169,8 @@ function renderTrafficDiagnostic() {
   $('trafficDiagSummary').textContent=headline+nearest+(d?.connected&&!d.models?' Modèles FSLTL non détectés.':'');
   if (d?.connected && d?.enabled) {
     const hint=[];
+    const airportHint=groundTrafficHint(tInfo?.airport?.ground);
+    if(airportHint)hint.push(airportHint);
     const modes=[
       [tInfo?.cruise,'ADS-B croisière','attend la croisière et l’heure réelle'],
       [tInfo?.terminal,'ADS-B CDG','attend un vol à CDG et l’heure réelle']
@@ -335,7 +356,8 @@ function renderRunwayChoices(choices) {
     const select = $('runway' + suffix);
     if (!row) continue;
     $('runwayLabel' + suffix).textContent = title + (row.icao ? ' · ' + row.icao : '');
-    const opts = [['', 'Auto' + (!row.manual && row.active ? ' · ' + row.active : '')],
+    const pickedBy = { observed: 'Trafic réel', simbrief: 'SimBrief' }[row.source];
+    const opts = [['', 'Auto' + (!row.manual && row.active ? ' · ' + row.active + (pickedBy ? ' (' + pickedBy + ')' : '') : '')],
       ...row.ends.map(e => [e.name, runwayChoiceText(e)])];
     const optionsKey = JSON.stringify(opts);
     if (newFlight || (optionsKey !== select.dataset.options && (document.activeElement !== select ||
@@ -352,6 +374,7 @@ function renderRunwayChoices(choices) {
     const source = w?.source === 'simu' ? ' · MSFS' : w?.source === 'metar' ? ' · METAR' : '';
     $('runwayWind' + suffix).textContent = wind + source +
       (!row.icao ? ' · Aéroport en cours de chargement' : !row.ends.length ? ' · Aucune piste disponible' : !row.active && !row.locked ? ' · Choisis une piste' : '') +
+      (row.manual ? ' · Choix manuel : ' + row.manual : '') +
       (row.locked ? ' · Choix verrouillé' + (row.active ? ' : ' + row.active : '') : '');
   }
 }
@@ -455,11 +478,15 @@ function render(s) {
   runwayInfo.hidden = !a.liveRunway;
   if (a.liveRunway) {
     const explain = (r) => r?.source === 'manual' ? r.runway + ' (choix manuel)' : r?.source === 'observed'
-      ? r.runway + ' estimée (ADS-B, ' + r.count + ' observations distinctes)' + (r.locked ? ' · conservée' : '')
+      ? r.runway + ' estimée (ADS-B' + (Number.isFinite(r.count) ? ', ' + r.count + ' observations distinctes' : '') + ')' + (r.locked ? ' · conservée' : '')
       : r?.source === 'simbrief' ? r.runway+' (plan SimBrief)'+(r.locked?' · conservée':'')
       : 'aucune piste confirmée';
+    const change = a.runwayAssignment?.arr;
+    const reasons = { pilot_request: 'demande du pilote', runway_unavailable: 'piste précédente indisponible', atc_update: 'nouvelle consigne ATC' };
+    const changed = change?.previous && reasons[change.reason]
+      ? ' Dernier changement : ' + change.previous + ' → ' + change.runway + ' (' + reasons[change.reason] + ').' : '';
     runwayInfo.textContent = 'Départ : ' + explain(a.liveRunway.dep) + ' · Arrivée : ' + explain(a.liveRunway.arr) +
-      '. En Auto : trafic réel fiable (ADS-B), sinon piste SimBrief utilisable. Le vent est affiché pour le choix manuel.';
+      '. En Auto : trafic réel fiable (ADS-B), sinon piste SimBrief utilisable. Le vent est affiché pour le choix manuel.' + changed;
   } else runwayInfo.textContent = '';
   $('qTitle').textContent = 'File d’attente piste ' + (['approach', 'final', 'landed'].includes(a.phase) ? (a.arrRwy || '') : (a.depRwy || ''));
   $('queue').innerHTML = (a.queue || []).length ? a.queue.map(x => `<div><span><b>${esc(x.callsign)}</b></span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Aucun trafic suivi sur cet axe.</div>';
