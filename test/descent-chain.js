@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const geo = require('../src/geo');
 const RW = require('../src/runways');
-const {ilsProfile} = require('../src/approach');
+const {ilsProfile,readyForIls} = require('../src/approach');
 const {Controller} = require('../src/controller');
 const {RunwayEvidence} = require('../src/live-runway-evidence');
 
@@ -52,7 +52,8 @@ function make(spec) {
 const cases = [
   {icao:'LFBO',name:'Toulouse',lat:43.63,lon:1.37,elevation:499,heading:321,rwy:'32R',reciprocal:'14L',planned:'32L',reciprocalPlanned:'14R',startFt:19000,lang:'fr',todNm:null},
   {icao:'LFPG',name:'De Gaulle',lat:49.01,lon:2.55,elevation:392,heading:267,rwy:'27R',reciprocal:'09L',planned:'27L',reciprocalPlanned:'09R',startFt:29000,lang:'en',todNm:91},
-  {icao:'LFBD',name:'Mérignac',lat:44.829,lon:-0.714,elevation:166,heading:225,rwy:'23',reciprocal:'05',planned:'29',reciprocalPlanned:'11',startFt:30000,lang:'fr',todNm:null,oldStar:'CNA2K'}
+  {icao:'LFBD',name:'Mérignac',lat:44.829,lon:-0.714,elevation:166,heading:225,rwy:'23',reciprocal:'05',planned:'29',reciprocalPlanned:'11',startFt:30000,lang:'fr',todNm:null,oldStar:'CNA2K'},
+  {icao:'LFPG',name:'De Gaulle',lat:49.01,lon:2.55,elevation:392,heading:265.37,rwy:'26L',reciprocal:'08R',planned:'26R',reciprocalPlanned:'08L',startFt:29000,lang:'fr',todNm:91}
 ];
 for (const spec of cases) {
   const {c,lines,levels,tick,use}=make(spec);
@@ -132,4 +133,46 @@ for (const spec of cases) {
   assert.ok(!lines.some(l=>/autorisé approche ILS.*32L/.test(l)));
   console.log('LFBO : fermeture de la piste annoncée avant le transfert, nouvelle ILS 32R et atterrissage');
   c.reset();
+}
+
+{
+  // LAT1063 : déjà stabilisé au FL120 chez De Gaulle Approche.
+  const spec = cases.find(x => x.icao === 'LFPG' && x.rwy === '26L');
+  const from120 = () => {
+    const f = make(spec);
+    f.c.phase = 'approach'; f.c.station = 'approach'; f.c.stationAptKey = 'arr';
+    f.c.clearedFt = 12000; f.c.clearedLevel = 120;
+    return f;
+  };
+  const {c,lines,tick,use} = from120();
+  tick(38,12000);
+  assert.equal(c.clearedFt,10000,'l’Approche sort du palier FL120 sans nouvel appel du pilote');
+  use('readback');
+  tick(34,10000);
+  assert.equal(c.clearedFt,4000,'l’Approche rejoint le palier publié IG26L');
+  assert.match(lines.at(-1), /descendez à 4000 ft.*attendez le guidage ILS/i);
+  assert.ok(!c.flags.ilsPending);
+  use('readback');
+  tick(22,4000);
+  assert.match(lines.at(-1),/autorisé approche ILS piste 26L.*4000 ft/i);
+  assert.ok(!c.flags.ilsReady,'pas d’ILS confirmé sans collationnement');
+  use('readback');
+  assert.equal(c.flags.ilsReady,true);
+  c.reset();
+
+  const late = from120();
+  late.tick(13,12000);
+  assert.equal(late.c.clearedFt,12000,'aucune descente improvisée trop près et trop haut');
+  assert.ok(!late.c.flags.ilsPending);
+  assert.ok(!late.lines.some(x=>/autorisé approche ILS/i.test(x)));
+  late.c.reset();
+
+  const p = ilsProfile('LFPG','26L');
+  const thr = {lat:48+59/60+41.56/3600,lon:2+36/60+8.77/3600};
+  const ig26l = {lat:49+47.5/3600,lon:2+57/60+23.2/3600};
+  assert.ok(Math.abs(geo.nm(thr,ig26l)-p.ifNm)<0.05,'distance du seuil, pas DME DSU');
+  assert.equal(readyForIls(p,{ahead:13.6,cross:0,heading:0},{ialt:4000}),false);
+  assert.equal(readyForIls(p,{ahead:18,cross:0,heading:0},{ialt:5000}),false);
+  assert.equal(ilsProfile('LFPG','26R'),null,'aucun héritage vers la piste parallèle');
+  console.log('LAT1063 : FL120 → FL100 → 4 000 ft ; ILS 26L confirmé seulement après collationnement');
 }

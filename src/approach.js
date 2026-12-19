@@ -10,7 +10,13 @@ const profiles = {
   // SIA, AD 2 LFPG IAC RWY27R FNA ILS CAT123 LOC, carte AMDT 10/26.
   // https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_26_NOV_2026/FRANCE/AIRAC-2026-11-26/html/eAIP/Cartes/LFPG/AD_2_LFPG_IAC_RWY27R_FNA_ILS_CAT123_LOC.pdf
   // IG27R est l'IF à 16,7 NM du seuil, à 5 000 ft QNH. Ce n'est pas le FAF LOC.
-  LFPG: { '27R': { ft: 5000, ifNm: 16.7 } },
+  LFPG: {
+    '27R': { ft: 5000, ifNm: 16.7 },
+    // SIA, AD 2 LFPG IAC RWY26L FNA ILS CAT123 LOC, carte AMDT 10/26.
+    // https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_26_NOV_2026/FRANCE/AIRAC-2026-11-26/html/eAIP/Cartes/LFPG/AD_2_LFPG_IAC_RWY26L_FNA_ILS_CAT123_LOC.pdf
+    // IG26L : 4 000 ft QNH, 14,0 NM du seuil (13,2 DME DSU).
+    '26L': { ft: 4000, ifNm: 14.0 }
+  },
   // SIA LFBO FNA ILS Z LOC Z, eAIP 26 NOV 2026 : IO32R à 11,3 NM
   // du seuil (11,5 DME TD), 3 000 ft QNH. Ne pas confondre avec le FAP.
   LFBO: { '32R': { ft: 3000, ifNm: 11.3, variant: 'Z' } }
