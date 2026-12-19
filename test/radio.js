@@ -37,6 +37,24 @@ assert.equal(speak(clear).length, 0, 'pas de deuxième présentation pour le mê
 assert.equal(require('../src/phrases').airport('LEBL','fr').say,'Barcelone');
 
 const PP = require('../src/phrases');
+// Norwegian Air Shuttle AOC : FAA JO 7340.2, chapitre 3 (NOZ / NORDIC).
+assert.deepEqual(PP.callsign('NOZ1793','fr'),{text:'Nordic 1793',say:'Nordic 17 93'});
+assert.deepEqual(PP.callsign('NOZ1793','en'),{text:'Nordic 1793',say:'Nordic one seven nine three'});
+assert.equal(PP.callsign('NAX1793','fr').text,'Nor Shuttle 1793');
+for(const lang of ['fr','en']) {
+  const noz=setup('center',{callsign:'NOZ1793',alt:34500,source:'adsb',gs:450});
+  noz.settings.lang=lang;
+  noz.centerCur='Bordeaux Contrôle';
+  const radio=speak(noz);
+  assert.deepEqual(radio.map(m=>m.kind),['ai','atc-ai']);
+  assert.equal(radio[0].from,'NOZ1793');
+  assert.equal(radio[1].to,'NOZ1793');
+  for(const m of radio) {
+    assert.match(m.text,/Nordic 1793/);
+    assert.match(m.say,/Nordic/);
+    assert.doesNotMatch(m.say,/N O Z/);
+  }
+}
 assert.equal(PP.airport('LFMN','fr').say,'Nice');
 assert.equal(PP.airport('EBBR','fr').say,'Bruxelles');
 assert.equal(PP.airport('RJTT','fr').say,'Tokyo');
