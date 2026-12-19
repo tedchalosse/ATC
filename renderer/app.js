@@ -134,13 +134,32 @@ const DIAG_SOURCES={
   'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B CDG',
   'schedule':'Horaires', 'airport-sim':'Renfort simulé', 'programme':'Programme LAT', 'lat':'Programme LAT'
 };
+const GROUND_HINT={
+  no_plan:'Charge un plan SimBrief pour le trafic aéroport.', outside:'Le renfort attend que tu sois à un aéroport chargé dans ton plan.',
+  missing_model:'Modèles manquants : vérifie que la base de modèles FSLTL est installée puis relance ATC.',
+  refused:'MSFS a refusé un avion local. Consulte le motif par avion ci-dessous.',
+  no_telemetry:'MSFS ne renvoie pas de position récente. Attends la fin du chargement ou vérifie SimConnect.',
+  awaiting_telemetry:'Avion créé : première position MSFS en attente.',
+  renfort_off:'Pour peupler les portes, active « Trafic aéroport simulé » dans Réglages → Trafic.',
+  zero:'Aucun créneau disponible : augmente la densité ou le nombre maximal d’avions.',
+  cap:'Le plafond d’avions est atteint ; les contacts proches au sol sont prioritaires.',
+  no_reserve:'Le renfort aéroport demande un plafond d’au moins deux avions.',
+  no_ground:'Aucun avion ATC au sol confirmé à moins de 3 NM ; vérifie les vols en attente ci-dessous.'
+};
+function groundTrafficHint(v) {
+  if(v?.code!=='confirmed')return GROUND_HINT[v?.code]||'';
+  const c=v.sourceCounts;
+  return v.icao+' : '+v.ground+' avion(s) ATC au sol à moins de 3 NM, dont '+v.rolling+' en mouvement. '+
+    'Horaires/LAT '+c.scheduled+' · Renfort simulé '+c.simulated+' · Issu d’ADS-B '+c.observed+
+    '. Positions MSFS confirmées, rendu 3D non vérifié.';
+}
 let trafficDiagKey='';
 function renderTrafficDiagnostic() {
   const d=S?.traffic?.diagnostics, dialog=$('trafficDiag');
   if(!dialog.open)return;
   const filter=$('trafficDiagFilter').value;
   const tInfo=S?.traffic;
-  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,S?.atc?.plan?.callsign]);
+  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,tInfo?.airport?.ground,S?.atc?.plan?.callsign]);
   if(fingerprint===trafficDiagKey)return;
   trafficDiagKey=fingerprint;
   const t=d?.totals;
@@ -150,6 +169,8 @@ function renderTrafficDiagnostic() {
   $('trafficDiagSummary').textContent=headline+nearest+(d?.connected&&!d.models?' Modèles FSLTL non détectés.':'');
   if (d?.connected && d?.enabled) {
     const hint=[];
+    const airportHint=groundTrafficHint(tInfo?.airport?.ground);
+    if(airportHint)hint.push(airportHint);
     const modes=[
       [tInfo?.cruise,'ADS-B croisière','attend la croisière et l’heure réelle'],
       [tInfo?.terminal,'ADS-B CDG','attend un vol à CDG et l’heure réelle']

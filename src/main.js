@@ -13,7 +13,8 @@ const { CruiseTraffic } = require('./cruise-traffic');
 const { active: canUseCruiseRadio,createCruiseRadio }=require('./cruise-radio-bridge');
 const { summary: summarizeTraffic } = require('./traffic-overview');
 const { TerminalTraffic } = require('./terminal-traffic');
-const { AirportTraffic } = require('./airport-traffic');
+const { AirportTraffic, localAirport } = require('./airport-traffic');
+const { airportGroundStatus } = require('./traffic-diagnostics');
 const airportTraffic = new AirportTraffic();
 const fsltl = require('./fsltl');
 const plan = require('./plan');
@@ -253,7 +254,7 @@ async function trafficLoop() {
     const scheduled = allFlights(now);
     const activeIds = new Set([...engine.state].filter(([,st])=>st.objectId!=null).map(([id])=>id));
     const extra = airportTraffic.update({
-      enabled:settings.airportTraffic===true && settings.traffic && sim.connected, now, user:u,
+      enabled:settings.airportTraffic===true && settings.traffic && sim.connected, now, realNow:Date.now(), user:u,
       candidates:[ctl.dep,ctl.arr], airports:engine.airports, contacts:engine.aircraft().concat(terminal.aircraft()), scheduled, active:activeIds,
       density:settings.density, maxAi:settings.maxAi, radiusNm:settings.radiusNm, blocked:new Set([ctl.plan?.callsign,...engine.booked,...cruise.claimed(),...terminal.claimed()])
     });
@@ -321,10 +322,15 @@ function state() {
   const u = sim && sim.user;
   const adsbRows = cruise?.rows() || [], terminalRows=terminal?.rows() || [];
   const now=Date.now();
-  const trafficDiag=summarizeTraffic([engine?.diagnostics?.(u,now),terminal?.diagnostics?.(u,now),cruise?.diagnostics?.(u,now)],
+  const scheduledDiagnostics=engine?.diagnostics?.(u,now) || [];
+  const trafficDiag=summarizeTraffic([scheduledDiagnostics,terminal?.diagnostics?.(u,now),cruise?.diagnostics?.(u,now)],
     {enabled:settings.traffic,connected:sim?.connected,models:fsltlInfo.found,now});
   const frameStats=settings.lowMemory && sim?.framePressure.state();
   const visible = engine ? engine.aircraft().concat(cruise.aircraft(),terminal.aircraft()) : [];
+  const ground=airportGroundStatus({user:u,airport:localAirport(u,[ctl?.dep,ctl?.arr]),positions:visible,
+    diagnostics:scheduledDiagnostics,enabled:settings.traffic,connected:sim?.connected,models:fsltlInfo.found,
+    airportEnabled:settings.airportTraffic,hasPlan:!!ctl?.plan,density:settings.density,maxAi:settings.maxAi,
+    occupied:(engine?.state? [...engine.state.values()].filter(st=>st.objectId!=null).length : 0)+(terminal?.count()||0)+(cruise?.count()||0),now});
   const ai = lastTraffic.filter((f) => f.kind === 'ai').concat(adsbRows,terminalRows);
   return {
     version: app.getVersion(),
@@ -343,7 +349,7 @@ function state() {
       diagnostics:trafficDiag,
       performance: frameStats || null, enabled: settings.traffic, program: program.source, othersOn: settings.others, cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length}, terminal:{enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length}, schedule: {base:initialSchedules.length, imported:importedSchedules.length,
         eligible:lastTraffic.filter(f=>!f.lat && f.source!=='airport-sim').length},
-      airport: {enabled:settings.airportTraffic===true, icao:airportTraffic.icao, confirmed:ai.filter(f=>f.source==='airport-sim').length},
+      airport: {enabled:settings.airportTraffic===true, icao:airportTraffic.icao, ground, confirmed:ai.filter(f=>f.source==='airport-sim').length},
       fsltl: { found: fsltlInfo.found, count: models.count }, counts: { lat: ai.filter((f) => f.lat).length, others: ai.filter((f) => !f.lat && f.source!=='airport-sim').length }, flights: adsbRows.concat(terminalRows,lastTraffic.filter(f=>f.source==='airport-sim'),lastTraffic.filter(f=>f.source!=='airport-sim'))
     },
     aircraft: visible,

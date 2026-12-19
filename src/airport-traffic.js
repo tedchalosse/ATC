@@ -39,7 +39,7 @@ class AirportTraffic {
     }
     return null;
   }
-  update({enabled, now, user, candidates, airports, contacts=[], scheduled=[], active=new Set(), density, maxAi, radiusNm=80, blocked=new Set()}) {
+  update({enabled, now, realNow, user, candidates, airports, contacts=[], scheduled=[], active=new Set(), density, maxAi, radiusNm=80, blocked=new Set()}) {
     const airport = enabled && Number.isFinite(now) && localAirport(user,candidates || []);
     if (!airport) { this.reset(); return []; }
     if (this.icao !== airport.icao || (this.previous != null && (now < this.previous-2*MIN || now > this.previous+20*MIN))) {
@@ -52,6 +52,7 @@ class AirportTraffic {
     if (this.rows.length > target) this.rows = this.rows.slice(0,target);
     // Les lignes d'horaires et les vols en croisière ne remplissent pas le terminal.
     const local = contacts.filter(o => Number.isFinite(o.lat) && Number.isFinite(o.lon) &&
+      (!Number.isFinite(realNow) || Number.isFinite(o.at) && realNow-o.at>=-1000 && realNow-o.at<=10000) &&
       geo.nm(o,airport) <= (o.onGround ? 5 : 26) &&
       (o.onGround || (Number.isFinite(o.alt) && Number.isFinite(airport.alt) && o.alt-airport.alt < 11500)));
     const extras = new Set(this.rows.map(f=>f.callsign));
@@ -70,7 +71,9 @@ class AirportTraffic {
     const near = Object.values(airports || {}).filter(a => VALID(a) && a.icao!==airport.icao)
       .map(a=>({a,d:geo.nm(a,airport)})).filter(({d})=>d>=110 && d<=600).sort((a,b)=>a.d-b.d).slice(0,12);
     const pool = new Set([...blocked,...scheduled.map(f=>f.callsign),...extras,...local.map(f=>f.callsign)]);
-    const pattern = ['departure','arrival','stand','departure','arrival','stand','departure'];
+    const pattern = user.onGround
+      ? ['departure','stand','arrival','departure','arrival','stand','departure']
+      : ['departure','arrival','stand','departure','arrival','stand','departure'];
     for (let i=0; i<fill; i++) {
       const role = pattern.slice(0,target).find((r,j) => (r==='stand' || (near.length && (r!=='arrival' || radiusNm>=30))) &&
         counts[r]+this.rows.filter(f=>f.airportRole===r).length <= pattern.slice(0,j).filter(v=>v===r).length);
