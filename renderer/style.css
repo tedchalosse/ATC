@@ -118,3 +118,21 @@ input[type=number] { width: 90px; }
 #ground:focus-visible { outline: 2px solid #FFCC56; outline-offset: -2px; }
 #gTrafficSelection { position: absolute; right: 12px; bottom: 12px; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; border: 1px solid #FFCC56; border-radius: 6px; background: #14293B; color: #F7F9FC; font-size: 13px; font-weight: 600; }
 #gClearTraffic { color: #F7F9FC; background: transparent; padding: 2px 6px; min-width: 24px; border: 1px solid #6E8295; border-radius: 4px; cursor: pointer; }
+
+#trafficDiag {
+  width: min(840px, 94vw); max-height: 85vh; padding: 0;
+  background: var(--card, #142837); color: var(--text, #e6f4fb);
+  border: 1px solid #768b9b; border-radius: 12px; box-shadow: 0 16px 55px #00121bcc;
+}
+#trafficDiag::backdrop { background: #04111aca; }
+#trafficDiag .trafficDiagBody { padding: .8rem 1rem 1rem; }
+#trafficDiag .trafficDiagScroll { max-height: min(38vh, 360px); overflow: auto; margin: .6rem 0; }
+#trafficDiag th { position: sticky; top: 0; }
+#trafficDiag td { white-space: normal; word-break: normal; }
+#trafficDiag td:nth-child(3) { white-space: nowrap; }
+#trafficDiagSummary { margin: 0 0 .45rem; }
+#openTrafficDiag { padding: .25rem .55rem; }
+#trafficDiag .head, #trafficDiag .trafficDiagBody { background: #142837; color: #e6f4fb; }
+#trafficDiag h2, #trafficDiag p, #trafficDiag .small { color: #e6f4fb; }
+#trafficDiag th { background: #20394c; color: #e6f4fb; }
+#trafficDiag td { color: #e6f4fb; border-color: #3a566b; }

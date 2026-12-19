@@ -1,0 +1,27 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {active,createCruiseRadio}=require('../src/cruise-radio-bridge');
+const sent=[];
+let s={name:'Incheon Control',role:'center',freq:125.7,lang:'en'};
+const ctl={plan:{},station:'center',phaseIs:(...p)=>p.includes('cruise'),settings:{hearOthers:true},flags:{},
+  current:()=>s,tx:(kind,station,text,extra)=>sent.push({kind,text,extra})};
+const {announce,readback}=createCruiseRadio(()=>ctl,()=>null);
+assert(active(ctl));
+const context=announce('CCA161',32000,34000);
+assert.equal(sent[0].kind,'atc-ai');
+assert.match(sent[0].text.text,/descend flight level 320/);
+assert(readback('CCA161',32000,34000,context));
+assert.equal(sent[1].kind,'ai');
+assert.match(sent[1].text.text,/descending to flight level 320/i);
+assert.match(sent[1].text.say,/tree two zero/i);
+s={...s,freq:124.55};
+assert.equal(readback('CCA161',32000,34000,context),false);
+s={...s,freq:125.7};
+ctl.flags.needCheckin=true;
+assert.equal(readback('CCA161',32000,34000,context),false);
+ctl.flags.needCheckin=false;
+ctl.plan={};
+assert.equal(readback('CCA161',32000,34000,context),false);
+assert.equal(readback('CCA161',32000,34000,undefined),false);
+assert.equal(sent.length,2);
+console.log('Radio IA : consigne, réponse vérifiée, changement de fréquence et nouveau plan');

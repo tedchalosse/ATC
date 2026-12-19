@@ -10,6 +10,8 @@ const geo = require('./geo');
 const RW = require('./runways');
 const schedule = require('./schedule');
 const { CruiseTraffic } = require('./cruise-traffic');
+const { active: canUseCruiseRadio,createCruiseRadio }=require('./cruise-radio-bridge');
+const { summary: summarizeTraffic } = require('./traffic-overview');
 const { TerminalTraffic } = require('./terminal-traffic');
 const { AirportTraffic } = require('./airport-traffic');
 const airportTraffic = new AirportTraffic();
@@ -263,7 +265,7 @@ async function trafficLoop() {
     const blocked = new Set([flight?.callsign,...engine.booked,...engine.liveClaims()].filter(Boolean));
     await cruise.tick({user:sim.user,now:Date.now(),maxAi:settings.maxAi,scheduled:active.length+terminal.count(),blocked:new Set([...blocked,...terminal.claimed()]),enabled,
       radiusNm:settings.radiusNm,density:settings.density,
-      allowRadio:ctl.station==='center' && ctl.phaseIs('cruise','climb') && ctl.settings.hearOthers && !ctl.expect && !ctl.flags.needCheckin,
+      allowRadio:canUseCruiseRadio(ctl),
       isCurrent:()=>!quitting && sim.connected && sim.user?.onGround===false && settings.liveCruiseTraffic && settings.traffic && ctl.plan===flight});
     const airport=ctl.arr?.icao==='LFPG' && sim.user && geo.nm(sim.user,ctl.arr)<=32 ? ctl.arr : ctl.dep?.icao==='LFPG' ? ctl.dep : null;
     const chooseEnd=()=>!airport ? null : airport===ctl.arr && ctl.arrRwy ? ctl.arrRwy :
@@ -318,6 +320,9 @@ async function refreshMetars() {
 function state() {
   const u = sim && sim.user;
   const adsbRows = cruise?.rows() || [], terminalRows=terminal?.rows() || [];
+  const now=Date.now();
+  const trafficDiag=summarizeTraffic([engine?.diagnostics?.(u,now),terminal?.diagnostics?.(u,now),cruise?.diagnostics?.(u,now)],
+    {enabled:settings.traffic,connected:sim?.connected,models:fsltlInfo.found,now});
   const frameStats=settings.lowMemory && sim?.framePressure.state();
   const visible = engine ? engine.aircraft().concat(cruise.aircraft(),terminal.aircraft()) : [];
   const ai = lastTraffic.filter((f) => f.kind === 'ai').concat(adsbRows,terminalRows);
@@ -335,6 +340,7 @@ function state() {
     ])),
     voice: { ready: voice && voice.ready, error: voice ? voice.error : '' },
     traffic: {
+      diagnostics:trafficDiag,
       performance: frameStats || null, enabled: settings.traffic, program: program.source, othersOn: settings.others, cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length}, terminal:{enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length}, schedule: {base:initialSchedules.length, imported:importedSchedules.length,
         eligible:lastTraffic.filter(f=>!f.lat && f.source!=='airport-sim').length},
       airport: {enabled:settings.airportTraffic===true, icao:airportTraffic.icao, confirmed:ai.filter(f=>f.source==='airport-sim').length},
@@ -419,12 +425,7 @@ app.whenReady().then(async () => {
   terminal = new TerminalTraffic({sim,source:sourceWithScheduleMatch,model:c=>engine.titleFor(c),
     nativePlan:(c,origin,airport,end)=>plan.writeTerminal(path.join(dataDir(),'plans'),c.callsign,origin,airport,end,c),log});
   cruise = new CruiseTraffic({sim,source:sourceWithScheduleMatch,model:c=>engine.titleFor(c),log,
-    announce:(callsign,target,current)=>{
-      if(ctl.station!=='center' || !ctl.settings.hearOthers || ctl.expect || ctl.flags.needCheckin)return;
-      const s=ctl.current(sim.user), fr=s.lang==='fr';
-      const text=P.join([P.callsign(callsign,s.lang),',',target>current?(fr?'montez':'climb'):(fr?'descendez':'descend'),P.level(Math.round(target/100),s.lang)]);
-      ctl.tx('atc-ai',s,text,{to:callsign});
-    }});
+    ...createCruiseRadio(()=>ctl,()=>sim.user)});
   clearanceAudio = new ClearanceAudio(ctl);
   ipcMain.on('clearance-audio-end', (event, id, result) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return;

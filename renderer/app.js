@@ -122,6 +122,64 @@ function renderTrafficPage() {
 $('trafficPrev').addEventListener('click', () => { trafficPage--; renderTrafficPage(); });
 $('trafficNext').addEventListener('click', () => { trafficPage++; renderTrafficPage(); });
 
+const DIAG_STATES={
+  detected:'Repéré, pas encore injecté', missing_model:'Modèle absent',
+  refused:'Refusé par le simulateur', awaiting_telemetry:'Créé, position en attente',
+  confirmed:'Position confirmée', no_telemetry:'Créé, aucune position reçue',
+  stale:'Position trop ancienne', removed:'Retiré'
+};
+const DIAG_PROBLEM=new Set(['missing_model','refused','no_telemetry','stale']);
+const DIAG_PENDING=new Set(['detected','awaiting_telemetry']);
+const DIAG_SOURCES={
+  'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B CDG',
+  'schedule':'Horaires', 'airport-sim':'Renfort simulé', 'programme':'Programme LAT', 'lat':'Programme LAT'
+};
+let trafficDiagKey='';
+function renderTrafficDiagnostic() {
+  const d=S?.traffic?.diagnostics, dialog=$('trafficDiag');
+  if(!dialog.open)return;
+  const filter=$('trafficDiagFilter').value;
+  const tInfo=S?.traffic;
+  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,S?.atc?.plan?.callsign]);
+  if(fingerprint===trafficDiagKey)return;
+  trafficDiagKey=fingerprint;
+  const t=d?.totals;
+  const headline=!d?.connected?'MSFS non connecté.':!d.enabled?'Création du trafic désactivée.':
+    (t?.confirmed||0)+' position(s) confirmée(s) · '+(t?.pending||0)+' en attente · '+(t?.problem||0)+' problème(s) récent(s).';
+  const nearest=d?.nearestNm==null?'':' Le plus proche : '+d.nearestNm.toLocaleString('fr-FR')+' NM.';
+  $('trafficDiagSummary').textContent=headline+nearest+(d?.connected&&!d.models?' Modèles FSLTL non détectés.':'');
+  if (d?.connected && d?.enabled) {
+    const hint=[];
+    const modes=[
+      [tInfo?.cruise,'ADS-B croisière','attend la croisière et l’heure réelle'],
+      [tInfo?.terminal,'ADS-B CDG','attend un vol à CDG et l’heure réelle']
+    ];
+    for(const [mode,label,waiting] of modes)if(mode?.enabled) {
+      const status={waiting,off:waiting,search:'recherche en cours',cooldown:'nouvelle lecture en attente',
+        cap:'plafond atteint','rate-limited':'quota atteint',rate_limited:'quota atteint',unavailable:'source indisponible',ok:'source ADS-B reçue'};
+      hint.push(label+' : '+(status[mode.status]||'en attente'));
+    }
+    $('trafficDiagMode').textContent=hint.join(' · ') || (S?.atc?.plan?'Modes de trafic réel désactivés ; les horaires et le renfort simulé sont séparés.':
+      'Charge un plan SimBrief pour activer les modes de trafic réel.');
+  } else $('trafficDiagMode').textContent='';
+  const list=(d?.rows||[]).filter(x=>filter==='all'||filter==='confirmed'&&x.status===filter||
+    filter==='problem'&&DIAG_PROBLEM.has(x.status)||filter==='pending'&&DIAG_PENDING.has(x.status));
+  $('trafficDiagRows').innerHTML=list.length?list.map(x=>{
+    const distance=x.distanceNm==null?'—':x.distanceNm.toLocaleString('fr-FR')+' NM';
+    const vertical=x.verticalReason
+      ? '<div class="small">'+esc(x.targetFl!=null?'FL'+x.targetFl+' : ':'')+esc(x.verticalReason)+'</div>'
+      : '';
+    return `<tr><td class="cs">${esc(x.callsign)}<div class="small">${esc(DIAG_SOURCES[x.source]||x.source)}</div></td><td>${esc(DIAG_STATES[x.status]||x.status)}</td><td>${esc(distance)}</td><td>${esc(x.reason||'—')}${vertical}</td></tr>`;
+  }).join(''):'<tr class="empty"><td colspan="4">Aucun avion dans cette catégorie.</td></tr>';
+}
+$('openTrafficDiag').addEventListener('click',()=>{
+  const dialog=$('trafficDiag');
+  if(!dialog.open)dialog.showModal();
+  trafficDiagKey='';
+  renderTrafficDiagnostic();
+});
+$('trafficDiagFilter').addEventListener('change',renderTrafficDiagnostic);
+
 // Chaque catégorie de réglages garde ses contrôles et tient dans le panneau.
 function showSettingsCategory(index) {
   const cards = [...document.querySelectorAll('#reglages .grid > .card')];
@@ -427,6 +485,7 @@ function render(s) {
   const aptTraffic=s.traffic.airport;
   if (aptTraffic?.enabled) $('scheduleSummary').textContent += aptTraffic.icao
     ? ' · '+aptTraffic.icao+' : '+aptTraffic.confirmed+' renfort(s) simulé(s)' : ' · Renfort aéroport en attente';
+  renderTrafficDiagnostic();
   $('cLat').textContent = s.traffic.counts.lat + ' avion(s) LAT'; $('cOth').textContent = s.traffic.counts.others + ' autre(s) compagnie(s)';
   renderTrafficPage();
   $('tFoot').textContent = `Programme LAT ${s.traffic.program === 'serveur' ? 'synchronisé' : 'intégré'}. ` +

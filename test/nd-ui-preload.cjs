@@ -46,6 +46,14 @@ contextBridge.exposeInMainWorld('api',{
     if (settings.airportTraffic) s.traffic.flights=[{callsign:'ZQA1001',source:'airport-sim',airportRole:'stand',from:'LFPG',to:'LFPG',status:'Au parking',kind:'ai'}];
     return s;
   },
+  testTrafficDiagnostic:connected=>{
+    const s=state(connected), at=Date.now();
+    s.traffic.diagnostics={enabled:true,connected,models:false,nearestNm:17.5,totals:{confirmed:1,problem:1,pending:1},rows:[
+      {callsign:'CCA161',source:'adsb-cruise',status:'confirmed',reason:'Position SimConnect',at,distanceNm:17.5,targetFl:320,verticalReason:'Descente observée'},
+      {callsign:'AFR126',source:'adsb-terminal',status:'missing_model',reason:'FSLTL <img src=x>',at,distanceNm:null},
+      {callsign:'LAT128',source:'programme',status:'awaiting_telemetry',reason:'Première position attendue',at,distanceNm:null}]};
+    stateListener(s);
+  },
   testTrafficRelative:(stateName='initial')=>{
     const s = state(true), now = Date.now();
     Object.assign(s.sim.user,{lat:45,lon:0,hdg:90,magHdg:87,alt:34700,ialt:34600,onGround:false});

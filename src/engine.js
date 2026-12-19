@@ -4,6 +4,7 @@
 // leur plan de vol au bon moment, et retire ceux qui sont arrivés, trop loin ou bloqués.
 // Il ne parle au simulateur qu'à travers l'objet « sim » (voir sim.js), ce qui permet de le tester sans MSFS.
 const geo = require('./geo');
+const { Diagnostics, positionState } = require('./traffic-diagnostics');
 const { flightKey, claimForms } = require('./flight-identity');
 const { phase, progress, PHASE_LABEL } = require('./schedule');
 const { supplementalPhase, ARRIVAL_WINDOW_NM } = require('./airport-traffic');
@@ -56,9 +57,23 @@ class Engine {
     this.extraClaimed=opts.extraClaimed || (()=>new Set());
     this.workClock=opts.workClock || (()=>performance.now());
     this.workload={level:0,heavy:0,light:0};
+    this.diagnosticLog=new Diagnostics();
+    this.diagnosticDetected=[];
   }
 
   setFlights(list) { this.flights = list || []; }
+
+  diagnostics(user, now=Date.now()) {
+    const current=this.diagnosticDetected.slice();
+    const live=this.sim.objects?.() || new Map();
+    for(const [id, st] of this.state) {
+      if(st.objectId==null || !st.flight?.callsign) continue;
+      const o=live.get(st.objectId), f=st.flight;
+      current.push({id,callsign:f.callsign,source:f.source || (f.lat?'programme':'schedule'),
+        ...positionState(o,user,now,st.createdAt,st.diagnosticSeenAt)});
+    }
+    return this.diagnosticLog.view(current, now);
+  }
 
   // Retient les deux formes connues d'un indicatif tant que l'objet est détenu
   // par le programme, même avant sa première télémétrie.
@@ -167,7 +182,7 @@ class Engine {
       const ai = live.get(st.objectId);
       if (!groundConflict(user, ai, rt)) continue;
       const f = this.flights.find(item => item.id === id) || {callsign: id};
-      this.remove(f, st, 'conflit de trajectoire au sol avec votre avion');
+      this.remove(f, st, 'conflit de trajectoire au sol avec votre avion',rt);
     }
   }
 
@@ -182,7 +197,7 @@ class Engine {
     const keep = new Set(this.flights.filter(f=>this.kept(f)).map(f=>f.id));
     for (const [id, st] of this.state) {
       if (keep.has(id)) continue;
-      if (st.objectId != null) await this.remove(st.flight || {callsign:id}, st, 'hors sélection');
+      if (st.objectId != null) await this.remove(st.flight || {callsign:id}, st, 'hors sélection',rt);
       if (st.objectId == null) this.state.delete(id);
     }
     // 1. évaluer chaque vol
@@ -203,10 +218,11 @@ class Engine {
       if (!st || st.objectId == null) continue;
       const o = live.get(st.objectId);
       if (!o) {
-        if (rt - (st.seenAt ?? st.createdAt) > GONE_AFTER) await this.remove(r.f, st, 'disparu du simulateur');
+        if (rt - (st.seenAt ?? st.createdAt) > GONE_AFTER) await this.remove(r.f, st, 'disparu du simulateur',rt);
         continue;
       }
       st.seenAt = rt;
+      if(positionState(o,null,rt).status==='confirmed') st.diagnosticSeenAt=o.at;
       if (o.gs > 3 || !o.onGround) st.lastMoveAt = rt;
       let why = '';
       if (r.ph === 'programme' || (r.ph === 'termine' && (r.f.airportRole || (o.onGround && o.gs < 1)))) why = 'terminé';
@@ -214,7 +230,7 @@ class Engine {
       else if (this.booked.has(r.f.callsign) && this.settings.skipBooked) why = 'pris par un pilote';
       else if (r.ph === 'arrive' && !st.parkedArrival && o.onGround && o.gs < 1 && rt - (st.lastMoveAt ?? rt) > ARRIVED_PARKED) why = 'arrivé et garé';
       else if (st.planned && o.onGround && rt - st.planAt > PLAN_GRACE && rt - (st.lastMoveAt ?? st.planAt) > this.settings.stuckMin * 60000 && r.ph !== 'arrive') why = 'bloqué';
-      if (why) { await this.remove(r.f, st, why); continue; }
+      if (why) { await this.remove(r.f, st, why,rt); continue; }
       if (st.removing) continue;
       // Retarder la mise en route des voisins au lieu de créer un conflit de repoussage.
       if (!st.planned && user?.onGround && o.onGround && r.dist != null && r.dist * geo.M_PER_NM < 120) continue;
@@ -232,7 +248,7 @@ class Engine {
     // 3. avions à créer : près du pilote, dans les bonnes phases, en respectant le maximum
     const current = rows.filter(r=>r.st?.objectId != null).sort((a,b)=>b.dist-a.dist);
     for (const r of current.slice(0, Math.max(0,current.length-this.settings.maxAi))) {
-      await this.remove(r.f,r.st,'plafond de trafic');
+      await this.remove(r.f,r.st,'plafond de trafic',rt);
     }
     const active = [...this.state.values()].filter(st=>st.objectId != null).length;
     let room = Math.max(0, this.settings.maxAi - active - this.extraCount());
@@ -250,6 +266,14 @@ class Engine {
       && (!r.f.airportRole || this.canSpawnAirport(r,rt))
       && !claimed.has(flightKey(r.f.callsign)) && !(this.settings.skipBooked && this.booked.has(r.f.callsign)))
       .sort((a, b) => (Number(!!nearDeparture(b)) - Number(!!nearDeparture(a))) || (Number(!!b.f.lat) - Number(!!a.f.lat)) || (Number(!!a.f.airportRole) - Number(!!b.f.airportRole)) || (a.dist - b.dist));
+    this.diagnosticDetected=rows.filter(r=>!r.st || r.st.objectId==null)
+      .filter(r=>r.dist!=null && r.dist<=R && ['parking','embarquement','vol','arrive'].includes(r.ph))
+      .sort((a,b)=>a.dist-b.dist).slice(0,40).map(({f})=>({
+        id:f.id,callsign:f.callsign,source:f.source || (f.lat?'programme':'schedule'),status:'detected',at:rt,
+        reason:claimed.has(flightKey(f.callsign))?'Indicatif déjà pris en charge':
+          this.settings.skipBooked&&this.booked.has(f.callsign)?'Vol déjà pris par un pilote':
+          !room?'Plafond d’avions atteint':'Horaire pertinent, sans position confirmée'
+      }));
     let created = 0, attempts = 0, airportAttempt = false;
     for (const r of want) {
       if (room <= 0 || created >= MAX_CREATE_PER_TICK || attempts >= 5) break;
@@ -285,8 +309,11 @@ class Engine {
     const st = this.state.get(f.id) || {};
     this.state.set(f.id, st); st.flight=f;
     const m = this.titleFor(f);
-    if (!m) { st.status = 'model'; st.error = 'aucun modèle FSLTL pour ' + (f.type || '?'); st.noRetryUntil = rt + 30 * 60000; return false; }
-    st.modelType = m.type; st.title = m.title; st.livery = m.livery; st.error = ''; st.observedAt=undefined;
+    const diagnosis=(status,reason)=>this.diagnosticLog.record({id:f.id,callsign:f.callsign,
+      source:f.source || (f.lat?'programme':'schedule'),status,reason,at:rt});
+    if (!m) { st.status = 'model'; st.error = 'aucun modèle FSLTL pour ' + (f.type || '?'); st.noRetryUntil = rt + 30 * 60000;
+      diagnosis('missing_model',st.error); return false; }
+    st.modelType = m.type; st.title = m.title; st.livery = m.livery; st.error = ''; st.observedAt=undefined; st.diagnosticSeenAt=undefined;
     try {
       if (ph === 'vol') {
         const p = this.plan(f);
@@ -306,11 +333,13 @@ class Engine {
       }
       st.createdAt = rt; st.seenAt = rt; st.lastMoveAt = rt; st.status = 'ai';
       (this.goodTitles = this.goodTitles || new Set()).add(m.title);
+      this.diagnosticLog.forget(f.id);
       this.log('créé ' + f.callsign + ' (' + m.title + ')');
       return true;
     } catch (e) {
       st.objectId = null; st.status = 'error'; st.error = String((e && e.message) || e);
       st.noRetryUntil = rt + 10 * 60000;
+      diagnosis(/pas de réponse|timeout/i.test(st.error)?'no_telemetry':'refused',st.error);
       // modèle absent du simulateur : on l'écarte et on réessaie vite avec un autre modèle (3 essais au plus)
       // (un modèle déjà créé avec succès n'est jamais écarté : l'échec vient alors d'autre chose)
       // Le simulateur répond la même chose quand il refuse pour une autre raison (en croisière, loin, en plein chargement) :
@@ -339,6 +368,8 @@ class Engine {
       return;
     }
     this.log('retiré ' + f.callsign + ' : ' + why);
+    this.diagnosticLog.record({id:f.id || st.flight?.id || f.callsign,callsign:f.callsign,
+      source:f.source || (f.lat?'programme':'schedule'),status:'removed',reason:why,at:rt});
     st.objectId = null; st.removing = false; st.status = 'removed'; st.removedWhy = why;
     st.noRetryUntil = why === 'trop loin' ? (st.seenAt ?? rt) + 60000 : why==='charge trafic' ? rt+120000 : Number.MAX_SAFE_INTEGER;
   }
@@ -346,6 +377,7 @@ class Engine {
   async removeAll() {
     for (const [id, st] of this.state) if (st.objectId != null) { try { await this.sim.remove(st.objectId); } catch (e) { /* rien */ } st.objectId = null; }
     this.state.clear();
+    this.diagnosticLog.clear(); this.diagnosticDetected=[];
   }
 
   // Ce que l'interface affiche

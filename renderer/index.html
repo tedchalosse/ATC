@@ -207,8 +207,20 @@
         </div>
       </div>
       <div class="card">
-        <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip red" id="cLat">0 avion LAT</span><span class="chip blue" id="cOth">0 autre compagnie</span></div></div>
+        <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip red" id="cLat">0 avion LAT</span><span class="chip blue" id="cOth">0 autre compagnie</span><button type="button" class="btn ghost" id="openTrafficDiag">Diagnostic</button></div></div>
         <p class="foot" id="scheduleSummary"></p>
+        <dialog id="trafficDiag" aria-labelledby="trafficDiagTitle">
+          <div class="head"><h2 class="h1" id="trafficDiagTitle">Diagnostic du trafic</h2>
+            <form method="dialog"><button class="btn ghost" autofocus>Fermer</button></form></div>
+          <div class="trafficDiagBody">
+            <p id="trafficDiagSummary"></p>
+            <p class="small" id="trafficDiagMode"></p>
+            <p class="small">Une position confirmée prouve que MSFS suit l’objet, pas que le modèle 3D est visible depuis ton cockpit.</p>
+            <label class="inline">Afficher <select id="trafficDiagFilter"><option value="all">Tous les états</option><option value="confirmed">Positions confirmées</option><option value="problem">Problèmes récents</option><option value="pending">En attente</option></select></label>
+            <div class="trafficDiagScroll"><table><thead><tr><th>Vol / source</th><th>État</th><th>Distance</th><th>Détail</th></tr></thead><tbody id="trafficDiagRows"></tbody></table></div>
+            <p class="small">La distance est celle mesurée dans MSFS pour les positions confirmées ; sinon c’est une estimation si elle est disponible. Les incidents vieux de plus de 30 min ne sont pas affichés.</p>
+          </div>
+        </dialog>
         <div class="scroll" id="trafficTable"><table><thead><tr><th>Vol</th><th>Trajet</th><th>Départ</th><th>Arrivée</th><th>Avion</th><th>État</th></tr></thead><tbody id="tTraffic"></tbody></table></div>
         <div class="traffic-pages" aria-label="Pagination du trafic"><button type="button" class="btn ghost" id="trafficPrev">Précédent</button><span id="trafficPageInfo" aria-live="polite">Page 1</span><button type="button" class="btn ghost" id="trafficNext">Suivant</button></div>
         <p class="foot" id="tFoot"></p>
