@@ -6,7 +6,7 @@ const TELEPHONY = {
   LAT: 'Tricolore', AFR: 'Air France', HOP: 'Air Hop', TVF: 'France Soleil', TRA: 'Transavia', EZY: 'Easy', EJU: 'Alpine', EZS: 'Topswiss',
   RYR: 'Ryanair', VLG: 'Vueling', IBE: 'Iberia', BAW: 'Speedbird', SHT: 'Shuttle', VIR: 'Virgin', DLH: 'Lufthansa', EWG: 'Eurowings',
   SWR: 'Swiss', AUA: 'Austrian', BEL: 'Beeline', KLM: 'KLM', SAS: 'Scandinavian', FIN: 'Finnair', TAP: 'Air Portugal', ITY: 'Itarrow',
-  LOT: 'Lot', TOM: 'Tomson', CFG: 'Condor', WZZ: 'Wizz Air', NAX: 'Nor Shuttle', NOZ: 'Nordic', AEE: 'Aegean', THY: 'Turkish', PGT: 'Sunturk',
+  LOT: 'Lot', TOM: 'Tomson', CFG: 'Condor', WZZ: 'Wizz Air', NAX: 'Nor Shuttle', NOZ: 'Nordic', AEA: 'Europa', AEE: 'Aegean', THY: 'Turkish', PGT: 'Sunturk',
   UAE: 'Emirates', QTR: 'Qatari', ETD: 'Etihad', RAM: 'Royal Air Maroc', DAH: 'Air Algérie', TAR: 'Tunair', AAL: 'American', DAL: 'Delta',
   UAL: 'United', ACA: 'Air Canada', TSC: 'Air Transat', FDX: 'FedEx', UPS: 'UPS', DHK: 'World Express', CLX: 'Cargolux', FWI: 'French West',
   CRL: 'Corsair', FBU: 'French Bee', VOE: 'Volotea', CCM: 'Corse', EXS: 'Channex'
@@ -30,7 +30,7 @@ function callsign(cs, lang) {
   const m = /^([A-Z]{3})(\d{1,4})([A-Z]{0,2})$/.exec(String(cs || '').toUpperCase());
   if (!m) return { text: cs, say: String(cs || '').split('').join(' ') };
   const name = TELEPHONY[m[1]] || m[1].split('').join(' ');
-  const say = `${name} ${flightNumber(m[2], lang)}${m[3] ? ' ' + m[3].split('').join(' ') : ''}`;
+  const say = `${name} ${flightNumber(m[2], lang)}${m[3] ? ' ' + m[3].split('').map(letter=>ICAO_ALPHABET[letter]).join(' ') : ''}`;
   return { text: `${name} ${m[2]}${m[3]}`, say };
 }
 

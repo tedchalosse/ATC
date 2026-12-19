@@ -41,6 +41,19 @@ const PP = require('../src/phrases');
 assert.deepEqual(PP.callsign('NOZ1793','fr'),{text:'Nordic 1793',say:'Nordic 17 93'});
 assert.deepEqual(PP.callsign('NOZ1793','en'),{text:'Nordic 1793',say:'Nordic one seven nine three'});
 assert.equal(PP.callsign('NAX1793','fr').text,'Nor Shuttle 1793');
+assert.deepEqual(PP.callsign('AEA83CT','fr'),{text:'Europa 83CT',say:'Europa 83 Charlie Tango'});
+assert.deepEqual(PP.callsign('AEA83CT','en'),{text:'Europa 83CT',say:'Europa eight three Charlie Tango'});
+assert.equal(PP.callsign('AEE83CT','fr').say,'Aegean 83 Charlie Tango');
+{
+  const c=setup('center',{callsign:'AEA83CT',alt:34500,source:'adsb',gs:450});
+  c.settings.lang='fr';
+  c.centerCur='Bordeaux Contrôle';
+  const radio=speak(c);
+  assert.deepEqual(radio.map(m=>m.kind),['ai','atc-ai']);
+  assert.equal(radio[0].from,'AEA83CT');
+  assert.equal(radio[1].to,'AEA83CT');
+  for(const m of radio) assert.match(m.say,/Europa 83 Charlie Tango/);
+}
 for(const lang of ['fr','en']) {
   const noz=setup('center',{callsign:'NOZ1793',alt:34500,source:'adsb',gs:450});
   noz.settings.lang=lang;
