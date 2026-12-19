@@ -500,7 +500,8 @@ class Controller extends EventEmitter {
     const vertical = !initialClimb && verticals.length===1 ? verticals[0] : null;
     const runways = vertical ? elements.filter(x=>x.kind==='runway' && required.includes(x.runway)).map(x=>x.runway) : [];
     const headings = vertical ? pilot.headings(pilot.norm(msg.text)).filter(h=>required.some(r=>/^\d+$/.test(r) && Number(r)===h)) : [];
-    this.expect = required ? { required, msg, then, station:st, initialClimb, vertical, runways, headings } : null;
+    this.expect = required ? { required, msg, then, station:st, initialClimb, vertical, runways, headings,
+      ...(meta?.purpose==='taxi-clearance' ? {taxiReadback: true} : {}) } : null;
     return this.tx('atc', st, msg, meta);
   }
   respond(fn) { this.later(this.delay, fn); }
@@ -526,7 +527,8 @@ class Controller extends EventEmitter {
   pilotSays(text, intentHint, byVoice, byCopilot) {
     if (!this.plan) return { ok: false, error: 'Chargez d’abord votre plan SimBrief.' };
     const st = this.current(this.lastUser);
-    this.tx('me', st, { text, say: this.spoken(text, st.lang) }, { byVoice: !!byVoice, byCopilot: !!byCopilot });
+    const taxiVoice = (!intentHint || intentHint==='readback') && this.taxiReadbackVoice(text,st);
+    this.tx('me', st, { text, say: taxiVoice || this.spoken(text, st.lang) }, { byVoice: !!byVoice, byCopilot: !!byCopilot });
     this.lastUserTx = this.now();
     const heard = ATIS.letterIn(text);
     if (heard) this.atisAck[this.phaseIs('gate', 'cleared', 'push', 'taxi', 'holding', 'takeoff', 'departure', 'climb') ? 'dep' : 'arr'] = heard;
@@ -534,6 +536,21 @@ class Controller extends EventEmitter {
     if (intentHint) p.intent = intentHint;
     this.handle(p);
     return { ok: true, intent: p.intent };
+  }
+
+  // Un collationnement de roulage garde les noms OACI déjà préparés par le Sol,
+  // sans réinterpréter un indicatif, une piste ou tout autre texte.
+  taxiReadbackVoice(text, station) {
+    const e=this.expect;
+    if (!e?.taxiReadback || e.station.name!==station.name || e.station.freq!==station.freq ||
+        e.station.role!==station.role || e.station.lang!==station.lang) return null;
+    const compact = value => String(value).trim().replace(/\s+/g,' ').toLowerCase();
+    if (compact(text)!==compact(this.readbackText())) return null;
+    const cs=P.callsign(this.plan.callsign,station.lang).say;
+    const prefix=cs+', ';
+    if (!e.msg.say.startsWith(prefix)) return null;
+    const spoken=P.pilotReadback(e.msg.say.slice(prefix.length),station.lang);
+    return spoken.charAt(0).toUpperCase()+spoken.slice(1).replace(/[.]$/,'')+', '+cs;
   }
 
   // ce que la voix du pilote prononce : indicatif, pistes, niveaux, transpondeur comme à la radio
@@ -961,7 +978,7 @@ class Controller extends EventEmitter {
     }
     if (rwy) this.sendMap('taxi to holding point runway ' + rwy, this.taxiRoute?.via);
     return this.say('ground', 'dep', [fr ? 'roulez point d’arrêt piste' : 'taxi to holding point runway', P.runway(rwy, lang), via ? ',' : '', via,
-      t ? (fr ? `, attention ${P.callsign(t.callsign, lang).text} qui roule à proximité` : `, caution ${P.callsign(t.callsign, lang).text} taxiing nearby`) : ''], [rwy]);
+      t ? (fr ? `, attention ${P.callsign(t.callsign, lang).text} qui roule à proximité` : `, caution ${P.callsign(t.callsign, lang).text} taxiing nearby`) : ''], [rwy], null, {purpose:'taxi-clearance'});
   }
 
   runwayContacts(aptKey, now = null) {
@@ -1148,7 +1165,7 @@ class Controller extends EventEmitter {
         this.emit('stand', { icao: this.arr && this.arr.icao, stand: r.stand }); // pour préparer le poste dans GSX
         const via = viaPhrase(r.via, lang);
         const finish = r.standLinked ? '' : (fr ? ', dernier raccord non vérifié, suivez le marquage près du poste' : ', final connection unverified, follow the stand markings');
-        return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, finish, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand]);
+        return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, finish, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand], null, {purpose:'taxi-clearance'});
       }
       this.taxiRoute = null; this.mapInstruction = null; delete this.flags.parkedSince;
       return this.say('ground', 'arr', [fr ? `roulez vers votre poste de stationnement${city ? ', bienvenue à ' + city : ''}, itinéraire non confirmé par la scène` : `taxi to your stand${city ? ', welcome to ' + city : ''}, scenery route not confirmed`]);
