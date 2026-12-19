@@ -1,0 +1,74 @@
+name: Publier ATC pistes trafic réel ou SimBrief Test.48
+on:
+  push:
+    branches: ['publication-pistes-strictes-0.1.0-test.49']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publication-pistes-strictes-0.1.0-test.49'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Récupérer la préversion Windows validée
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'f2cf15a4da72023fd5b16bd707f918753c3b6abc'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/publish-atc-test49.yml'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.49'
+          gh api repos/tedchalosse/ATC/actions/runs/50475026754 | jq -e '.conclusion=="success" and .head_sha=="f2cf15a4da72023fd5b16bd707f918753c3b6abc"'
+          gh api repos/tedchalosse/ATC/actions/artifacts/17304935670 | jq -e '.expired==false and .name=="ATC-Pistes-Strictes-0.1.0-test.49" and .workflow_run.id==50475026754'
+          curl --retry 3 --fail --location --silent --show-error -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/tedchalosse/ATC/actions/artifacts/17304935670/zip" -o atc-windows.zip
+          echo 'e3520513811ad15ac06f83de6faef3532c965d4207edabeb193e53c4fb436480  atc-windows.zip' | sha256sum --check
+          unzip -Z -1 atc-windows.zip > entries.txt
+          mkdir dist
+          for name in ATC-Setup-0.1.0-test.49.exe ATC-Setup-0.1.0-test.49.exe.blockmap; do
+            test "$(grep -Fxc "$name" entries.txt)" -eq 1
+            unzip -p atc-windows.zip "$name" > "dist/$name"
+          done
+          manifest=latest.yml
+          if grep -Fxq test.yml entries.txt; then manifest=test.yml; fi
+          test "$(grep -Fxc "$manifest" entries.txt)" -eq 1
+          unzip -p atc-windows.zip "$manifest" > dist/test.yml
+      - name: Vérifier installateur, blockmap et manifeste Test
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='ATC-Setup-0.1.0-test.49.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.1.0-test.49','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(manifest.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          NODE
+      - name: Publier uniquement en Test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V=0.1.0-test.49
+          if gh release view "v$V" >/dev/null 2>&1; then echo "La release existe déjà"; exit 0; fi
+          cat > notes.md <<'NOTES'
+          - Départ et arrivée en Auto : trafic réel suffisamment fiable lorsque l’option ADS-B est activée, sinon piste SimBrief utilisable.
+          - Aucun choix automatique à partir du vent ; il reste affiché pour le choix manuel, qui est prioritaire.
+          - Si aucune piste n’est confirmée, l’ATC n’en invente pas. Les pistes déjà annoncées ne basculent pas à cause du vent.
+          - Tests et installateur Windows vérifiés ; essai en vol MSFS restant. Canal Stable inchangé.
+          NOTES
+          gh release create "v$V" --draft --prerelease --latest=false --target 'f2cf15a4da72023fd5b16bd707f918753c3b6abc' --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --draft=false --prerelease --latest=false
+          gh release view "v$V" --json isDraft,isPrerelease,assets | jq -e '.isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==["ATC-Setup-0.1.0-test.49.exe","ATC-Setup-0.1.0-test.49.exe.blockmap","test.yml"]'
