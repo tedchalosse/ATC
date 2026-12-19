@@ -166,7 +166,7 @@ class CruiseTraffic {
   }
   rows(now=Date.now()) {
     return this.aircraft(now).map(o=>({id:'live-'+o.callsign,callsign:o.callsign,type:o.type,
-      source:'adsb',kind:'ai',lat:false, status:'ADS-B simulé · '+(pressureAlt(o.pressureAlt)!==null && o.pressureAlt>=18000 ? 'FL'+Math.round(o.pressureAlt/100) : Math.round(o.alt)+' ft géom.')}));
+      source:'adsb',kind:'ai',lat:false, status:'Issu d’ADS-B · '+(pressureAlt(o.pressureAlt)!==null && o.pressureAlt>=18000 ? 'FL'+Math.round(o.pressureAlt/100) : Math.round(o.alt)+' ft géom.')}));
   }
   async remove(u, why, now=Date.now(), diagnosticStatus='removed') {
     try {

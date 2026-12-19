@@ -1,0 +1,49 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { observedTraffic } = require('../src/observed-traffic');
+const contacts = [
+  {callsign:'ZQA1001',source:'airport-sim'},
+  {callsign:'AFR001',source:'schedule'},
+  {callsign:'LAT001',source:'programme'},
+  {callsign:'UNK001'},
+  {callsign:'AFR002',source:'adsb'},
+  {callsign:'EZY555',source:'adsb-terminal'}
+];
+assert.deepEqual(observedTraffic(true,contacts,undefined),contacts.slice(-2));
+assert.deepEqual(observedTraffic(false,contacts),[]);
+const root = path.join(__dirname,'..');
+const main = fs.readFileSync(path.join(root,'src/main.js'),'utf8');
+assert.doesNotMatch(main,/require\('\.\/(?:engine|airport-traffic|company)'\)|engine\.tick|setFlights\(/);
+const loop = main.slice(main.indexOf('async function trafficLoop()'),main.indexOf('async function refreshLiveRunways()'));
+const settings = {traffic:true, airportTraffic:true, others:true, liveCruiseTraffic:true, liveTerminalTraffic:true, liveTerminalNative:true, density:100, radiusNm:100, maxAi:20};
+const seen = {};
+const flight = {callsign:'LAT123'};
+const airport = {icao:'LFPG'};
+const end = {name:'27R'};
+const ctx = {
+  ticking:false, quitting:false, settings, sim:{user:{onGround:false},connected:true}, ctl:{plan:flight,arr:airport,arrRwy:end},
+  airports:{LFPG:airport}, geo:{nm:()=>3}, initialSchedules:[contacts[1]], importedSchedules:[contacts[2]],
+  mergeFlights:(a,b)=>a.concat(b), observedTraffic, canUseCruiseRadio:()=>false,
+  cruise:{async tick(x){seen.cruise=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>contacts},
+  terminal:{async tick(x){seen.terminal=x;},count:()=>0,claimed:()=>new Set()},
+  log(e){throw Error(e);}
+};
+async function run(){
+  await vm.runInNewContext(loop+'; trafficLoop()',ctx);
+  assert.equal(seen.cruise.enabled,true);
+  assert.equal(seen.terminal.enabled,true);
+  assert.equal(seen.cruise.scheduled,0);
+  assert.equal(seen.terminal.scheduled,0);
+  assert.deepEqual(seen.terminal.contacts,contacts.slice(-2),'only observed positions may inform separation');
+  assert.equal(seen.terminal.scheduledFlights.length,2,'schedules are passed as origin metadata only');
+  settings.traffic=false;
+  await vm.runInNewContext(loop+'; trafficLoop()',ctx);
+  assert.equal(seen.cruise.enabled,false);
+  assert.equal(seen.terminal.enabled,false);
+  assert.equal(seen.terminal.contacts.length,0);
+  console.log('Trafic ADS-B uniquement : circuit principal sans injection fictive, même avec anciens réglages.');
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});
