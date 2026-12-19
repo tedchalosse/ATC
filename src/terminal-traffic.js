@@ -3,6 +3,7 @@
 const geo=require('./geo');
 const { Diagnostics, positionState } = require('./traffic-diagnostics');
 const RW=require('./runways');
+const {supportsNativeRunway}=require('./native-arrival-runway');
 const {separated}=require('./cruise-traffic');
 const SUPPORTED_AIRPORTS = new Set(['LFPG', 'LFBO']);
 const supportsTerminalTraffic = airport => SUPPORTED_AIRPORTS.has(airport?.icao);
@@ -33,9 +34,9 @@ function near(user,p){
   return geo.nm(user,p)<(user.onGround?5:6)||(!user.onGround&&!separated(user,p,4));
 }
 // Uniquement l'origine univoque sur les horaires du simulateur, jamais affichée comme donnée ADS-B.
-// Si le vol est déjà physiquement injecté par le trafic programmé, blocked le rejette avant ce choix.
+// Un horaire ne crée jamais un avion : ce code exige un contact ADS-B déjà sélectionné.
 function scheduledOrigin(c, airport, end, scheduled, airports, now) {
-  if(c.to!=='LFPG'||airport?.icao!=='LFPG'||end?.name!=='27R'||!airport.ilsRunways?.includes(end.name)||
+  if(c.to!==airport?.icao||!supportsNativeRunway(airport,end)||
      !finite(c.n,17,25)||!finite(c.alt,4500,8900))return null;
   const origins=new Set(scheduled.filter(f=>f.callsign===c.callsign&&f.to===airport.icao&&
     f.from!==f.to&&finite(f.arr,now-30*60000,now+55*60000)).map(f=>f.from));
@@ -84,6 +85,7 @@ class TerminalTraffic {
     const freshState=fresh?.value;
     if(fresh?.runway && fresh.runway!==u.end.name){u.bad='MSFS a assigné une autre piste';return;}
     const n=distance(u.end,a), g=RW.project(u.end,a);
+    const label='Approche ATS '+u.c.to+' : '+u.c.callsign+' ', runway=u.end.name;
     if(!u.start){
       if(a.onGround||geo.nm(a,u.c)>3.5||Math.abs(a.alt-u.c.alt)>2200||!aligned(u.end,a,1100,35)){u.bad='position initiale non confirmée';return;}
       u.start=true;
@@ -100,11 +102,11 @@ class TerminalTraffic {
       }
       if(!u.committed && n<=RELEASE_NM) {
         if(u.approachSamples>=2&&u.lastApproach&&a.at-u.lastApproach.at<=2500) {
-          u.committed=true;this.log('Approche ATS CDG : '+u.c.callsign+' finale 27R confirmée dans MSFS');
+          u.committed=true;this.log(label+'finale '+runway+' confirmée dans MSFS');
         }else u.bad='piste ou phase ATS non confirmée avant finale';
       }
       if(u.committed && (n< -0.5||n>RELEASE_NM+1||Math.abs(g.cross)>620))
-        u.bad='sortie de la trajectoire finale 27R';
+        u.bad='sortie de la trajectoire finale '+runway;
       return;
     }
     // Seule la transition observée en vol → au sol sur la bande prouve un toucher.
@@ -112,11 +114,11 @@ class TerminalTraffic {
       if(u.committed&&u.lastAirAt&&a.at-u.lastAirAt<=LIVE_MS&&
          g.along>=0&&g.along<=u.end.lengthM&&Math.abs(g.cross)<u.end.widthM/2+8&&
          (freshState==='landing'||freshState==='rollout')&&a.gs>=40){
-        u.touched=true;this.log('Approche ATS CDG : '+u.c.callsign+' toucher 27R confirmé dans MSFS');
-      }else u.bad='toucher 27R non confirmé';
+        u.touched=true;this.log(label+'toucher '+runway+' confirmé dans MSFS');
+      }else u.bad='toucher '+runway+' non confirmé';
     }else if(!u.vacated&&freshState==='taxi in'&&a.gs<=40&&!RW.onRunway(u.end,a)&&Math.abs(g.cross)>=u.end.widthM/2+45){
       if(u.vacateAt&&a.at-u.vacateAt<=LIVE_MS){
-        u.vacated=true;this.log('Approche ATS CDG : '+u.c.callsign+' piste 27R dégagée, roulage confirmé dans MSFS');
+        u.vacated=true;this.log(label+'piste '+runway+' dégagée, roulage confirmé dans MSFS');
       }
       u.vacateAt=a.at;
     }else if(!u.vacated)u.vacateAt=null;
@@ -132,15 +134,15 @@ class TerminalTraffic {
     const outer=a&&!a.onGround&&distance(u.end,a)>RELEASE_NM&&aligned(u.end,a,800,24);
     const inner=a&&u.native&&u.committed&&(a.onGround?u.touched:true);
     return u.ready&&!u.bad&&(outer||inner) ? [{...a,objectId:u.id,callsign:u.c.callsign,type:u.c.type,to:u.c.to,source:'adsb-terminal',
-      isLat:false,seenAt:a.at,nativeStage:u.vacated?'vacated':u.touched?'rollout':u.committed?'final':u.native?'native':'outer'}]:[];
+      isLat:false,seenAt:a.at,nativeRunway:u.native?u.end.name:null,nativeStrip:u.native?u.end.pair:null,nativeStage:u.vacated?'vacated':u.touched?'rollout':u.committed?'final':u.native?'native':'outer'}]:[];
   });}
   rows(now=Date.now()){return this.aircraft(now).map(a=>({id:'terminal-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,lat:false,source:'adsb-terminal',kind:'ai',
-    status:({vacated:'Dégagement 27R confirmé',rollout:'Toucher 27R confirmé',final:'Finale 27R confirmée',native:'Approche ATS expérimentale'})[a.nativeStage]||
+    status:({vacated:'Dégagement '+a.nativeRunway+' confirmé',rollout:'Toucher '+a.nativeRunway+' confirmé',final:'Finale '+a.nativeRunway+' confirmée',native:'Approche ATS expérimentale'})[a.nativeStage]||
       'ADS-B injecté · '+Math.round(a.alt)+' ft géom.'}));}
   async remove(u, why, at=this.clock(), record=true){
     try{await this.sim.remove(u.id);if(this.units.get(u.c.callsign)===u)this.units.delete(u.c.callsign);
       if(record)this.diagnose(u.c,'removed',why || 'Suivi terminé',at);
-      if(why&&u.native)this.log('Approche ATS CDG : '+u.c.callsign+' retiré ('+why+')');
+      if(why&&u.native)this.log('Approche ATS '+u.c.to+' : '+u.c.callsign+' retiré ('+why+')');
     }catch(e){this.log('Approche ADS-B : retrait non confirmé ('+e.message+')');}
   }
   async clear(){this.epoch++;this.status='off';this.observed=0;for(const u of this.units.values())await this.remove(u);this.diagnosticDetected=[];}
@@ -193,6 +195,8 @@ class TerminalTraffic {
           scheduledOrigin(c,airport,end,scheduledFlights,airportDb,own.simTime):null;
         const p=origin?this.nativePlan(c,origin,airport,end):null;
         const native=!!p;
+        if(nativeEnabled && supportsNativeRunway(airport,end) && !native && ![...this.units.values()].some(u=>u.native))
+          this.log('Approche ADS-B : '+c.callsign+' extérieur uniquement ('+(origin?'plan MSFS indisponible':'origine non confirmée dans les horaires')+')');
         id=native?await this.sim.createTerminalNative(model.title,c.callsign,Number(c.callsign.match(/[0-9]+/)?.[0])||0,p.path,p.fraction)
           :await this.sim.createGuidedTerminal(model.title,c);
         const unit={id,c,end,key,created:t,ready:false,native,elev:airport.alt};
@@ -202,7 +206,7 @@ class TerminalTraffic {
         if(epoch!==this.epoch||!isCurrent()||(native&&!nativeAllowed())){await this.remove(unit);return;}
         unit.ready=true;
         this.diagnosticLog.forget(c.callsign);
-        this.log((native?'Approche ATS CDG : ':'Approche ADS-B : ')+c.callsign+' créé, télémétrie en attente');
+        this.log((native?'Approche ATS '+airport.icao+' : ':'Approche ADS-B : ')+c.callsign+' créé, télémétrie en attente');
         break; // une seule introduction par lecture pour conserver une marge
       }catch(e){
         const u=this.units.get(c.callsign);

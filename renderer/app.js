@@ -510,6 +510,7 @@ function fillForm(st) {
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
   $('sLiveTerminalNative').checked=st.liveTerminalNative === true;
+  $('sLiveToulouseNative').checked=st.liveToulouseNative === true;
   $('sLiveTerminalTraffic').checked=st.liveTerminalTraffic === true;
   $('sLiveCruiseTraffic').checked = st.liveCruiseTraffic === true;
   $('sTraffic').checked = st.traffic; $('sRadius').value = st.radiusNm; $('sMax').value = st.maxAi; $('sDensity').value = st.density;
@@ -520,7 +521,7 @@ $('save').addEventListener('click', async () => {
     gsxPushback: $('sGsxPushback').checked, followRealRunways: $('sRealRunways').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
-    liveTerminalNative: $('sLiveTerminalNative').checked, liveTerminalTraffic: $('sLiveTerminalTraffic').checked, liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value
+    liveTerminalNative: $('sLiveTerminalNative').checked, liveToulouseNative: $('sLiveToulouseNative').checked, liveTerminalTraffic: $('sLiveTerminalTraffic').checked, liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value
   });
   formLoaded = false; render(s);
   $('saved').textContent = 'Réglages enregistrés.'; setTimeout(() => { $('saved').textContent = ''; }, 3000);

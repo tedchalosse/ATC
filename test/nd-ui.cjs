@@ -123,11 +123,14 @@ app.whenReady().then(async () => {
     document.querySelectorAll('.settings-tab')[2].click();
     if (e('sAirportTraffic') || e('sOthers') || e('sBooked')) return false;
     if (e('sLiveCruiseTraffic').checked || !e('sLiveCruiseTraffic').checkVisibility()) return false;
+    if (e('sLiveToulouseNative').checked || !e('sLiveToulouseNative').checkVisibility()) return false;
     e('sLiveCruiseTraffic').click();
+    e('sLiveToulouseNative').click();
     e('save').click();
     await new Promise(resolve=>requestAnimationFrame(resolve));
+    const toulouse=e('sLiveToulouseNative').checked && !e('sLiveTerminalNative').checked;
     document.querySelector('[data-tab="trafic"]').click();
-    const active=e('scheduleSummary').textContent.includes('Trafic ADS-B uniquement') &&
+    const active=toulouse && e('scheduleSummary').textContent.includes('Trafic ADS-B uniquement') &&
       e('tTraffic').textContent.includes('CCA161') && e('tTraffic').textContent.includes('Observation ADS-B') &&
       !e('tTraffic').textContent.includes('ZQA');
     window.api.testConnection(true);

@@ -116,10 +116,11 @@ function write(dir, name, dep, arr, runways) {
 // Les deux points User encadrent la position fraîche observée, sur le même segment.
 // 1.5 = milieu des points d'index 1 et 2, pas un pourcentage du trajet.
 // https://docs.flightsimulator.com/msfs2024/flighting/programming-apis/simconnect/api-reference/ai-object/simconnect_aicreateenrouteatcaircraft_ex1/
+const { supportsNativeRunway } = require('./native-arrival-runway');
 function buildTerminal(dep, arr, end, c) {
   const pos=p=>Number.isFinite(p?.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p?.lon)&&Math.abs(p.lon)<=180;
   if (!pos(dep)||!pos(arr)||!pos(end?.threshold)||!pos(c)||!/^[A-Z]{4}$/.test(dep.icao)||dep.icao===arr.icao||
-      arr.icao!=='LFPG'||end.name!=='27R'||!arr.ilsRunways?.includes(end.name)||
+      !supportsNativeRunway(arr,end)||
       !(c.n>=17&&c.n<=25)||!(c.alt>=4500&&c.alt<=8900)||!Number.isFinite(end.hdg))return null;
   const wps=[geo.dest(c,(end.hdg+180)%360,2),geo.dest(c,end.hdg,2)];
   return {...build(dep,arr,{arr:end.name},{alt:Math.round(c.alt),wps}),fraction:1.5};

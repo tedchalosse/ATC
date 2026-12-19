@@ -972,9 +972,23 @@ class Controller extends EventEmitter {
       .map(a => ({...a, agl:Number.isFinite(a.alt) ? a.alt - elev : null}));
   }
 
+  runwayTraffic(e, aptKey, list, finalNm) {
+    const st=RW.traffic(e,list,{finalNm});
+    // Un avion natif juste hors de la bande reste bloquant jusqu’au dégagement
+    // confirmé. Aucun effet sur une piste parallèle ou un autre aéroport.
+    const apt=this.aptFor(aptKey)?.icao;
+    for(const a of list) {
+      if(a.source!=='adsb-terminal'||a.to!==apt||!e.pair||a.nativeStrip!==e.pair||a.nativeStage!=='rollout'||st.on.includes(a)) continue;
+      if(st.on.some(o=>o.objectId!=null&&o.objectId===a.objectId))continue;
+      st.on.push(a);
+    }
+    st.free=!st.on.length;
+    return st;
+  }
+
   runwayStatus(e, aptKey, finalNm) {
     if (!e) return { free: true, on: [], final: [] };
-    return RW.traffic(e, this.runwayContacts(aptKey), { finalNm: finalNm || 4 });
+    return this.runwayTraffic(e,aptKey,this.runwayContacts(aptKey),finalNm || 4);
   }
 
   departureTraffic(e) {
@@ -983,7 +997,7 @@ class Controller extends EventEmitter {
     if (runway !== watch.runway) { watch.runway = runway; watch.blocked.clear(); watch.lost.clear(); }
     if (!e) return { free: true, on: [], final: [], uncertain: [], lost: false };
     const list = this.runwayContacts('dep', now);
-    const st = RW.traffic(e, list, { finalNm: 4 });
+    const st = this.runwayTraffic(e,'dep',list,4);
     const keyOf = a => a.objectId != null ? 'obj:' + a.objectId : a.callsign ? 'cs:' + a.callsign : null;
     const keys = new Set(list.map(keyOf).filter(Boolean));
     for (const key of keys) watch.lost.delete(key);
