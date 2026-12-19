@@ -6,9 +6,9 @@ const photo = process.argv.find(arg=>arg.startsWith('--lat-test-photo='))?.split
 const state = connected => ({
   sim: {connected, user: connected ? {lat:44.82, lon:-0.72, hdg:90, magHdg:89, alt:3200, ialt:3200, simTime:Date.now()} : null},
   airports:{dep:{icao:'LFBD',lat:44.82,lon:-0.72,runways:[]}},
-  settings: {ptt:{kind:'key',code:'Space'}, radioEffect:false},
-  aircraft: [{lat:44.82,lon:-0.55,alt:3800,callsign:'LAT123',isLat:true}],
-  traffic:{flights:[],schedule:{eligible:0,base:0,imported:0},counts:{lat:1,others:0},fsltl:{found:false}},
+  settings: {traffic:true,ptt:{kind:'key',code:'Space'}, radioEffect:false},
+  aircraft: [{lat:44.82,lon:-0.55,alt:3800,callsign:'AFR123',source:'adsb'}],
+  traffic:{enabled:true,flights:[],fsltl:{found:false}},
   atc:{station:{freq:119.275,name:'Aquitaine Approche'}}, voice:{ready:false}, log:[]
 });
 contextBridge.exposeInMainWorld('api',{
@@ -42,8 +42,8 @@ contextBridge.exposeInMainWorld('api',{
   save:async settings=>{
     const s=state(true);
     Object.assign(s.settings,settings);
-    s.traffic.airport={enabled:settings.airportTraffic,icao:'LFPG',confirmed:settings.airportTraffic ? 1 : 0};
-    if (settings.airportTraffic) s.traffic.flights=[{callsign:'ZQA1001',source:'airport-sim',airportRole:'stand',from:'LFPG',to:'LFPG',status:'Au parking',kind:'ai'}];
+    s.traffic.cruise={enabled:settings.liveCruiseTraffic,confirmed:settings.liveCruiseTraffic ? 1 : 0,status:'ok'};
+    if (settings.liveCruiseTraffic) s.traffic.flights=[{callsign:'CCA161',source:'adsb',status:'Issu d’ADS-B',kind:'ai'}];
     return s;
   },
   testTrafficDiagnostic:connected=>{
@@ -51,7 +51,7 @@ contextBridge.exposeInMainWorld('api',{
     s.traffic.diagnostics={enabled:true,connected,models:false,nearestNm:17.5,totals:{confirmed:1,problem:1,pending:1},rows:[
       {callsign:'CCA161',source:'adsb-cruise',status:'confirmed',reason:'Position SimConnect',at,distanceNm:17.5,targetFl:320,verticalReason:'Descente observée'},
       {callsign:'AFR126',source:'adsb-terminal',status:'missing_model',reason:'FSLTL <img src=x>',at,distanceNm:null},
-      {callsign:'LAT128',source:'programme',status:'awaiting_telemetry',reason:'Première position attendue',at,distanceNm:null}]};
+      {callsign:'EJU128',source:'adsb-cruise',status:'awaiting_telemetry',reason:'Première position attendue',at,distanceNm:null}]};
     stateListener(s);
   },
   testTrafficRelative:(stateName='initial')=>{
@@ -62,7 +62,7 @@ contextBridge.exposeInMainWorld('api',{
       callsign:'EJU61RU',source:'adsb',seenAt:stateName==='stale'?now-13000:now};
     s.aircraft=stateName==='gone'?[]:[a];
     s.traffic.flights=[{callsign:'EJU61RU',source:'adsb',kind:'ai',status:'Vol suivi'},
-      {callsign:'LAT996',from:'LFPG',to:'RJTT',dep:now,arr:now+3600000,kind:'wait',status:'Prévu'}];
+      {callsign:'AFR996',source:'adsb',kind:'ai',status:'Position non confirmée'}];
     stateListener(s);
   },
   testPhase:(phase,gs,onGround=true)=>{

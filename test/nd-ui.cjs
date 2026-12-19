@@ -117,21 +117,23 @@ app.whenReady().then(async () => {
     return active && simbrief && inactive;
   })()`);
   assert.ok(runwayInfo,'Radio distingue la piste estimée d’une piste non confirmée');
-  const airportTraffic=await win.webContents.executeJavaScript(`(async () => {
+  const onlyObserved=await win.webContents.executeJavaScript(`(async () => {
     const e=id=>document.getElementById(id);
     document.querySelector('[data-tab="reglages"]').click();
     document.querySelectorAll('.settings-tab')[2].click();
-    if (e('sAirportTraffic').checked || !e('sAirportTraffic').checkVisibility()) return false;
-    e('sAirportTraffic').click();
+    if (e('sAirportTraffic') || e('sOthers') || e('sBooked')) return false;
+    if (e('sLiveCruiseTraffic').checked || !e('sLiveCruiseTraffic').checkVisibility()) return false;
+    e('sLiveCruiseTraffic').click();
     e('save').click();
     await new Promise(resolve=>requestAnimationFrame(resolve));
     document.querySelector('[data-tab="trafic"]').click();
-    const active=e('scheduleSummary').textContent.includes('LFPG : 1 renfort(s) simulé(s)') &&
-      e('tTraffic').textContent.includes('LFPG · Simulé');
+    const active=e('scheduleSummary').textContent.includes('Trafic ADS-B uniquement') &&
+      e('tTraffic').textContent.includes('CCA161') && e('tTraffic').textContent.includes('Observation ADS-B') &&
+      !e('tTraffic').textContent.includes('ZQA');
     window.api.testConnection(true);
     return active;
   })()`);
-  assert.ok(airportTraffic,'Réglages et liste de trafic distinguent l’IA aéroport des horaires et de l’ADS-B');
+  assert.ok(onlyObserved,'Seuls les modes ADS-B et les vols observés figurent dans les réglages et la liste');
   await win.webContents.executeJavaScript("document.querySelector('[data-tab=radio]').click()");
   // Nouveau cahier des charges : les trois pages utilisent le même fond et
   // aucun document ne défile, même lorsque la fenêtre devient plus compacte.
@@ -241,9 +243,9 @@ app.whenReady().then(async () => {
   })()`);
   assert.equal(diag.open,true);
   assert.match(diag.all,/CCA161.*FL320.*Descente observée/);
-  assert.match(diag.all,/LAT128.*position en attente/);
+  assert.match(diag.all,/EJU128.*position en attente/);
   assert.match(diag.issues,/AFR126.*Modèle absent/);
-  assert.doesNotMatch(diag.issues,/CCA161|LAT128/);
+  assert.doesNotMatch(diag.issues,/CCA161|EJU128/);
   assert.match(diag.summary,/17,5 NM.*FSLTL non détectés/);
   assert.match(diag.disconnected,/MSFS non connecté/);
   assert.equal(diag.escaped,true);
