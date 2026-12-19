@@ -5,6 +5,15 @@ const geo = require('./geo');
 const { pressureAlt } = require('./traffic-level');
 const LIVE_MS = 8500, ACQUIRE_MS = 30000, GUIDE_MS = 110000, KEEP_MS = 7 * 60000;
 const MAX_AI = 4;
+const SAMPLE_GAP_MS = 12000, STABLE_MS = 8000, DIAG_MS = 15*60000;
+const TARGET_BAND = 140, SAMPLE_DELTA = 35, TOTAL_DELTA = 150;
+const VERTICAL_REASON = {
+  awaiting:'commande envoyée, mouvement non vérifié', moving:'tendance vers la cible vérifiée',
+  stabilized:'altitude stabilisée à la cible', timeout:'délai dépassé sans stabilisation',
+  wrong_direction:'mouvement confirmé à l’opposé de la cible', wrong_target:'stabilisation hors de la cible',
+  lost:'télémétrie perdue avant confirmation', refused:'commande verticale refusée'
+};
+const TERMINAL_VERTICAL = new Set(['stabilized','timeout','wrong_direction','wrong_target','lost','refused']);
 const finite = (n,low,high) => Number.isFinite(n) && n >= low && n <= high;
 const shortest = (a,b) => Math.abs(((a-b+540)%360)-180);
 
@@ -47,16 +56,17 @@ function route(contact, altitude) {
 }
 
 class CruiseTraffic {
-  constructor({sim,source,model,log=()=>{},announce=()=>{}}) {
-    Object.assign(this,{sim,source,model,log,announce});
+  constructor({sim,source,model,log=()=>{},announce=()=>{},readback=()=>{}}) {
+    Object.assign(this,{sim,source,model,log,announce,readback});
     this.units=new Map();
+    this.diagnosticRows=new Map();
     this.tried=new Map();
     this.status='off';
     this.next=0;
     this.epoch=0;
   }
   reset() {
-    this.epoch++; this.units.clear(); this.tried.clear();
+    this.epoch++; this.units.clear(); this.tried.clear(); this.diagnosticRows.clear();
     this.next=0; this.status='off';
   }
   count() { return this.units.size; }
@@ -66,20 +76,104 @@ class CruiseTraffic {
     return o && finite(o.lat,-90,90) && finite(o.lon,-180,180) && finite(o.alt,14000,50000) &&
       finite(o.gs,120,800) && !o.onGround && finite(o.at,now-LIVE_MS,now+1000) ? o : null;
   }
+  remember(c,status,reason,at,v) {
+    this.diagnosticRows.delete(c.callsign);
+    for(const [key,row] of this.diagnosticRows) if(at-row.at>DIAG_MS)this.diagnosticRows.delete(key);
+    this.diagnosticRows.set(c.callsign,{c,at,status,reason,v});
+    while(this.diagnosticRows.size>100)this.diagnosticRows.delete(this.diagnosticRows.keys().next().value);
+  }
+  diagnostics(user,now=Date.now()) {
+    const rows=[...this.diagnosticRows.values()].filter(r=>now-r.at<=DIAG_MS);
+    return rows.map(({c,status,reason,at,v})=>{
+      const u=this.units.get(c.callsign), pos=u && this.live(u,now);
+      if(u && pos){status='confirmed'; reason='télémétrie MSFS confirmée'; at=pos.at;}
+      else if(u && u.lastSeen){status='stale'; reason='dernière télémétrie périmée';}
+      const distanceNm=user&&[user.lat,user.lon].every(Number.isFinite) ? Math.round(geo.nm(user,pos||c)*10)/10 : null;
+      const vert=u?.vertical||v;
+      return {callsign:c.callsign,source:'adsb-cruise',status,reason,distanceNm,at,...(vert ? {
+        targetFl:vert.pressure ? Math.round(vert.target/100) : null,
+        verticalStatus:vert.status,verticalReason:VERTICAL_REASON[vert.status]
+      } : {})};
+    });
+  }
+  verticalState(u,status) {
+    const v=u.vertical;
+    if(v.status===status)return;
+    v.status=status;
+    this.log('Croisière ADS-B : '+u.c.callsign+' '+(status==='stabilized' ?
+      (v.pressure ? 'niveau confirmé FL'+Math.round(v.target/100) : 'altitude géométrique confirmée '+Math.round(v.target)+' ft') :
+      (v.pressure ? 'FL'+Math.round(v.target/100)+' · ' : '')+VERTICAL_REASON[status]));
+  }
+  observeVertical(u,o,now,allowRadio) {
+    const v=u.vertical;
+    if(!v?.accepted || TERMINAL_VERTICAL.has(v.status))return;
+    if(now-v.commanded>=GUIDE_MS){
+      this.verticalState(u,'timeout');
+      return;
+    }
+    const baro=o ? pressureAlt(o.pressureAlt) : null;
+    const value=o && v.pressure && baro!==null && Math.abs(baro-o.alt)<=2500 && baro>=18000 ? baro :
+      (o && !v.pressure ? o.alt : null);
+    if(value===null || !o) {
+      // Ne pas relier deux échantillons par-dessus une absence de mesure.
+      v.previous=null; v.toward=0; v.away=0; v.stable=null;
+      return;
+    }
+    if(o.at<=v.commanded || o.at<=(v.lastAt??v.commanded))return;
+    v.lastAt=o.at;
+    const prior=v.previous;
+    v.previous={at:o.at,value};
+    if(!prior || o.at-prior.at>SAMPLE_GAP_MS){
+      v.toward=0; v.away=0; v.stable=null;
+      return;
+    }
+    const elapsed=o.at-prior.at, delta=value-prior.value;
+    const d=Math.sign(v.target-v.initial);
+    const progressed=(value-v.initial)*d, remaining=(v.target-value)*d;
+    const freshLevel=o.levelState?.at===o.at ? o.levelState : null;
+    const opposite=freshLevel?.motion===(d>0?'descend':'climb');
+    const onCourse=(Math.abs(v.target-value) < Math.abs(v.target-prior.value)) && delta*d>=SAMPLE_DELTA &&
+      Math.abs(delta)*60000/elapsed<=10000 && !opposite;
+    v.toward=onCourse?v.toward+1:0;
+    v.away=delta*d<=-SAMPLE_DELTA && progressed<=-SAMPLE_DELTA?v.away+1:0;
+    if(v.away>=2 && progressed<=-TOTAL_DELTA){
+      this.verticalState(u,'wrong_direction');
+      return;
+    }
+    if(v.toward>=2 && progressed>=TOTAL_DELTA && remaining>=-TARGET_BAND){
+      this.verticalState(u,'moving');
+      if(v.pressure && !v.radioTried && v.radioContext!==false && allowRadio){
+        v.radioTried=true;
+        this.readback(u.c.callsign,v.target,v.initial,v.radioContext);
+      }
+    }
+    const slow=Math.abs(delta)*60000/elapsed<=220 &&
+      freshLevel?.motion!=='climb' && freshLevel?.motion!=='descend';
+    const inBand=Math.abs(v.target-value)<=TARGET_BAND && Math.abs(v.target-prior.value)<=TARGET_BAND;
+    const leftOfTarget=Math.abs(v.target-value)>TARGET_BAND && Math.abs(v.target-prior.value)>TARGET_BAND &&
+      (v.target-value)*(v.target-prior.value)>0;
+    const stableKind=slow && inBand && v.status==='moving'?'target':slow && progressed>=300 && leftOfTarget?'wrong':null;
+    if(stableKind && v.stable?.kind===stableKind) v.stable.samples++;
+    else v.stable=stableKind?{kind:stableKind,since:prior.at,samples:2}:null;
+    if(v.stable && v.stable.samples>=3 && o.at-v.stable.since>=STABLE_MS)
+      this.verticalState(u,v.stable.kind==='target'?'stabilized':'wrong_target');
+  }
   aircraft(now=Date.now()) {
     return [...this.units.values()].flatMap(u=>{
       const o=this.live(u,now);
-      return o ? [{...o,objectId:u.id,callsign:u.c.callsign,type:u.c.type,isLat:false,seenAt:o.at,source:'adsb',cruise:null,assignedPressureAlt:u.accepted && !u.timedOut ? u.targetPressure : null}] : [];
+      return o ? [{...o,objectId:u.id,callsign:u.c.callsign,type:u.c.type,isLat:false,seenAt:o.at,source:'adsb',cruise:null,assignedPressureAlt:u.vertical?.pressure && ['moving','stabilized'].includes(u.vertical.status) ? u.vertical.target : null, verticalState:u.vertical?.status || null}] : [];
     });
   }
   rows(now=Date.now()) {
     return this.aircraft(now).map(o=>({id:'live-'+o.callsign,callsign:o.callsign,type:o.type,
       source:'adsb',kind:'ai',lat:false, status:'ADS-B simulé · '+(pressureAlt(o.pressureAlt)!==null && o.pressureAlt>=18000 ? 'FL'+Math.round(o.pressureAlt/100) : Math.round(o.alt)+' ft géom.')}));
   }
-  async remove(u, why) {
+  async remove(u, why, now=Date.now()) {
     try {
       await this.sim.remove(u.id);
       if(this.units.get(u.c.callsign)===u)this.units.delete(u.c.callsign);
+      if(u.vertical && !TERMINAL_VERTICAL.has(u.vertical.status))this.verticalState(u,'lost');
+      this.remember(u.c,'removed',why,now,u.vertical);
       this.log('Croisière ADS-B : '+u.c.callsign+' retiré ('+why+')');
     } catch (e) { this.log('Croisière ADS-B : retrait non confirmé ('+e.message+')'); }
   }
@@ -98,25 +192,19 @@ class CruiseTraffic {
       const far=o && user && geo.nm(user,o)>radius*1.35;
       if(!ready || this.units.size>cap || blocked.has(cs) || far || now-u.created>KEEP_MS ||
         (!o && now-(u.lastSeen||u.created)>ACQUIRE_MS) || (o && !separated(user,o,6))) {
-        await this.remove(u,'hors secteur ou trajectoire non confirmée'); continue;
+        await this.remove(u,'hors secteur ou trajectoire non confirmée',now); continue;
       }
-      if(!o)continue;
-      if(!u.lastSeen)this.log('Croisière ADS-B : '+cs+' confirmé dans MSFS');
-      u.lastSeen=now;
-      if(u.target){
-        const baro=pressureAlt(o.pressureAlt);
-        const reached=u.targetPressure!=null
-          ? baro!=null && Math.abs(baro-u.targetPressure)<=350
-          : Math.abs(o.alt-u.target)<=350;
-        if(!u.confirmed && u.accepted && reached && Math.abs(o.alt-u.base)>=650){
-          u.confirmed=true;this.log('Croisière ADS-B : '+cs+(u.targetPressure!=null
-            ? ' niveau confirmé FL'+Math.round(baro/100)
-            : ' altitude géométrique confirmée '+Math.round(o.alt)+' ft'));
-        } else if(!u.confirmed && !u.timedOut && now-u.commanded>GUIDE_MS){
-          u.timedOut=true;this.log('Croisière ADS-B : '+cs+' niveau non confirmé par MSFS');
-        }
+      if(u.vertical){
+        this.observeVertical(u,o,now,allowRadio && isCurrent());
+        if(o)u.lastSeen=o.at;
         continue;
       }
+      if(!o)continue;
+      if(!u.lastSeen){
+        this.log('Croisière ADS-B : '+cs+' confirmé dans MSFS');
+        this.remember(u.c,'confirmed','télémétrie MSFS confirmée',o.at);
+      }
+      u.lastSeen=o.at;
       const hdg=o.track ?? o.hdg;
       if(now-u.created<25000 || !allowRadio || !finite(hdg,0,360) || shortest(hdg,u.c.track)>35 ||
         geo.nm(user,o)<20 || Math.abs(o.alt-u.c.alt)>900)continue;
@@ -127,15 +215,17 @@ class CruiseTraffic {
       if(reported!=null && !finite(assigned,19000,45000))continue;
       const target=assigned+(reported==null?0:o.alt-reported);
       if(!finite(target,19000,45000))continue;
-      u.target=target;u.base=o.alt;u.commanded=now;u.targetPressure=reported!=null?assigned:null;
+      u.vertical={target:reported==null?target:assigned,initial:reported??o.alt,pressure:reported!=null,commanded:now,
+        previous:{at:o.at,value:reported??o.alt},toward:0,away:0,stable:null,status:'awaiting',accepted:false};
+      const v=u.vertical;
       try{
         await this.sim.setCruiseWaypoints(u.id,route(o,target));
         if(epoch===this.epoch && this.units.get(cs)===u && isCurrent()){
-          u.accepted=true;
+          v.accepted=true;
           this.log('Croisière ADS-B : '+cs+' route envoyée vers '+(reported==null?Math.round(target)+' ft géom.':'FL'+Math.round(assigned/100)));
-          if(reported!=null)this.announce(u.c.callsign,assigned,reported);
+          if(reported!=null)v.radioContext=this.announce(u.c.callsign,assigned,reported);
         }
-      } catch(e) { u.timedOut=true;this.log('Croisière ADS-B : commande refusée ('+e.message+')'); }
+      } catch(e) { this.verticalState(u,'refused'); this.log('Croisière ADS-B : commande refusée ('+e.message+')'); }
     }
     if(!ready) { this.status=enabled?'waiting':'off';return; }
     if (this.units.size>=cap || !isCurrent()) { if (!cap) this.status='cap'; return; }
@@ -159,8 +249,9 @@ class CruiseTraffic {
       if(epoch!==this.epoch || !isCurrent() || this.units.size>=cap || attempts>=4 || creations>=2)break;
       if(blocked.has(c.callsign)||this.units.has(c.callsign)||this.tried.has(c.callsign))continue;
       attempts++;
+      this.remember(c,'detected','observation ADS-B compatible',now);
       const model=this.model(c);
-      if(!model){this.tried.set(c.callsign,now+10*60000);this.log('Croisière ADS-B : '+c.callsign+' sans modèle disponible');continue;}
+      if(!model){this.tried.set(c.callsign,now+10*60000);this.remember(c,'missing_model','aucun modèle disponible',now);this.log('Croisière ADS-B : '+c.callsign+' sans modèle disponible');continue;}
       let id;
       try {
         id=await this.sim.createGuidedCruise(model.title,c);
@@ -169,12 +260,14 @@ class CruiseTraffic {
         if(epoch!==this.epoch || !isCurrent()){await this.sim.remove(id);break;}
         this.units.set(c.callsign,{id,c,created:now});
         creations++;
+        this.remember(c,'awaiting_telemetry','objet créé, télémétrie en attente',now);
         this.log('Croisière ADS-B : '+c.callsign+' créé, télémétrie en attente');
       } catch(e) {
         if(id!=null) {
           const u={id,c,created:now-KEEP_MS};
-          this.units.set(c.callsign,u);await this.remove(u,'initialisation refusée');
+          this.units.set(c.callsign,u);await this.remove(u,'initialisation refusée',now);
         }
+        this.remember(c,'refused','initialisation refusée par MSFS',now);
         this.tried.set(c.callsign,now+8*60000);
         this.log('Croisière ADS-B : '+c.callsign+' non injecté ('+e.message+')');
       }

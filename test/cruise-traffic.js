@@ -18,7 +18,7 @@ const {Engine}=require('../src/engine');
     {...valid,alt_baro:'ground'},{...valid,gs:999}]) assert(!admitted(bad,t,user(),t,60));
   assert(!admitted(valid,t-29000,user(),t,60));
 
-  const live=new Map(), requested=[], created=[], removed=[], calls=[], logs=[];
+  const live=new Map(), requested=[], created=[], removed=[], calls=[], readbacks=[], logs=[];
   let samples=0;
   let id=80;
   const sim={objects:()=>live,createGuidedCruise:async(title,c)=>{created.push(c);return ++id;},
@@ -26,7 +26,7 @@ const {Engine}=require('../src/engine');
     remove:async id=>{removed.push(id);live.delete(id);}};
   const c=new CruiseTraffic({sim,source:{sampleCruise:async()=>{samples++;return {
     status:'ok',aircraft:[valid,blocked,{...valid,flight:'BAW834'}],observedAt:t
-  }}},model:()=>({title:'airliner'}),log:s=>logs.push(s),announce:(...x)=>calls.push(x)});
+  }}},model:()=>({title:'airliner'}),log:s=>logs.push(s),announce:(...x)=>{calls.push(x);return 'same-sector';},readback:(...x)=>readbacks.push(x)});
   const turn=(extra={})=>c.tick({user:user(),now:t,maxAi:15,radiusNm:120,density:100,enabled:true,
     blocked:new Set(['JAL041','BAW834']),allowRadio:true,...extra});
   await turn({enabled:false});
@@ -43,16 +43,81 @@ const {Engine}=require('../src/engine');
   await turn();
   assert.equal(c.aircraft(t).length,1);assert.equal(c.rows(t)[0].source,'adsb');
   assert.equal(requested[1].id,81);assert.equal(requested[1].waypoints[0].alt,36000);
-  assert.equal(c.aircraft(t)[0].assignedPressureAlt,36000);
+  assert.equal(c.aircraft(t)[0].assignedPressureAlt,null,'pas de confirmation après simple commande acceptée');
   assert.deepEqual(calls,[['AFR92A',36000,35000]]);
+  assert.deepEqual(readbacks,[]);
+  assert.equal(c.diagnostics(user(),t)[0].verticalStatus,'awaiting');
+  const simulated=(alt,advance=5000, pressure=alt)=>{t+=advance;live.set(81,{...valid,alt,pressureAlt:pressure,onGround:false,at:t});};
+  simulated(35100);await turn();
+  await turn(); // même paquet
+  assert.deepEqual(readbacks,[]);
+  simulated(35250);await turn();
+  assert.equal(c.aircraft(t)[0].assignedPressureAlt,36000);
+  assert.deepEqual(readbacks,[['AFR92A',36000,35000,'same-sector']]);
   assert(!logs.some(x=>x.includes('niveau confirmé')));
-  t+=24000;
-  live.set(81,{...valid,alt:36005,pressureAlt:36005,onGround:false,at:t});
-  await turn();
+  simulated(35995);await turn();
+  assert.equal(c.diagnostics(user(),t)[0].verticalStatus,'moving','entrée dans la bande ne confirme pas le palier');
+  simulated(36005);await turn();
+  simulated(36015);await turn();
   assert(logs.some(x=>x.includes('niveau confirmé FL360')));
+  assert.equal(c.diagnostics(user(),t)[0].verticalStatus,'stabilized');
+  assert.equal(readbacks.length,1);
   assert.equal(c.aircraft(t+10000).length,0,'pas de télémétrie périmée');
+  assert.equal(c.diagnostics(user(),t+10000)[0].status,'stale');
   await turn({enabled:false});
   assert.deepEqual(removed,[81]);
+  assert.equal(c.diagnostics(user(),t)[0].status,'removed');
+  assert.equal(c.diagnostics(user(),t)[0].verticalStatus,'stabilized');
+
+  async function verticalScenario({down=false,steps=[],accept=true,announceResult='sector',loss=false}={}){
+    let now=t, id=1;
+    const initial=down?35000:33000;
+    const u={...base,alt:down?37500:30000};
+    const track={...geo.dest(u,5,29),flight:'CCA161',gs:460,track:105,alt_baro:initial,seen_pos:1,baro_rate:0,t:'A359'};
+    const observations=new Map(), reply=[], command=[], notes=[];
+    const sim2={objects:()=>observations,createGuidedCruise:async()=>id,
+      setCruiseWaypoints:async()=>{if(!accept && command.length)throw Error('refus SimConnect');command.push(true);},
+      remove:async n=>observations.delete(n)};
+    const c2=new CruiseTraffic({sim:sim2,source:{sampleCruise:async()=>({status:'ok',aircraft:[track],observedAt:now})},
+      model:()=>({title:'airliner'}),announce:()=>announceResult,readback:(...m)=>reply.push(m),log:m=>notes.push(m)});
+    const turn2=async (allowRadio=true)=>c2.tick({user:{...u,at:now,simTime:now},now,maxAi:8,radiusNm:60,density:100,enabled:true,allowRadio});
+    await turn2();
+    now+=26000;
+    const sample2=(pressure,at=now,alt=pressure)=>observations.set(id,{...track,onGround:false,pressureAlt:pressure,alt,at});
+    sample2(initial);
+    await turn2();
+    for(const entry of steps){const [value,dt=5000,mode]=entry;now+=dt;
+      if(mode==='stale'){} else if(mode==='missing')sample2(null,now,value);else sample2(value);
+      await turn2(mode!=='silent');
+    }
+    if(loss){now+=33000;await turn2();}
+    return {reply,notes,row:c2.diagnostics(u,now)[0]};
+  }
+  let scenario=await verticalScenario({down:true,steps:[[34900],[34780],[34020],[34005],[34010]]});
+  assert.deepEqual(scenario.reply,[['CCA161',34000,35000,'sector']]);
+  assert.equal(scenario.row.verticalStatus,'stabilized');
+  scenario=await verticalScenario({steps:[[33000],[33000,100000],[33000]]});
+  assert.deepEqual(scenario.reply,[]);
+  assert.equal(scenario.row.verticalStatus,'timeout');
+  scenario=await verticalScenario({steps:[[32900],[32780],[33300]]});
+  assert.deepEqual(scenario.reply,[]);
+  assert.equal(scenario.row.verticalStatus,'wrong_direction');
+  scenario=await verticalScenario({steps:[[33100],[33250],[33500],[33508],[33505],[33500]]});
+  assert.equal(scenario.reply.length,1);
+  assert.equal(scenario.row.verticalStatus,'wrong_target');
+  scenario=await verticalScenario({steps:[[33100],[33250,14000,'stale']],loss:true});
+  assert.deepEqual(scenario.reply,[]);
+  assert.equal(scenario.row.status,'removed');
+  assert.equal(scenario.row.verticalStatus,'lost');
+  scenario=await verticalScenario({accept:false,steps:[[33100],[33250]]});
+  assert.deepEqual(scenario.reply,[]);
+  assert.equal(scenario.row.verticalStatus,'refused');
+  scenario=await verticalScenario({steps:[[33100],[33250,5000,'missing'],[33400],[33500]]});
+  assert.deepEqual(scenario.reply,[],'pas de chaîne cohérente au travers d’une donnée baro manquante');
+  scenario=await verticalScenario({steps:[[33100],[33250,5000,'silent'],[34000,5000,'silent'],[34000],[34000]]});
+  assert.deepEqual(scenario.reply,[]);
+  scenario=await verticalScenario({announceResult:false,steps:[[33100],[33250]]});
+  assert.deepEqual(scenario.reply,[],'un ordre non annoncé ne reçoit pas de collationnement');
 
   const sourceCalls=[];
   const source=new LiveRunwaySource({now:()=>t,fetcher:async(url)=>{
