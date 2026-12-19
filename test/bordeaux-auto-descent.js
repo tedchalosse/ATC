@@ -20,6 +20,7 @@ function fixture(tod) {
   c.setAirports(origin,arr);
   c.phase='cruise'; c.station='center'; c.clearedFt=30000; c.clearedLevel=300;
   c.centerHandoff=()=>false; // isolate vertical clearance from the independent FIR handoff
+  assert(c.setRunwayChoice('arr',c.runwayChoiceFlight(),'23').ok);
   const out=[]; c.on('tx',m=>{if(m.kind==='atc')out.push(m.text);});
   return {c,out,advance:()=>{now+=90000;}};
 }

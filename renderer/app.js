@@ -351,7 +351,7 @@ function renderRunwayChoices(choices) {
       'Vent ' + dir + ' / ' + Math.round(w.kt) + ' kt' + (w.gust ? ' (rafales ' + w.gust + ' kt)' : '');
     const source = w?.source === 'simu' ? ' · MSFS' : w?.source === 'metar' ? ' · METAR' : '';
     $('runwayWind' + suffix).textContent = wind + source +
-      (!row.icao ? ' · Aéroport en cours de chargement' : !row.ends.length ? ' · Aucune piste disponible' : '') +
+      (!row.icao ? ' · Aéroport en cours de chargement' : !row.ends.length ? ' · Aucune piste disponible' : !row.active && !row.locked ? ' · Choisis une piste' : '') +
       (row.locked ? ' · Choix verrouillé' + (row.active ? ' : ' + row.active : '') : '');
   }
 }
@@ -457,9 +457,9 @@ function render(s) {
     const explain = (r) => r?.source === 'manual' ? r.runway + ' (choix manuel)' : r?.source === 'observed'
       ? r.runway + ' estimée (ADS-B, ' + r.count + ' observations distinctes)' + (r.locked ? ' · conservée' : '')
       : r?.source === 'simbrief' ? r.runway+' (plan SimBrief)'+(r.locked?' · conservée':'')
-      : 'choix habituel' + (r?.locked ? ' · conservé' : '');
+      : 'aucune piste confirmée';
     runwayInfo.textContent = 'Départ : ' + explain(a.liveRunway.dep) + ' · Arrivée : ' + explain(a.liveRunway.arr) +
-      '. Source : adsb.lol, temps réel ; piste SimBrief si les données ne suffisent pas et si la piste est ouverte.';
+      '. En Auto : trafic réel fiable (ADS-B), sinon piste SimBrief utilisable. Le vent est affiché pour le choix manuel.';
   } else runwayInfo.textContent = '';
   $('qTitle').textContent = 'File d’attente piste ' + (['approach', 'final', 'landed'].includes(a.phase) ? (a.arrRwy || '') : (a.depRwy || ''));
   $('queue').innerHTML = (a.queue || []).length ? a.queue.map(x => `<div><span><b>${esc(x.callsign)}</b></span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Aucun trafic suivi sur cet axe.</div>';

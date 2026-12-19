@@ -61,5 +61,5 @@ db.ingest(apt.icao,{dep:{'23L':['abc129','abc131'],'23R':['abc135','abc136']}},n
 assert.equal(db.get(apt.icao,'dep',now),null,'moins clair qu’une simple majorité');
 assert.equal(db.get(apt.icao,'arr',now+13*60000),null);
 c.settings.followRealRunways = false;
-assert.equal(c.explainObservedRunways(),null);
+assert.equal(c.explainObservedRunways().dep.source,'observed','garde la source historique de la piste verrouillée');
 console.log('Pistes réelles : observations MSFS séparées partout, confiance, vent, NOTAM local et clairance conservée OK');

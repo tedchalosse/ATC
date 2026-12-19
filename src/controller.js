@@ -18,22 +18,6 @@ function speakSid(id, lang) {
 }
 const RW = require('./runways');
 const { eligibleRunway } = require('./live-runway-evidence');
-const maxRunwayFile = require('path').join(require('os').homedir(), 'AppData', 'Local', 'LesAilesTricolores', 'max-runways.json');
-function maxRunway(plan, apt, role, wind, closed) {
-  try {
-    if (!plan || !apt) return null;
-    const data = JSON.parse(require('fs').readFileSync(maxRunwayFile, 'utf8'));
-    const age = Date.now() - data.at;
-    if (!Number.isFinite(age) || age < 0 || age > 10 * 60000 ||
-        data.origin !== plan.origin.icao || data.destination !== plan.dest.icao) return null;
-    const obs = data[role];
-    if (!obs || obs.icao !== apt.icao || obs.source !== 'trafic') return null;
-    const all = RW.ends(apt.runways);
-    const shut = RW.closedSet([].concat(closed || [], (obs.closed || []).filter(c => !c.partial).map(c => c.rwy)), all);
-    const e = all.find(x => x.name === obs.rwy && x.lengthM >= 1500 && !shut.has(x.name));
-    return e && (!wind || RW.headwind(e, wind) >= -3) ? e : null;
-  } catch (_) { return null; }
-}
 const pilot = require('./pilot');
 const { checkinLevel } = require('./checkin-level');
 const { groundConflict } = require('./engine');
@@ -229,7 +213,8 @@ class Controller extends EventEmitter {
   }
 
   runwayChoiceLocked(role) {
-    if (role === 'dep') return !!this.clearanceDeparture || !this.phaseIs('gate');
+    if (role === 'dep') return (!!this.clearanceDeparture?.rwy && !this.departureClosed()) || !this.phaseIs('gate','cleared');
+    if (!this.arrivalRunway() && this.phaseIs('gate','cleared','push','taxi','holding','takeoff','departure','climb','cruise','descent','approach')) return false;
     return !!(this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway || this.flags.trackerArrival ||
       this.flags.ilsPending || this.flags.ilsReady) ||
       !this.phaseIs('gate','cleared','push','taxi','holding','takeoff','departure','climb','cruise','descent');
@@ -259,7 +244,7 @@ class Controller extends EventEmitter {
       const dir = !wind?.vrb && Number.isFinite(wind?.dir) ? wind.dir : null;
       const ends = this.openRunwayEnds(role);
       return [role, { flight, icao: apt?.icao, locked: this.runwayChoiceLocked(role),
-        active: (role === 'dep' ? this.depRwy : this.arrRwy)?.name || null,
+        active: (role === 'dep' ? this.departureRunway() : this.arrivalRunway()) || null,
         manual: this.manualRunway(role)?.name || null,
         wind: speed == null ? null : { kt: speed, dir, gust: wind.gust || null, source: wx.source },
         ends: ends.map(end => ({ name: end.name, m: Math.round(end.lengthM),
@@ -285,26 +270,36 @@ class Controller extends EventEmitter {
     return { ok:true };
   }
 
+  plannedRunwayName(role) {
+    const name = runway(role === 'dep' ? this.plan?.origin?.runway : this.plan?.dest?.runway);
+    if (!/^(0[1-9]|[12][0-9]|3[0-6])[LRC]?$/.test(name)) return '';
+    const all = RW.ends(this.aptFor(role)?.runways);
+    if (RW.closedSet(this.settings.closed, all).has(name)) return '';
+    return !all.length || all.some(end => end.name === name) ? name : '';
+  }
+
   plannedOpenRunway(role) {
-    const planned = role === 'dep' ? this.plan?.origin?.runway : this.plan?.dest?.runway;
-    if (!planned) return null;
-    const name=runway(planned);
-    return this.openRunwayEnds(role).find(end=>end.name===name) || null;
+    const name = this.plannedRunwayName(role);
+    return this.openRunwayEnds(role).find(end => end.name === name) || null;
+  }
+
+  arrivalRunway() {
+    return this.arrRwy?.name || this.plannedRunwayName('arr');
   }
 
   explainObservedRunways() {
-    if (!this.settings.followRealRunways) return null;
+    if (!this.plan) return null;
     return Object.fromEntries(['dep', 'arr'].map(role => {
       const used = this.observedSelection[role];
       const locked = role === 'dep' ? !!this.clearanceDeparture?.rwy
         : !!(this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway);
-      const selected = (role === 'dep' ? this.depRwy : this.arrRwy)?.name;
+      const selected = role === 'dep' ? this.departureRunway() : this.arrivalRunway();
       const recent = used && this.now() - used.at <= 4 * 60 * 1000;
       if (this.manualRunways[role]?.name === selected && selected) return [role, { source: 'manual', runway: selected, locked }];
       return [role, used?.runway === selected && (recent || locked)
         ? { source: 'observed', runway: used.runway, count: used.count, at: used.at, locked }
-        : this.simbriefSelection[role] === selected && selected ? { source: 'simbrief', runway: selected, locked }
-        : { source: 'default', locked }];
+        : selected && (this.simbriefSelection[role] === selected || (!used && this.plannedRunwayName(role) === selected)) ? { source: 'simbrief', runway: selected, locked }
+        : { source: 'unavailable', locked }];
     }));
   }
   runways() {
@@ -319,12 +314,11 @@ class Controller extends EventEmitter {
       const manual = this.manualRunway('dep');
       const observed = !manual && this.observedRunway(this.dep, 'dep', wind, closed);
       const planned = this.plannedOpenRunway('dep');
-      this.depRwy = manual || observed?.end || planned || maxRunway(this.plan, this.dep, 'dep', wind, closed) ||
-        RW.chooseFor('dep', this.dep, wind, { closed, planned: this.plan && this.plan.origin.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime }) || this.depRwy;
+      this.depRwy = manual || observed?.end || planned || null;
       this.observedSelection.dep = observed?.obs || null;
       this.simbriefSelection.dep = !manual && !observed && planned?.name===this.depRwy?.name ? planned?.name || null : null;
     }
-    if (this.arr && this.arr.runways && (!this.arrRwy || !this.phaseIs('approach', 'final', 'landed', 'parking', 'done'))) {
+    if (this.arr && this.arr.runways && (!this.arrRwy || this.phaseIs('gate', 'cleared', 'push', 'taxi', 'holding', 'takeoff', 'departure', 'climb', 'cruise', 'descent'))) {
       const w = this.weather('arr');
       const wind = Number.isFinite(w?.wind?.dir) && Number.isFinite(w?.wind?.kt) ? w.wind : null;
       const all = RW.ends(this.arr.runways);
@@ -332,10 +326,9 @@ class Controller extends EventEmitter {
       const manual = this.manualRunway('arr');
       const observed = !manual && this.observedRunway(this.arr, 'arr', wind, closed);
       const planned = this.plannedOpenRunway('arr');
-      const candidate = manual || observed?.end || planned || maxRunway(this.plan, this.arr, 'arr', wind, closed) ||
-        RW.chooseFor('arr', this.arr, wind, { closed, planned: this.plan && this.plan.dest.runway, pos: this.lastUser, time: this.lastUser && this.lastUser.simTime });
+      const candidate = manual || observed?.end || planned;
       const wasLocked = this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway;
-      this.arrRwy = manual || this.stableArrivalRunway(all, shut, candidate, wind);
+      this.arrRwy = manual || this.stableArrivalRunway(all, shut, candidate);
       if (manual) this.observedSelection.arr = null;
       else if (observed && this.arrRwy?.name === observed.end.name) this.observedSelection.arr = observed.obs;
       else if (!wasLocked || wasLocked !== this.arrRwy?.name) this.observedSelection.arr = null;
@@ -346,34 +339,13 @@ class Controller extends EventEmitter {
     }
   }
 
-  stableArrivalRunway(all, shut, candidate, wind) {
+  stableArrivalRunway(all, shut, candidate) {
     const next = candidate?.name && !shut.has(candidate.name) ? candidate : null;
     const locked = this.flags.arrivalCommittedRunway || this.flags.arrivalBriefRunway;
     if (!locked) return next;
-    const current = all.find((end) => end.name === locked && !shut.has(end.name));
-    if (!current) {
-      // Fermeture explicite ou piste absente des données : ne pas attendre un délai météo.
-      delete this.flags.arrivalCandidate;
-      if (next) this.flags.arrivalCommittedRunway = next.name;
-      return next;
-    }
-    // Une préférence de trafic, une piste parallèle ou une fluctuation météo ne suffisent pas.
-    // Un changement de sens dû au vent doit rester favorable pendant deux minutes.
-    const windChange = next && next.name !== current.name && wind &&
-      RW.headwind(current, wind) <= -7 && RW.headwind(next, wind) >= 3;
-    if (!windChange) {
-      delete this.flags.arrivalCandidate;
-      return current;
-    }
-    const now = this.now();
-    const seen = this.flags.arrivalCandidate;
-    if (seen?.name !== next.name || now < seen.since) {
-      this.flags.arrivalCandidate = { name: next.name, since: now };
-      return current;
-    }
-    if (now - seen.since < 120000) return current;
-    delete this.flags.arrivalCandidate;
-    this.flags.arrivalCommittedRunway = next.name;
+    const current = all.find(end => end.name === locked && !shut.has(end.name));
+    if (current) return current;
+    if (next) this.flags.arrivalCommittedRunway = next.name;
     return next;
   }
 
@@ -384,13 +356,13 @@ class Controller extends EventEmitter {
     const apt = this.aptFor(which);
     const icao = apt ? apt.icao : (which === 'arr' ? this.plan.dest.icao : this.plan.origin.icao);
     const lang = this.lang(icao);
-    const rwy = which === 'arr' ? this.arrRwy : this.depRwy;
-    const letter = this.letters.get(icao, (this.lastUser && this.lastUser.simTime) || this.now(), rwy && rwy.name);
+    const rwy = which === 'arr' ? this.arrivalRunway() : this.departureRunway();
+    const letter = this.letters.get(icao, (this.lastUser && this.lastUser.simTime) || this.now(), rwy);
     const f = apt && apt.freqs && apt.freqs.find((x) => x.type === 'atis');
     const closedPairs = [...new Set(RW.ends((apt && apt.runways) || []).filter((e) => RW.closedSet(this.settings.closed, RW.ends(apt.runways)).has(e.name)).map((e) => e.pair))];
     const name = apt ? (P.stationBase(apt.name) || icao) : icao;
-    const b = ATIS.build({ lang, name, letter, now: (this.lastUser && this.lastUser.simTime) || this.now(), depRwy: which === 'dep' && rwy ? rwy.name : null,
-      arrRwy: which === 'arr' && rwy ? rwy.name : null, closed: closedPairs, wx: this.weather(which) || {} });
+    const b = ATIS.build({ lang, name, letter, now: (this.lastUser && this.lastUser.simTime) || this.now(), depRwy: which === 'dep' ? rwy : null,
+      arrRwy: which === 'arr' ? rwy : null, closed: closedPairs, wx: this.weather(which) || {} });
     return Object.assign(b, { icao, which, lang, freq: f ? f.mhz : null, station: name + ' ATIS', source: (this.weather(which) || {}).source || 'aucune' });
   }
   heardAtis(which) { const a = this.atis(which); if (a) { this.flags.atisHeard = Object.assign({}, this.flags.atisHeard, { [which]: a.letter }); } return a; }
@@ -742,7 +714,7 @@ class Controller extends EventEmitter {
   levelPart(c, lang) { return c.kind === 'fl' ? P.level(c.fl, lang) : P.altitude(c.ft, lang); }
 
   departureRunway() {
-    return this.clearanceDeparture?.rwy || this.depRwy?.name || this.plan?.origin.runway;
+    return this.clearanceDeparture?.rwy || this.depRwy?.name || this.plannedRunwayName('dep');
   }
 
   departureClosed() {
@@ -785,6 +757,7 @@ class Controller extends EventEmitter {
     this.runways();
     const lang = this.lang(this.plan.origin.icao); const fr = lang === 'fr';
     const rwy = this.departureRunway();
+    if (!rwy) return this.say('clearance', 'dep', [fr ? 'aucune piste de départ confirmée, indiquez la piste souhaitée' : 'no departure runway confirmed, report requested runway']);
     this.clearanceDeparture = this.departureInfo();
     const c = this.initialClimb(this.clearanceDeparture);
     this.initialAlt = c;
@@ -1036,9 +1009,10 @@ class Controller extends EventEmitter {
     }
     if (this.station === 'approach' && this.flags.missed) return;
     if (this.station === 'approach' && (this.phaseIs('descent') || this.flags.approachCheckin)) {
+      const rwy = this.arrivalRunway();
+      if (!rwy) return this.say('approach', 'arr', [fr ? 'identifié, aucune piste d’arrivée confirmée, indiquez la piste souhaitée' : 'radar contact, no arrival runway confirmed, report requested runway']);
       delete this.flags.approachCheckin;
       this.phase = 'approach';
-      const rwy = this.arrRwy ? this.arrRwy.name : this.plan.dest.runway;
       this.recordTrackerArrival(rwy, 'expected');
       const cur = this.atis('arr');
       const info = cur && this.atisAck.arr !== cur.letter ? this.atisPart('arr', lang) : [];
@@ -1123,7 +1097,7 @@ class Controller extends EventEmitter {
   descentHold() {
     const planned = this.plan?.dest.runway;
     return descent.holdReason(this.descentProfile, this.lastUser, this.clearedFt,
-      planned && this.arrRwy?.name ? this.arrRwy.name === planned : null);
+      planned ? this.arrivalRunway() === runway(planned) : null);
   }
 
   descentHoldText(reason, fr) {
@@ -1149,8 +1123,8 @@ class Controller extends EventEmitter {
 
   descentTarget() {
     if (!this.descentProfile || !this.lastUser || this.lastUser.onGround || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt || this.flags.missedRejoin) return null;
-    const plannedRunway = this.plan.dest.runway;
-    const matches = !!plannedRunway && (this.arrRwy?.name || plannedRunway) === plannedRunway;
+    const plannedRunway = runway(this.plan.dest.runway);
+    const matches = !!plannedRunway && this.arrivalRunway() === plannedRunway;
     const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt, matches, this.arr?.alt || 0);
     if (target) return target;
     const profile = this.arrRwy && approach.ilsProfile(this.plan.dest.icao, this.arrRwy.name);
@@ -1160,7 +1134,7 @@ class Controller extends EventEmitter {
       this.arr && this.lastUser && geo.nm(this.lastUser, this.arr) <= 45;
     return enroute || beforeApproach
       ? descent.enrouteFallback(this.descentProfile, this.lastUser, this.clearedFt, this.arr,
-        { runwayMatches: !plannedRunway || !this.arrRwy?.name || matches, profileFt: profile?.ft })
+        { runwayMatches: !plannedRunway || matches, profileFt: profile?.ft })
       : null;
   }
 
@@ -1224,8 +1198,7 @@ class Controller extends EventEmitter {
       source: (previousHold ? 'reprise après ' + previousHold.code + ' · ' : '') +
         (target.basis || (target.published ? 'STAR' : 'navlog')), distance: target.distance });
     const planned = this.plan.dest.runway;
-    const closed = RW.closedSet(this.settings.closed, RW.ends(this.arr?.runways || []));
-    const rwy = this.arrRwy?.name || (!this.flags.arrivalCommittedRunway && !closed.has(planned) ? planned : '');
+    const rwy = this.arrivalRunway();
     if (initial && this.arrRwy?.name) {
       this.flags.arrivalCommittedRunway = this.arrRwy.name;
       this.flags.arrivalBriefRunway = this.arrRwy.name;
@@ -1253,8 +1226,9 @@ class Controller extends EventEmitter {
   }
 
   announceArrival(user, dArr) {
-    if (this.expect || this.flags.needCheckin || this.station !== 'center' || !this.arrRwy) return false;
-    const rwy = this.arrRwy.name;
+    if (this.expect || this.flags.needCheckin || this.station !== 'center') return false;
+    const rwy = this.arrivalRunway();
+    if (!rwy) return false;
     const previous = this.flags.arrivalBriefRunway;
     if (previous === rwy) return false;
     const tod = descent.topOfDescent(this.plan);
@@ -1410,7 +1384,11 @@ class Controller extends EventEmitter {
   tryLanding(asked) {
     const e = this.arrRwy;
     const lang = this.lang(this.plan.dest.icao); const fr = lang === 'fr';
-    const rwy = e ? e.name : this.plan.dest.runway;
+    const rwy = this.arrivalRunway();
+    if (!rwy) {
+      if (asked) return this.say('tower', 'arr', [fr ? 'atterrissage non autorisé, aucune piste confirmée' : 'not cleared to land, no runway confirmed']);
+      return;
+    }
     const st = this.runwayStatus(e, 'arr', 4);
     const u = this.lastUser || {};
     const myDist = e ? Math.max(0, -RW.project(e, u).along / geo.M_PER_NM) : 99;

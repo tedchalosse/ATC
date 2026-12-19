@@ -21,7 +21,7 @@ contextBridge.exposeInMainWorld('api',{
   testLiveRunway:(fallback=false)=>{
     const s = state(true);
     s.settings.followRealRunways = true;
-    s.atc.liveRunway = {dep:{source:'observed',runway:'23L',count:3,locked:false},arr:fallback?{source:'simbrief',runway:'34R',locked:false}:{source:'default',locked:false}};
+    s.atc.liveRunway = {dep:{source:'observed',runway:'23L',count:3,locked:false},arr:fallback?{source:'simbrief',runway:'34R',locked:false}:{source:'unavailable',locked:false}};
     stateListener(s);
   },
   testRunwayChoices:()=>{

@@ -1,14 +1,14 @@
 # Version de test : fabrique l'installateur SANS rien publier (personne ne la reçoit en mise à jour).
 # Se lance quand on pousse une branche « test-… ». L'installateur est dans les fichiers du lancement (onglet Actions).
-name: Vérifier ATC pistes SimBrief Test.49
+name: Vérifier ATC pistes trafic réel ou SimBrief Test.49
 on:
   push:
-    branches: ['preview-pistes-simbrief-0.1.0-test.49']
+    branches: ['preview-pistes-strictes-0.1.0-test.49']
 permissions:
   contents: read
 jobs:
   test:
-    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-pistes-simbrief-0.1.0-test.49'
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-pistes-strictes-0.1.0-test.49'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -65,7 +65,7 @@ jobs:
       - name: Ranger l'installateur
         uses: actions/upload-artifact@v4
         with:
-          name: ATC-Pistes-SimBrief-0.1.0-test.49
+          name: ATC-Pistes-Strictes-0.1.0-test.49
           path: |
             dist/ATC-Setup-*.exe
             dist/ATC-Setup-*.exe.blockmap

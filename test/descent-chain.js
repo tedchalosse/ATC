@@ -4,6 +4,7 @@ const geo = require('../src/geo');
 const RW = require('../src/runways');
 const {ilsProfile} = require('../src/approach');
 const {Controller} = require('../src/controller');
+const {RunwayEvidence} = require('../src/live-runway-evidence');
 
 function make(spec) {
   const {icao, heading, rwy, reciprocal, planned, reciprocalPlanned, startFt, lang, todNm} = spec;
@@ -20,7 +21,10 @@ function make(spec) {
     agl:ft-arr.alt,onGround:false,gs: d>30 ? 380 : 200,hdg:heading,magHdg:heading});
   const fix=(d, ident,alt,extras={})=>({...position(d,alt),ident,alt,stage:'DES',...extras});
   const origin={...position(190,startFt),icao:'LFXX',name:'Origine',runway:'24'};
-  const c=new Controller({delay:0,now:()=>now,settings:{lang,closed:planned,hearOthers:false}});
+  const evidence=new RunwayEvidence();
+  const follow=()=>evidence.ingest(icao,{arr:{[rwy]:['abc123','abc124']}},now,now);
+  follow();
+  const c=new Controller({delay:0,now:()=>now,liveRunwayEvidence:evidence,settings:{lang,closed:planned,hearOthers:false,followRealRunways:true}});
   const fixes=[
     ...(todNm==null?[]:[fix(todNm,'TOD',startFt)]),
     ...(spec.oldStar?[fix(48,'CNA',15000,{sidstar:true,via:spec.oldStar})]:[])
@@ -35,7 +39,7 @@ function make(spec) {
   const lines=[], levels=[];
   c.on('tx',m=>{if(m.kind==='atc')lines.push(m.text);});
   c.on('descentDiagnostic',m=>{if(Number.isFinite(m.ft))levels.push(m.ft);});
-  const tick=(d,ft)=>{now+=90000;c.tick(position(d,ft),[]);};
+  const tick=(d,ft)=>{now+=90000;follow();c.tick(position(d,ft),[]);};
   const use=(intent)=>{
     const sug=c.suggestions().find(x=>x.intent===intent);
     assert.ok(sug, 'bouton radio attendu : ' + intent);
