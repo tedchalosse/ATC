@@ -1236,12 +1236,18 @@ class Controller extends EventEmitter {
 
   descentHold() {
     if(this.station==='approach'&&!this.flags.missed&&!this.flags.missedRejoin){const reason=cdgInitial.hold(this.plan,this.arrRwy,this.lastUser,this.clearedFt);if(reason)return reason;}
+    if(this.station==='approach'&&this.flags.ilsTooHigh&&this.arrRwy?.name==='26L'&&this.lastUser&&!this.flags.missed&&!this.flags.missedRejoin) {
+      const profile=approach.ilsProfile(this.plan?.dest.icao,'26L',this.arr,this.plan?.dest.approach);
+      const offer=approach.extensionOffer(this.plan?.dest.icao,'26L',profile,approach.finalGeometry(this.arrRwy,this.lastUser),this.lastUser);
+      if(offer)return {code:'extension',ident:String(offer.minRejoin)};
+    }
     const planned = this.plan?.dest.runway;
     return descent.holdReason(this.descentProfile, this.lastUser, this.clearedFt,
       planned ? this.matchesArrivalProcedure() : null);
   }
 
   descentHoldText(reason, fr) {
+    if(reason.code==='extension')return [fr?'approche rallongée nécessaire, envisagez un retour sur l’axe à partir de':'extended approach required, plan to rejoin final no closer than',{text:reason.ident,say:P.digits(reason.ident,fr?'fr':'en')},fr?'nautiques du seuil, dernière clairance inchangée, annoncez vos intentions':'miles from threshold, last clearance unchanged, advise intentions'];
     if (reason.code === 'star') return [fr ? 'jusqu’au point' : 'until', reason.ident, ',',
       fr ? 'la contrainte de l’arrivée reste en vigueur' : 'arrival restriction remains in force'];
     const messages = {
@@ -1896,7 +1902,7 @@ class Controller extends EventEmitter {
                 this.flags.ilsReady = true; this.flags.ilsPending = false; delete this.flags.missedRejoin; delete this.flags.missedTraffic;
               });
           } else if (profile && !readyAltitude && !starBlocks && !this.flags.ilsTooHigh && !Number.isFinite(altitude) &&
-                     (beforeIf || (this.plan.dest.icao==='LFPG' && e.name==='27R' &&
+                     (beforeIf || (this.plan.dest.icao==='LFPG' && ['27R','26L'].includes(e.name) &&
                        geometry.ahead>=8 && geometry.ahead<approach.referenceNm(profile) &&
                        geometry.cross<5 && geometry.heading!=null && geometry.heading<=60))) {
             this.flags.ilsTooHigh = true;
