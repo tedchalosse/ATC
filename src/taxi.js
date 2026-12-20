@@ -190,7 +190,7 @@ class TaxiNet {
   }
 
   // itinéraire jusqu'à une porte libre (occupied(n) : vrai si un avion y est déjà)
-  toStand(pos, occupied, minRadius) {
+  toStand(pos, occupied, minRadius, preferredAirlines=[]) {
     const start = this.startOnScene(pos);
     if (!start) return null;
     const sp = this.routeFromScene(start);
@@ -213,11 +213,22 @@ class TaxiNet {
     let cands = pool(this.parkings.filter((k) => GATE_TYPES.has(k.type) && fits(k)));
     if (!cands.length) cands = pool(this.parkings.filter(fits));
     if (!cands.length) return null;
-    const best = cands.sort((a, b) => a.c.d - b.c.d)[0];
+    const preference=new Set(preferredAirlines);
+    const airlineRank=x=>{
+      if(!preference.size)return 0;
+      const codes=x.k.airlines;
+      if(!Number.isFinite(x.k.radius)||x.k.radius<(minRadius||16))return 5;
+      if(Array.isArray(codes)&&codes.some(c=>preference.has(c))&&(x.k.radius||0)>=(minRadius||16)&&x.c.via===x.k.id)return 0;
+      if(Array.isArray(codes)&&codes.some(c=>preference.has(c)))return 1;
+      if(Array.isArray(codes)&&codes.length===0)return 2;
+      if(!Array.isArray(codes))return 3;
+      return 4;
+    };
+    const best = cands.sort((a,b)=>airlineRank(a)-airlineRank(b)||a.c.d-b.c.d)[0];
     const path = this.pathTo(sp, best.c.via);
     if (!path) return null;
     return Object.assign(this.describe(path, Infinity), { startGapM:Math.round(start.gap), stand: standName(best.k), standPos: { lat: best.k.lat, lon: best.k.lon },
-      standLinked: best.c.via === best.k.id, gate: GATE_TYPES.has(best.k.type) });
+      standLinked: best.c.via === best.k.id, gate: GATE_TYPES.has(best.k.type), airline:(best.k.radius||0)>=(minRadius||16)?(best.k.airlines?.find(c=>preference.has(c))||null):null });
   }
 
   // noms des taxiways dans l'ordre (sans répétition), et pistes traversées
