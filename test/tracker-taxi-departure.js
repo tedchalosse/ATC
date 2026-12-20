@@ -10,7 +10,8 @@ const ctl={plan:{callsign:'LAT5403',origin:{icao:'LFPG'},dest:{icao:'EDDB'},gene
 const l=new Liaison({ctl});
 const packet=l.trackerTaxiDeparture();assert.equal(packet.rwy,'26R');assert.deepEqual(packet.points,[a,b,c]);
 assert.equal(packet.ways.length,2);assert.equal(packet.generatedAt,123);
-ctl.taxiRoute.holdingConfirmed=false;assert.equal(l.trackerTaxiDeparture(),null);
+ctl.taxiRoute.holdingConfirmed=false;const indicative=l.trackerTaxiDeparture();assert.equal(indicative.holdingConfirmed,false);assert.deepEqual(indicative.points,[a,b,c]);
+ctl.taxiRoute.holdingConfirmed=undefined;assert.equal(l.trackerTaxiDeparture(),null);
 ctl.taxiRoute.holdingConfirmed=true;ctl.phase='parking';assert.equal(l.trackerTaxiDeparture(),null);
 ctl.phase='taxi';ctl.lastUser.at-=5000;assert.equal(l.trackerTaxiDeparture(),null);
 ctl.lastUser.at=Date.now();ctl.depRwy.name='27R';assert.equal(l.trackerTaxiDeparture(),null);
