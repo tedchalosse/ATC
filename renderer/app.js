@@ -163,7 +163,7 @@ function renderTrafficDiagnostic() {
     if(tInfo?.ground?.enabled&&sample){
       const labels={position:'position',identite:'indicatif/type',vitesse:'vitesse',ancien:'ancien',precision:'précision',cap:'cap',piste:'sur piste',scene:'hors poste/voie'};
       const reasons=Object.entries(sample.rejected||{}).map(([k,n])=>n+' '+(labels[k]||k)).join(', ');
-      hint.push('Sol '+(sample.airport||'')+' : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(reasons?' (écartés : '+reasons+')':''));
+      hint.push('Sol '+(sample.airport||'')+' : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(Number.isFinite(sample.parked)?', '+sample.parked+' au poste et plafond '+sample.capacity:'')+(sample.headingScene?', '+sample.headingScene+' caps issus des postes MSFS':'')+(reasons?' (écartés : '+reasons+')':''));
     }
     $('trafficDiagMode').textContent=hint.join(' · ') || (S?.atc?.plan?'Modes ADS-B désactivés. Aucun trafic de remplacement.':
       'Charge un plan SimBrief pour activer les modes de trafic réel.');
