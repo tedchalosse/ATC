@@ -6,7 +6,7 @@ const {Diagnostics,positionState}=require('./traffic-diagnostics');
 const {observedMove,withinMotion,motionProgress,distanceToSegment}=require('./ground-motion');
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const position=p=>finite(p?.lat,-90,90)&&finite(p?.lon,-180,180);
-const CAP=12, MAX_SAMPLE_AGE=65000, CREATE_AGE=28000, LIVE_AGE=10000;
+const CAP=20, MAX_SAMPLE_AGE=65000, CREATE_AGE=28000, PARKED_CREATE_AGE=35000, LIVE_AGE=10000;
 const meters=(a,b)=>geo.nm(a,b)*geo.M_PER_NM;
 function segmentDistance(p,a,b) {
   const d=geo.nm(a,b);
@@ -21,7 +21,17 @@ function nearMovement(p,geometry) {
 }
 // readsb fournit rc en mètres (rayon de confinement, pas une erreur mesurée).
 // 186 m (NIC 8) est courant ; on garde le filtre de la scène et une marge locale élargie.
-const ownMargin=c=>Math.max(180,(c.rc||0)+150);
+const motionMargin=c=>Math.max(180,(c.rc||0)+150);
+// A stationary echo on exactly one real stand can be drawn closer to the
+// user, while taxiing traffic keeps the original separation.
+const ownMargin=c=>c.parked?Math.max(140,Math.min(280,(c.rc||0)+55)):motionMargin(c);
+const createAge=c=>c.parked?PARKED_CREATE_AGE:CREATE_AGE;
+function confirmedStand(a,geometry){
+  if(!position(a)||!finite(a.gs,0,1))return null;
+  const stands=(geometry?.stands||[]).filter(s=>position(s)&&finite(s.radius,10,75)&&
+    meters(a,s)<=Math.min(25,s.radius));
+  return stands.length===1?stands[0]:null;
+}
 const supportsGroundAirport=a=>/^[A-Z0-9]{4}$/.test(a?.icao||'')&&position(a)&&finite(a.alt,-1500,15000)&&RW.ends(a.runways).length>0;
 function groundCandidate(a,observedAt,now,airport,geometry,onReject=()=>{}) {
   const reject=why=>{onReject(why);return null;};
@@ -30,11 +40,13 @@ function groundCandidate(a,observedAt,now,airport,geometry,onReject=()=>{}) {
   if(!/^[0-9a-f]{6}$/.test(a.hex||'')||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(a.flight||'')||
     !/^[A-Z0-9]{2,4}$/.test(a.t||''))return reject('identite');
   if(!finite(a.gs,0,45))return reject('vitesse');
-  if(!finite(a.seen_pos,0,12)||!finite(observedAt,now-17000,now+3000))return reject('ancien');
+  const stand=confirmedStand(a,geometry);
+  if(!finite(a.seen_pos,0,stand?20:12)||!finite(observedAt,now-17000,now+3000))return reject('ancien');
   if(a.rc!=null&&!finite(a.rc,0,250))return reject('precision');
   const seenAt=Math.min(now,observedAt)-a.seen_pos*1000;
-  if(now-seenAt>20000)return reject('ancien');
-  const heading=finite(a.true_heading,0,360)?a.true_heading:a.track;
+  if(now-seenAt>(stand?30000:20000))return reject('ancien');
+  const headingSource=finite(a.true_heading,0,360)?'true':finite(a.track,0,360)?'track':stand&&finite(stand.hdg,0,360)?'scene':null;
+  const heading=headingSource==='true'?a.true_heading:headingSource==='track'?a.track:headingSource==='scene'?stand.hdg:null;
   if(!finite(heading,0,360))return reject('cap');
   // Pas d'objet immobile artificiel sur une piste occupée ; les arrivées natives restent séparées.
   const ends=RW.ends(airport.runways);
@@ -42,7 +54,7 @@ function groundCandidate(a,observedAt,now,airport,geometry,onReject=()=>{}) {
   // Le relevé doit correspondre à un poste ou une voie de la scène, sans déplacer le point ADS-B.
   if(!nearMovement(a,geometry))return reject('scene');
   return {lat:a.lat,lon:a.lon,alt:airport.alt,airport:airport.icao,track:heading,hex:a.hex,callsign:a.flight,
-    type:a.t,airline:a.flight.slice(0,3),gs:a.gs,seenAt,rc:a.rc??null,trueHeading:finite(a.true_heading,0,360)?a.true_heading:null};
+    type:a.t,airline:a.flight.slice(0,3),gs:a.gs,seenAt,rc:a.rc??null,trueHeading:finite(a.true_heading,0,360)?a.true_heading:null,parked:!!stand,headingSource};
 }
 class GroundTraffic {
   constructor({sim,source,model,clock=Date.now,log=()=>{}}) {
@@ -120,15 +132,16 @@ class GroundTraffic {
           if(c&&!this.contacts.has(c.callsign)&&!seenHex.has(c.hex)){this.contacts.set(c.callsign,c);seenHex.add(c.hex);}
         }
         this.observed=this.contacts.size;
-        this.sampleStats={airport:airport.icao,received:sample.groundReceived??sample.aircraft.length,usable:sample.aircraft.length,eligible:this.observed,rejected,at:t};
+        this.sampleStats={airport:airport.icao,received:sample.groundReceived??sample.aircraft.length,usable:sample.aircraft.length,eligible:this.observed,parked:[...this.contacts.values()].filter(c=>c.parked).length,headingScene:[...this.contacts.values()].filter(c=>c.headingSource==='scene').length,capacity:cap,rejected,at:t};
       }
     }
+    if(this.sampleStats)this.sampleStats.capacity=cap;
     const t=this.clock(),own=currentUser();
     if(epoch!==this.epoch||!isCurrent()||!this.validUser(own,airport,t)){await this.clear();return;}
     const unsafe=c=>blocked.has(c.callsign)||meters(own,c)<ownMargin(c)||
       contacts.some(a=>a.callsign===c.callsign||(a.onGround&&position(a)&&meters(a,c)<110));
     const corridorClear=(m,c,u,p=currentUser())=>{
-      if(!position(p)||distanceToSegment(p,m.from,m.to)<ownMargin(c))return false;
+      if(!position(p)||distanceToSegment(p,m.from,m.to)<motionMargin(c))return false;
       const others=[...contacts,...[...this.units.values()].filter(x=>x!==u&&!x.bad).flatMap(x=>{
         const live=this.telemetry(x,this.clock());
         return live?[live,x.c]:[x.c];
@@ -191,8 +204,8 @@ class GroundTraffic {
     let admitted=0;
     for(const c of [...this.contacts.values()].sort((a,b)=>meters(own,a)-meters(own,b))){
       const n=this.clock(),p=currentUser();
-      if(epoch!==this.epoch||!isCurrent()||!this.validUser(p,airport,n)||this.units.size>=cap||admitted>=2)break;
-      if(n-c.seenAt>CREATE_AGE||unsafe(c)||meters(p,c)<ownMargin(c)||this.units.has(c.callsign)||this.failed.has(c.hex)||
+      if(epoch!==this.epoch||!isCurrent()||!this.validUser(p,airport,n)||this.units.size>=cap||admitted>=3)break;
+      if(n-c.seenAt>createAge(c)||unsafe(c)||meters(p,c)<ownMargin(c)||this.units.has(c.callsign)||this.failed.has(c.hex)||
         [...this.units.values()].some(u=>u.c.hex===c.hex||meters(u.c,c)<110))continue;
       const model=this.model(c);
       if(!model||model.type!==c.type){
@@ -205,7 +218,7 @@ class GroundTraffic {
         const id=await this.sim.createGroundObserved(model.title,c);
         const u={id,c,observed:c,created:this.clock(),bad:false};
         // Une réponse tardive après changement de vol ne doit jamais laisser un objet orphelin.
-        if(epoch!==this.epoch||!isCurrent()||!this.validUser(currentUser(),airport,this.clock())||meters(currentUser(),c)<ownMargin(c)||this.clock()-c.seenAt>CREATE_AGE){
+        if(epoch!==this.epoch||!isCurrent()||!this.validUser(currentUser(),airport,this.clock())||meters(currentUser(),c)<ownMargin(c)||this.clock()-c.seenAt>createAge(c)){
           try{await this.sim.remove(id);}catch{u.bad=true;if(epoch===this.epoch)this.units.set(c.callsign,u);}
           continue;
         }
