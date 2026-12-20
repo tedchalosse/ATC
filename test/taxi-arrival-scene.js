@@ -1,0 +1,28 @@
+'use strict';
+const assert=require('node:assert/strict');
+const geo=require('../src/geo');
+const {TaxiNet}=require('../src/taxi');
+const lat=52.36,lon=13.50, ll=(x,z)=>({lat:lat+z/110540,lon:lon+x/(111320*Math.cos(lat*Math.PI/180))});
+const points=[{x:0,z:0},{x:1000,z:0},{x:1100,z:0},{x:1000,z:120}];
+const raw={lat,lon,points,names:['','D','F','L5'],parkings:[{x:1100,z:30,type:9,name:12,number:19,radius:25}],paths:[
+ {type:1,start:0,end:1,nameIndex:1},{type:1,start:1,end:2,nameIndex:2},{type:3,start:2,end:0,nameIndex:0},{type:1,start:1,end:3,nameIndex:3}]};
+const net=new TaxiNet(raw,[]);
+const pos=ll(450,8);
+const route=net.toStand(pos,()=>false,18);
+assert.equal(route.stand,'A19');
+assert.deepEqual(route.via.map(x=>x.twy),['D','F']);
+assert(route.startGapM<=9);
+assert(geo.nm(route.points[0],ll(450,0))*1852<.2,'start is on actual recorded segment');
+assert(geo.nm(pos,route.points[0])*1852<10);
+assert.equal(net.toStand(ll(450,120),()=>false,18),null,'missing local geometry must not jump to a distant point');
+assert.equal(net.toStand(ll(450,0),()=>true,18),null,'occupied gate');
+assert.equal(net.toStand(ll(1000,0),()=>false,18).stand,'A19','connected junction');
+const runwayOnly=new TaxiNet({...raw,paths:raw.paths.map((x,i)=>i===0?{...x,type:2,rwyName:'24R'}:x)},[]);
+assert.equal(runwayOnly.toStand(pos,()=>false,18),null,'no new ground route from middle of runway');
+const parallel=new TaxiNet({...raw,points:[...points,{x:0,z:16},{x:1000,z:16}],paths:[...raw.paths,{type:1,start:4,end:5,nameIndex:3}]},[]);
+assert.equal(parallel.toStand(pos,()=>false,18),null,'ambiguous parallel/disconnected segment');
+const noLink=new TaxiNet({...raw,paths:raw.paths.filter(p=>p.type!==3)},[]);
+const unlinked=noLink.toStand(pos,()=>false,18);
+assert.equal(unlinked.standLinked,false);
+assert(geo.nm(unlinked.points.at(-1),unlinked.standPos)*1852>25,'unverified final connector not drawn');
+console.log('Taxi arrivée : segment long, raccord réel, voie absente, ambiguïté, piste et raccord terminal vérifiés.');
