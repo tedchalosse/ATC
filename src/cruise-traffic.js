@@ -4,7 +4,8 @@
 const geo = require('./geo');
 const { pressureAlt } = require('./traffic-level');
 const LIVE_MS = 8500, ACQUIRE_MS = 30000, GUIDE_MS = 110000, KEEP_MS = 7 * 60000;
-const MAX_AI = 4;
+const MAX_AI = 8;
+const MAX_CREATE_PER_SAMPLE = 3, MAX_ATTEMPTS_PER_SAMPLE = 6;
 const SAMPLE_GAP_MS = 12000, STABLE_MS = 8000, DIAG_MS = 15*60000;
 const TARGET_BAND = 140, SAMPLE_DELTA = 35, TOTAL_DELTA = 150;
 const VERTICAL_REASON = {
@@ -230,7 +231,7 @@ class CruiseTraffic {
       } catch(e) { this.verticalState(u,'refused'); this.log('Croisière ADS-B : commande refusée ('+e.message+')'); }
     }
     if(!ready) { this.status=enabled?'waiting':'off';return; }
-    if (this.units.size>=cap || !isCurrent()) { if (!cap) this.status='cap'; return; }
+    if (this.units.size>=cap || !isCurrent()) { if (this.units.size>=cap) this.status='cap'; return; }
     if (now<this.next) return;
     this.next=now+120000;
     this.status='search';
@@ -248,7 +249,7 @@ class CruiseTraffic {
     this.log('Croisière ADS-B : '+sorted.length+' contact(s) compatible(s) avant sélection');
     let attempts=0, creations=0;
     for(const c of sorted){
-      if(epoch!==this.epoch || !isCurrent() || this.units.size>=cap || attempts>=4 || creations>=2)break;
+      if(epoch!==this.epoch || !isCurrent() || this.units.size>=cap || attempts>=MAX_ATTEMPTS_PER_SAMPLE || creations>=MAX_CREATE_PER_SAMPLE)break;
       if(blocked.has(c.callsign)||this.units.has(c.callsign)||this.tried.has(c.callsign))continue;
       attempts++;
       this.remember(c,'detected','observation ADS-B compatible',now);
