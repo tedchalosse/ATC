@@ -105,7 +105,7 @@ class Controller extends EventEmitter {
           !this.taxiRoute && this.depRwy && this.depRwy.name === this.taxiRunway) {
         const r = n.toRunway(this.lastUser, this.depRwy);
         if (r) {
-          this.taxiRoute = { points: [this.lastUser, ...r.points], via: r.via, to: 'piste ' + this.taxiRunway };
+          this.taxiRoute = { points: [this.lastUser, ...r.points], via: r.via, to: 'piste ' + this.taxiRunway, source: 'msfs', scenePoints:r.points, sceneNames:r.names, holdingConfirmed:r.holdingConfirmed };
           if (r.via?.length) this.sendMap('taxi to holding point runway ' + this.taxiRunway, r.via);
         }
       }
@@ -976,7 +976,7 @@ class Controller extends EventEmitter {
     let via = null;
     const net = this.taxiNet('dep');
     if (net && this.lastUser && this.depRwy) {
-      try { const r = net.toRunway(this.lastUser, this.depRwy); if (r) { this.taxiRoute = { points: [{ lat: this.lastUser.lat, lon: this.lastUser.lon }].concat(r.points), via: r.via, to: 'piste ' + rwy }; via = viaPhrase(r.via, lang); } } catch (e) { /* pas d'itinéraire */ }
+      try { const r = net.toRunway(this.lastUser, this.depRwy); if (r) { this.taxiRoute = { points: [{ lat: this.lastUser.lat, lon: this.lastUser.lon }].concat(r.points), via: r.via, to: 'piste ' + rwy, source: 'msfs', scenePoints:r.points, sceneNames:r.names, holdingConfirmed:r.holdingConfirmed }; via = viaPhrase(r.via, lang); } } catch (e) { /* pas d'itinéraire */ }
     }
     if (rwy) this.sendMap('taxi to holding point runway ' + rwy, this.taxiRoute?.via);
     return this.say('ground', 'dep', [fr ? 'roulez point d’arrêt piste' : 'taxi to holding point runway', P.runway(rwy, lang), via ? ',' : '', via,

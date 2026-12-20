@@ -143,7 +143,7 @@ class TaxiNet {
     // le point le plus près du seuil (piste entière), sauf s'il impose un détour énorme
     const best = cands.reduce((b, c) => (c.along < b.along - 50 && sp.dist.get(c.p.id) < sp.dist.get(b.p.id) * 1.6 + 400 ? c : b), cands.sort((a, b) => sp.dist.get(a.p.id) - sp.dist.get(b.p.id))[0]);
     const path = this.pathTo(sp, best.p.id);
-    return path ? this.describe(path) : null;
+    return path ? { ...this.describe(path), holdingConfirmed: best.hold === true } : null;
   }
 
   // itinéraire jusqu'à une porte libre (occupied(n) : vrai si un avion y est déjà)

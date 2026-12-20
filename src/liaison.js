@@ -88,6 +88,42 @@ class Liaison {
     };
   }
 
+  trackerTaxiDeparture() {
+    const {plan, phase, lastUser, taxiRoute:route, taxiRunway:rwy, depRwy, dep} = this.ctl;
+    if (!plan || !['taxi','holding','takeoff'].includes(phase) || lastUser?.onGround !== true ||
+        !Number.isFinite(lastUser.at) || Math.abs(Date.now()-lastUser.at)>4000 ||
+        route?.source !== 'msfs' || !rwy || depRwy?.name !== rwy || dep?.icao !== plan.origin?.icao ||
+        (this.ctl.usableRunway && !this.ctl.usableRunway('dep',rwy)) || !Array.isArray(route.scenePoints) ||
+        route.scenePoints.length<2 || route.scenePoints.length>500 || !Array.isArray(route.sceneNames) ||
+        route.sceneNames.length!==route.scenePoints.length-1 || !Array.isArray(route.via) ||
+        route.holdingConfirmed !== true) return null;
+    const valid = p => Number.isFinite(p?.lat) && Number.isFinite(p?.lon) && Math.abs(p.lat)<=90 && Math.abs(p.lon)<=180;
+    if (!valid(depRwy.threshold) || !route.scenePoints.every(valid)) return null;
+    const point = p => ({lat:+p.lat.toFixed(7),lon:+p.lon.toFixed(7)});
+    const pts = route.scenePoints.map(point);
+    // Inclure les raccords du trajet même si l'aéroport est immense ; pas de connexion inventée jusqu'à l'avion.
+    const nearby = this.ctl.taxiNet('dep')?.mapGeometry()?.paths || [];
+    const key = p => p.lat.toFixed(7)+','+p.lon.toFixed(7);
+    const routeKeys = new Set(pts.map(key));
+    const dist = p => Math.hypot((p.lat-lastUser.lat)*110540,(p.lon-lastUser.lon)*111320*Math.cos(lastUser.lat*Math.PI/180));
+    const ways = nearby.filter(w=>valid(w.a)&&valid(w.b))
+      .sort((a,b)=>Number(routeKeys.has(key(b.a))&&routeKeys.has(key(b.b)))-Number(routeKeys.has(key(a.a))&&routeKeys.has(key(a.b))) ||
+        Math.min(dist(a.a),dist(a.b))-Math.min(dist(b.a),dist(b.b))).slice(0,200).map(w=>{
+          const a=point(w.a), b=point(w.b);
+          return {k:w.parking?'lane':'twy',ref:w.name||'',g:[[a.lat,a.lon],[b.lat,b.lon]]};
+      });
+    const pairs = new Set();
+    for(const end of require('./runways').ends(dep.runways)){
+      if(pairs.has(end.pair)||!valid(end.threshold)||!valid(end.end))continue;
+      pairs.add(end.pair);
+      const a=point(end.threshold),b=point(end.end);
+      ways.push({k:'rwy',ref:end.pair,g:[[a.lat,a.lon],[b.lat,b.lon]]});
+    }
+    return {app:'ATC',schema:1,source:'msfs',callsign:plan.callsign,origin:plan.origin.icao,
+      dest:plan.dest.icao,generatedAt:plan.generatedAt||null,rwy,threshold:point(depRwy.threshold),
+      holdingConfirmed:true,points:pts,names:route.sceneNames,via:route.via,ways};
+  }
+
   trackerTaxiArrival() {
     const { plan, phase, lastUser, taxiRoute: route } = this.ctl;
     if (!plan || phase !== 'parking' || !lastUser?.onGround || route?.source !== 'msfs' ||
@@ -113,6 +149,7 @@ class Liaison {
     if (req.headers.origin) return this.reply(res, 403, { error: 'refusé' });
     const url = (req.url || '').split('?')[0];
     if (req.method === 'GET' && url === '/tracker/departure') return this.reply(res, 200, this.trackerDeparture());
+    if (req.method === 'GET' && url === '/tracker/taxi-departure') return this.reply(res, 200, this.trackerTaxiDeparture());
     if (req.method === 'GET' && url === '/tracker/taxi-arrival') return this.reply(res, 200, this.trackerTaxiArrival());
     if (req.method === 'GET' && url === '/copilote/etat') {
       if (!this.connected) this.log('Copilote relié');
