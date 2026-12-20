@@ -25,7 +25,7 @@ function runwayClear(a,b,airport){
 }
 function observedMove(a,b,geometry,airport){
   if(!valid(a)||!valid(b)||a.hex!==b.hex||a.callsign!==b.callsign||a.type!==b.type||
-     a.airport!==b.airport||a.airport!==airport?.icao||![a.seenAt,b.seenAt,a.gs,b.gs].every(Number.isFinite))return null;
+     a.airport!==b.airport||a.airport!==airport?.icao||a.headingSource==='scene'||b.headingSource==='scene'||![a.seenAt,b.seenAt,a.gs,b.gs].every(Number.isFinite))return null;
   const seconds=(b.seenAt-a.seenAt)/1000, distance=meters(a,b), kt=distance/seconds/0.514444;
   if(seconds<15||seconds>65||distance<20||distance>240||kt<0.7||kt>16||
     Math.max(a.gs,b.gs)<1.5||kt>Math.max(a.gs,b.gs)+3||!runwayClear(a,b,airport))return null;
