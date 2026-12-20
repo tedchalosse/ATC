@@ -17,6 +17,8 @@ const DEF_FAC = 3;
 const EVT_FRAME_TRAFFIC=70;
 const { FramePressure }=require('./frame-pressure');
 const DEF_NAV_APPROACH = 8;
+const DEF_PARKING_AIRLINES=9;
+const parkingAirlines=require('./parking-airlines');
 const navApproach = require('./approach-navdata');
 const DEF_TAXI = 4; // réseau de roulage (points, parkings, chemins, noms)
 let nextReq = 100;
@@ -57,6 +59,7 @@ class Sim extends EventEmitter {
     this.objReq = new Map();
     this.nativeReq=new Map();
     this.nativeState=new Map();
+    this.groundObservedIds=new Set();
     this.stopped = false;
     this.expiredCruise = new Set();
   }
@@ -132,6 +135,12 @@ class Sim extends EventEmitter {
       this.navApproachSupported=true;
     } catch { /* older SimConnect: keep documented fallback profiles */ }
 
+    this.parkingAirlinesSupported=false;
+    try {
+      for(const field of parkingAirlines.fields)h.addToFacilityDefinition(DEF_PARKING_AIRLINES,field);
+      this.parkingAirlinesSupported=true;
+    } catch { /* optional SDK data */ }
+
     h.on('simObjectData', (d) => {
       const b = d.data;
       if (d.requestID===REQ_LOCAL_CLOCK) {
@@ -193,6 +202,7 @@ class Sim extends EventEmitter {
       try {
         const b = d.data;
         if (p.navApproach) { navApproach.consume(p.data,d,rwyName); return; }
+        if(p.parkingAirlines){parkingAirlines.collect(p.data,d);return;}
         if (p.taxi) {
           const t = p.data, i = d.itemIndex;
           if (d.type === 0) { t.lat = f64(b); t.lon = f64(b); }
@@ -216,7 +226,7 @@ class Sim extends EventEmitter {
           const type = b.readInt32(), hz = b.readInt32(), name = String(b.readString64() || '').trim();
           if (FREQ_TYPES[type] && hz > 0) p.data.freqs.push({ type: FREQ_TYPES[type], mhz: Math.round(hz / 1000) / 1000, name });
         }
-      } catch (e) { if(p.navApproach)p.data.invalid=true; /* champ illisible : on garde le reste */ }
+      } catch (e) { if(p.navApproach||p.parkingAirlines)p.data.invalid=true; /* champ illisible : on garde le reste */ }
     });
     h.on('facilityDataEnd', (d) => {
       const p = this.facReq.get(d.userRequestId);
@@ -235,7 +245,7 @@ class Sim extends EventEmitter {
     });
     const lost = () => {
       if (this.handle !== h) return;
-      this.connected = false; this.handle = null; this.user = null; this.framePressure.reset(); this.frameSubscription=null; this.live.clear(); this.objReq.clear(); this.nativeReq.clear(); this.nativeState.clear();
+      this.connected = false; this.handle = null; this.user = null; this.framePressure.reset(); this.frameSubscription=null; this.live.clear(); this.objReq.clear(); this.nativeReq.clear(); this.nativeState.clear(); this.groundObservedIds.clear();
       for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('Simulateur déconnecté')); }
       this.pending.clear(); this.expiredCruise.clear(); this.cruiseRouteHandle=null;
       this.emit('status', this.status());
@@ -303,6 +313,7 @@ class Sim extends EventEmitter {
     Object.assign(init,{latitude:contact.lat,longitude:contact.lon,altitude:contact.alt,
       heading:contact.track,onGround:true,airspeed:0});
     return this.wait(req,h.aICreateNonATCAircraft(title,contact.callsign,init,req),8500,'Création ADS-B sol')
+      .then(id=>{if(this.handle===h)this.groundObservedIds.add(id);return id;})
       .catch(e=>{
         if(this.handle===h&&/pas de réponse/.test(e.message)){
           this.expiredCruise.add(req);
@@ -310,6 +321,26 @@ class Sim extends EventEmitter {
         }
         throw e;
       });
+  }
+  // MSFS SDK: ON_GROUND for taxi, REVERSE (first waypoint only) for
+  // observed backing. A single observed endpoint, never a generated route.
+  // https://docs.flightsimulator.com/msfs2024/retail/programming-apis/simconnect/api-reference/structures-and-enumerations/simconnect_waypoint_flags/
+  async setGroundObservedWaypoint(objectId, target, kt, reverse=false) {
+    const h=this.handle;
+    if(!h||!this.groundObservedIds.has(objectId)||!this.objReq.has(objectId)||
+       ![target?.lat,target?.lon,kt].every(Number.isFinite)||Math.abs(target.lat)>90||Math.abs(target.lon)>180||
+       kt<2||kt>(reverse?4:12))throw new Error('Déplacement ADS-B sol invalide');
+    if(this.cruiseRouteHandle!==h){
+      h.addToDataDefinition(DEF_CRUISE_ROUTE,'AI WAYPOINT LIST','number',SimConnectDataType.WAYPOINT);
+      this.cruiseRouteHandle=h;
+    }
+    const waypoint=Object.assign(new Waypoint(),{latitude:target.lat,longitude:target.lon,altitude:0,speed:kt,
+      flags:SimConnectConstants.WAYPOINT_ON_GROUND|SimConnectConstants.WAYPOINT_ALTITUDE_IS_AGL|
+        SimConnectConstants.WAYPOINT_SPEED_REQUESTED|(reverse?SimConnectConstants.WAYPOINT_REVERSE:0)});
+    const req=newReq(), sendId=h.setDataOnSimObject(DEF_CRUISE_ROUTE,objectId,[waypoint]);
+    const p=this.wait(req,sendId,4000,'Déplacement ADS-B sol');
+    const timer=setTimeout(()=>{const x=this.pending.get(req);if(x){this.pending.delete(req);clearTimeout(x.timer);x.resolve(true);}},800);
+    try{return await p;}finally{clearTimeout(timer);this.sends.delete(sendId);}
   }
   createGuidedCruise(title, contact) { return this.createGuidedTraffic(title,contact,false); }
   createGuidedTerminal(title, contact) { return this.createGuidedTraffic(title,contact,true); }
@@ -367,7 +398,7 @@ class Sim extends EventEmitter {
     const req = this.objReq.get(objectId);
     // En cas de refus immédiat, garder le suivi pour réessayer au prochain relevé.
     if (this.handle) await this.handle.aIRemoveObject(objectId, newReq());
-    this.live.delete(objectId); this.objReq.delete(objectId); this.nativeReq.delete(objectId); this.nativeState.delete(objectId);
+    this.live.delete(objectId); this.objReq.delete(objectId); this.nativeReq.delete(objectId); this.nativeState.delete(objectId); this.groundObservedIds.delete(objectId);
     if (!this.handle) return Promise.resolve();
     try { if (req != null) this.handle.requestDataOnSimObject(req, DEF_AI, objectId, SimConnectPeriod.NEVER); } catch (e) { /* rien */ }
     return Promise.resolve();
@@ -397,6 +428,18 @@ class Sim extends EventEmitter {
       this.facReq.set(req,{navApproach:true,data,timer,resolve:d=>resolve(d?navApproach.complete(d):null)});
       try { this.sends.set(this.handle.requestFacilityData(DEF_NAV_APPROACH,req,icao),req); }
       catch { clearTimeout(timer);this.facReq.delete(req);resolve(null); }
+    });
+  }
+
+  airportParkingAirlines(icao){
+    if(!this.handle||!this.parkingAirlinesSupported)return Promise.resolve(null);
+    const req=newReq();
+    return new Promise(resolve=>{
+      const data={parking:new Map(),airlines:new Map()};
+      const timer=setTimeout(()=>{this.facReq.delete(req);resolve(null);},15000);
+      this.facReq.set(req,{parkingAirlines:true,data,timer,resolve:d=>resolve(d?parkingAirlines.complete(d):null)});
+      try{this.sends.set(this.handle.requestFacilityData(DEF_PARKING_AIRLINES,req,icao),req);}
+      catch{clearTimeout(timer);this.facReq.delete(req);resolve(null);}
     });
   }
 
