@@ -44,6 +44,9 @@ assert.equal(PP.callsign('NAX1793','fr').text,'Nor Shuttle 1793');
 assert.deepEqual(PP.callsign('AEA83CT','fr'),{text:'Europa 83CT',say:'Europa 83 Charlie Tango'});
 assert.deepEqual(PP.callsign('AEA83CT','en'),{text:'Europa 83CT',say:'Europa eight three Charlie Tango'});
 assert.equal(PP.callsign('AEE83CT','fr').say,'Aegean 83 Charlie Tango');
+// Airportal (portail gouvernemental coréen, fiche SunExpress 2024) : SXS / SUNEXPRESS.
+assert.deepEqual(PP.callsign('SXS8UC','fr'),{text:'SunExpress 8UC',say:'SunExpress 8 Uniform Charlie'});
+assert.deepEqual(PP.callsign('SXS8UC','en'),{text:'SunExpress 8UC',say:'SunExpress eight Uniform Charlie'});
 {
   const c=setup('center',{callsign:'AEA83CT',alt:34500,source:'adsb',gs:450});
   c.settings.lang='fr';
