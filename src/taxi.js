@@ -82,7 +82,7 @@ class TaxiNet {
           name: e.name, parking: e.type === PATH_PARKING });
       }
     }
-    const stands = this.parkings.map(p => ({ lat: p.lat, lon: p.lon, name: standName(p), radius: p.radius }));
+    const stands = this.parkings.map(p => ({ lat: p.lat, lon: p.lon, name: standName(p), radius: p.radius, hdg:p.hdg }));
     return { paths, stands };
   }
 
