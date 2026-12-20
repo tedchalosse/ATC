@@ -59,6 +59,23 @@ const franceCombined = new Map([
   ['Paris', 120.955], ['Bordeaux', 130.230], ['Brest', 132.830], ['Reims', 135.505], ['Marseille', 128.850]
 ]);
 
+// Positions groupées des réseaux de simulation, sans secteurs Upper séparés.
+// Ne pas utiliser pour des opérations réelles. Un FIR sans canal publié reste inconnu.
+const simulationCombined = new Map([
+  ['Bremen', {freq:125.025, name:'Bremen Radar', source:'IVAO EDWW_CTR', url:'https://de.ivao.aero/prozeduren/edww/e/'}],
+  ['Langen', {freq:136.955, name:'Langen Radar', source:'IVAO EDGG_CTR', url:'https://de.ivao.aero/prozeduren/edgg/n/'}],
+  ['München', {freq:134.150, name:'München Radar', source:'IVAO EDMM_CTR', url:'https://de.ivao.aero/prozeduren/edmm/mm-s/'}],
+  ['Amsterdam', {freq:125.750, name:'Amsterdam Radar', source:'IVAO EHAA_CTR', url:'https://nl.ivao.aero/downloads/atcops/EHAA_sectorisation.pdf'}],
+  ['Brussels', {freq:131.100, name:'Brussels Control', source:'IVAO EBBU_CTR', url:'https://nl.ivao.aero/downloads/atcops/LOA-EDYY-EHAA.pdf'}],
+  ['Scottish', {freq:124.500, name:'Scottish Control', source:'IVAO EGPX_CTR', url:'https://wiki.ivao.aero/en/home/divisions/xu/atc/enroute/procedures/egpx-scottish-control'}],
+  ['London', {freq:132.605, name:'London Control', source:'IVAO EGTT_CTR', url:'https://nl.ivao.aero/downloads/atcops/LOA-XU-EHAA.pdf'}],
+  ['København', {freq:133.155, name:'Copenhagen Control', source:'IVAO EKDK_CTR', url:'https://nl.ivao.aero/downloads/atcops/LOA-XN-EHAA.pdf'}]
+]);
+function combinedInfo(name, freq) {
+  const item = simulationCombined.get(name);
+  return item && item.freq === freq ? item : null;
+}
+
 function frequency(name, pos) {
   if (!pos) return null;
   const level = pos.ialt ?? pos.alt;
@@ -72,7 +89,8 @@ function frequency(name, pos) {
   if (name === 'Lisboa' && contains(data['LPPC-I'].polygons,pos)) return 132.255;
   if (name === 'Lisboa' && level > 0 && level < 33500 && contains(data['LPPC-W'].polygons,pos)) return 131.325;
   if (franceCombined.has(name) && centerAt(pos) === name) return franceCombined.get(name);
+  if (simulationCombined.has(name) && centerAt(pos) === name) return simulationCombined.get(name).freq;
   return null;
 }
 
-module.exports = { centerAt, frequency, centerId: name => byName.get(name) };
+module.exports = { centerAt, frequency, combinedInfo, centerId: name => byName.get(name) };
