@@ -209,6 +209,14 @@ async function loadAirports() {
   ctl.setAirports(d, a);
   for (const x of [d, a]) if (x) { airports[x.icao] = x; log(x.icao + ' : ' + x.runways.length + ' pistes, ' + x.freqs.length + ' fréquences'); }
   loadTaxi();
+  if (a) {
+    // Separate optional request; the runway/ATC service remains available immediately.
+    sim.airportApproaches(a.icao).then(procedures=>{
+      if(!sim.connected||ctl.arr!==a)return;
+      a.navApproaches=procedures||[];
+      log(a.icao+' : procédures de finale MSFS '+(procedures?procedures.length+' reçues':'indisponibles'));
+    }).catch(()=>{});
+  }
 }
 // réseau des taxiways (départ et arrivée), pour donner l'itinéraire de roulage « via … »
 const taxiLoading = new Set(), taxiFailed = new Map();
@@ -593,3 +601,4 @@ app.on('before-quit', async (e) => {
   app.quit();
 });
 app.on('window-all-closed', () => app.quit());
+

@@ -1121,7 +1121,7 @@ class Controller extends EventEmitter {
       this.flags.missed.stage = 'rejoin';
       const rwy = this.arrRwy?.name;
       if (rwy) this.recordTrackerArrival(rwy, 'expected');
-      if (!approach.ilsProfile(this.plan.dest.icao,rwy)) {
+      if (!approach.ilsProfile(this.plan?.dest.icao, rwy, this.arr, this.plan?.dest.approach)) {
         return this.say('approach','arr',[fr ?
           'identifié, poursuivez la procédure publiée si disponible, annoncez vos intentions ; nouvelle approche non confirmée' :
           'radar contact, continue the published procedure if available, advise intentions; no approach clearance']);
@@ -1264,7 +1264,7 @@ class Controller extends EventEmitter {
     const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt, matches, this.arr?.alt || 0);
     if (target) return target;
     if (this.descentProfile.haneda && matches) return null;
-    const profile = this.arrRwy && approach.ilsProfile(this.plan.dest.icao, this.arrRwy.name);
+    const profile = this.arrRwy && approach.ilsProfile(this.plan?.dest.icao, this.arrRwy.name, this.arr, this.plan?.dest.approach);
     const enroute = this.station === 'center' && this.phaseIs('cruise', 'climb', 'descent');
     const beforeApproach = this.station === 'approach' && this.phaseIs('descent', 'approach') &&
       !this.flags.ilsPending && !this.flags.ilsReady && !this.flags.goAroundAt &&
@@ -1433,7 +1433,7 @@ class Controller extends EventEmitter {
     if(!this.setRunwayChoice(role,info.flight,request).ok)return false;
     if(role==='arr') {
       this.arrivalSpacing=null;this.spacingVector=null;
-      const ils=!!(this.arr?.ilsRunways?.includes(request)||approach.ilsProfile(this.plan.dest.icao,request));
+      const ils=!!(this.arr?.ilsRunways?.includes(request)||approach.ilsProfile(this.plan?.dest.icao, request, this.arr, this.plan?.dest.approach));
       const star=request===this.plan.dest.runway?this.plan.star||'':'';
       this.flags.arrivalBriefRunway=request;
       this.flags.arrivalCommittedRunway=request;
@@ -1449,7 +1449,7 @@ class Controller extends EventEmitter {
 
   spacingVectorContext() {
     const user=this.lastUser, runway=this.arrRwy;
-    const profile=approach.ilsProfile(this.plan?.dest.icao,runway?.name);
+    const profile=approach.ilsProfile(this.plan?.dest.icao, runway?.name, this.arr, this.plan?.dest.approach);
     const starMin=this.descentProfile && user ? descent.minimumAhead(this.descentProfile,user) : null;
     return {user,runway,profile,starMin,airport:this.arr,contacts:this.aircraft,now:this.now(),clearedFt:this.clearedFt};
   }
@@ -1726,7 +1726,7 @@ class Controller extends EventEmitter {
       return;
     }
     if (m.stage!=='rejoin' || !m.left || !g || !this.usableRunway('arr',runway.name)) return;
-    const profile=approach.ilsProfile(this.plan.dest.icao,runway.name);
+    const profile=approach.ilsProfile(this.plan?.dest.icao, runway.name, this.arr, this.plan?.dest.approach);
     const cdg=this.plan.dest.icao==='LFPG' && runway.name==='27R';
     const tokyo=haneda.matchingIls(this.plan,runway.name,this.descentProfile);
     if (tokyo ? !haneda.readyForIls(g,user) :
@@ -1841,7 +1841,7 @@ class Controller extends EventEmitter {
         }
         if (this.continueDescent(user)) break;
         if (!this.flags.ilsReady && this.handleHaneda34L(user,e)) break;
-        const profile = e && approach.ilsProfile(this.plan.dest.icao, e.name);
+        const profile = e && approach.ilsProfile(this.plan?.dest.icao, e.name, this.arr, this.plan?.dest.approach);
         const ils = e && (profile || this.arr?.ilsRunways?.includes(e.name));
         if (ils && !this.flags.ilsReady) {
           const geometry = approach.finalGeometry(e, user);

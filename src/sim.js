@@ -16,6 +16,8 @@ const DEF_LOCAL_CLOCK=7, REQ_LOCAL_CLOCK=7;
 const DEF_FAC = 3;
 const EVT_FRAME_TRAFFIC=70;
 const { FramePressure }=require('./frame-pressure');
+const DEF_NAV_APPROACH = 8;
+const navApproach = require('./approach-navdata');
 const DEF_TAXI = 4; // réseau de roulage (points, parkings, chemins, noms)
 let nextReq = 100;
 const f64 = (b) => { try { return b.readFloat64(); } catch (e) { return NaN; } };
@@ -123,6 +125,13 @@ class Sim extends EventEmitter {
       'OPEN TAXI_NAME', 'NAME', 'CLOSE TAXI_NAME',
       'CLOSE AIRPORT']) h.addToFacilityDefinition(DEF_TAXI, f);
 
+    // Optional definition: an unsupported facility member must not disable normal airport/flight data.
+    this.navApproachSupported=false;
+    try {
+      for (const f of navApproach.fields) h.addToFacilityDefinition(DEF_NAV_APPROACH,f);
+      this.navApproachSupported=true;
+    } catch { /* older SimConnect: keep documented fallback profiles */ }
+
     h.on('simObjectData', (d) => {
       const b = d.data;
       if (d.requestID===REQ_LOCAL_CLOCK) {
@@ -183,6 +192,7 @@ class Sim extends EventEmitter {
       if (!p) return;
       try {
         const b = d.data;
+        if (p.navApproach) { navApproach.consume(p.data,d,rwyName); return; }
         if (p.taxi) {
           const t = p.data, i = d.itemIndex;
           if (d.type === 0) { t.lat = f64(b); t.lon = f64(b); }
@@ -206,7 +216,7 @@ class Sim extends EventEmitter {
           const type = b.readInt32(), hz = b.readInt32(), name = String(b.readString64() || '').trim();
           if (FREQ_TYPES[type] && hz > 0) p.data.freqs.push({ type: FREQ_TYPES[type], mhz: Math.round(hz / 1000) / 1000, name });
         }
-      } catch (e) { /* champ illisible : on garde le reste */ }
+      } catch (e) { if(p.navApproach)p.data.invalid=true; /* champ illisible : on garde le reste */ }
     });
     h.on('facilityDataEnd', (d) => {
       const p = this.facReq.get(d.userRequestId);
@@ -378,6 +388,17 @@ class Sim extends EventEmitter {
     });
   }
   airport(icao) { return this.airportFull(icao); }
+  airportApproaches(icao) {
+    if (!this.handle || !this.navApproachSupported) return Promise.resolve(null);
+    const req=newReq();
+    return new Promise(resolve=>{
+      const data={approaches:new Map(),legs:new Map()};
+      const timer=setTimeout(()=>{this.facReq.delete(req);resolve(null);},12000);
+      this.facReq.set(req,{navApproach:true,data,timer,resolve:d=>resolve(d?navApproach.complete(d):null)});
+      try { this.sends.set(this.handle.requestFacilityData(DEF_NAV_APPROACH,req,icao),req); }
+      catch { clearTimeout(timer);this.facReq.delete(req);resolve(null); }
+    });
+  }
 
   // réseau de roulage d'un aéroport (peut être gros : 60 s au plus)
   airportTaxi(icao) {
@@ -402,3 +423,4 @@ function explain(name) {
 }
 
 module.exports = { Sim, explain, rwyName };
+

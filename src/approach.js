@@ -2,6 +2,7 @@
 
 const geo = require('./geo');
 const RW = require('./runways');
+const navApproach=require('./approach-navdata');
 
 // SIA LFBD IAC RWY 23 et 29 FNA ILS/LOC, cycle du 26 NOV 2026.
 // 3 000 ft au début de la finale ; distance du FAF au seuil sur les deux cartes.
@@ -19,10 +20,21 @@ const profiles = {
   },
   // SIA LFBO FNA ILS Z LOC Z, eAIP 26 NOV 2026 : IO32R à 11,3 NM
   // du seuil (11,5 DME TD), 3 000 ft QNH. Ne pas confondre avec le FAP.
-  LFBO: { '32R': { ft: 3000, ifNm: 11.3, variant: 'Z' } }
+  LFBO: { '32R': { ft: 3000, ifNm: 11.3, variant: 'Z' } },
+  // DFS AD2 EDDB ILS Z 24R, 03 OCT 2024: UBURU 4 000 ft, 11.9 NM threshold.
+  // https://lubb.berlin-brandenburg.de/wp-content/uploads/Anlage-5-DFS-Vorstellung-PBN-Umstellung.pdf#page=31
+  EDDB: { '24R': { ft: 4000, ifNm: 11.9, variant: 'Z' } }
 };
 const referenceNm = profile => profile.ifNm ?? profile.fafNm;
-const ilsProfile = (icao, runway) => profiles[icao]?.[runway] || null;
+function ilsProfile(icao, runway, airport, plannedApproach) {
+  const known=profiles[icao]?.[runway];
+  if(icao==='EDDB'&&known) {
+    const variant=navApproach.plannedVariant(plannedApproach,runway);
+    if(variant===undefined||variant==='Z')return known;
+    return navApproach.profile(airport,runway,plannedApproach);
+  }
+  return known || navApproach.profile(airport,runway,plannedApproach);
+}
 
 function finalGeometry(runway, user) {
   const pos = RW.project(runway, user);
@@ -36,6 +48,12 @@ function interceptAltitude(profile, geometry, user) {
   if (!profile || !Number.isFinite(user.ialt) || geometry.heading == null || geometry.heading > 95) return null;
   const { ahead, cross } = geometry;
   const ref = referenceNm(profile);
+  if (profile.source==='MSFS-navdata') {
+    // No invented intermediate level, and no descent outside the straight
+    // corridor for a profile without independently documented STAR minima.
+    if(ahead<ref+2.5||ahead>45||cross>1.25||geometry.heading>40)return null;
+    return user.ialt-profile.ft<=(ahead-ref-1)*350?profile.ft:null;
+  }
   if (profile.ifNm != null) {
     // L'IF impose un palier avant la finale. Le couloir et la pente de planification
     // sont uniquement des garde-fous du simulateur, pas une MVA publiée.
@@ -72,3 +90,4 @@ function extensionOffer(icao, runway, profile, geometry, user) {
 }
 
 module.exports = { ilsProfile, finalGeometry, interceptAltitude, readyForIls, referenceNm, extensionOffer };
+

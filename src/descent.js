@@ -41,6 +41,19 @@ function profile(plan) {
   const oshima = haneda.starRoute(plan, points);
   if (oshima) return { points, tod, restrictions: oshima, haneda: true };
   const star = procedureId(plan.star);
+  // DFS EDDB RNAV transition KLF24R (03 OCT 2024). Explicit ordered route
+  // only; calculated navlog altitudes are not used as restrictions.
+  // https://lubb.berlin-brandenburg.de/wp-content/uploads/Anlage-5-DFS-Vorstellung-PBN-Umstellung.pdf#page=9
+  if(plan.dest.icao==='EDDB'&&plan.dest.runway==='24R'&&
+      (star==='KLF24R'||points.some(p=>procedureId(p.via)==='KLF24R'))) {
+    const ordered=['KLF','DB481','DB471'];
+    const i=points.findIndex(p=>p.ident==='KLF');
+    const terminal=points.slice(i).filter(p=>!['TOD','TOC'].includes(p.ident));
+    if(i>=0&&ordered.every((ident,n)=>terminal[n]?.ident===ident)&&
+      terminal.slice(0,3).every(p=>points.filter(x=>x.ident===p.ident).length===1)) {
+      return {points,tod,restrictions:[{...terminal[1],min:80,max:null},{...terminal[2],min:60,max:null}],berlin:true};
+    }
+  }
   const published = plan.dest.icao === 'LFBD' && Object.hasOwn(LFBD_STAR, star) ? LFBD_STAR[star] : {};
   const terminal = points.filter((p, i) => descendFix(p) && procedureId(p.via) === star ||
     descendFix(points[i + 1] || {}) && procedureId(points[i + 1].via) === star);
@@ -126,7 +139,7 @@ function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
   }
 
   // Les paliers sous WEDGE sont gérés par le raccord ILS Z, pas par le navlog.
-  if (data.haneda && runwayMatches) return null;
+  if ((data.haneda || data.berlin) && runwayMatches) return null;
 
   // Les altitudes calculées du navlog peuvent guider le profil en route. Elles ne servent
   // pas à inventer une clairance d'approche ou une altitude minimale certifiée.
@@ -185,3 +198,4 @@ function descentDue(data, user, target, distanceToAirport, elevation) {
 }
 
 module.exports = { profile, nextClearance, descentDue, topOfDescent, minimumAhead, enrouteFallback, directCandidate, holdReason };
+
