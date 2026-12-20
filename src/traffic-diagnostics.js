@@ -64,7 +64,7 @@ function airportGroundStatus({user,airport,positions=[],diagnostics=[],enabled,c
     if(Number.isFinite(a.gs)&&a.gs>3)rolling++;
     nearestNm=nearestNm==null?dist:Math.min(nearestNm,dist);
     if(a.source==='airport-sim')sourceCounts.simulated++;
-    else if(a.source==='adsb-terminal'||a.source==='adsb')sourceCounts.observed++;
+    else if(a.source==='adsb-terminal'||a.source==='adsb'||a.source==='adsb-ground')sourceCounts.observed++;
     else sourceCounts.scheduled++;
   }
   if(local.size) return result('confirmed',{...empty,ground:local.size,rolling,nearestNm});

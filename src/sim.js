@@ -283,6 +283,24 @@ class Sim extends EventEmitter {
         throw e;
       });
   }
+  createGroundObserved(title, contact) {
+    const h=this.handle;
+    if(!h || !/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(contact?.callsign||'') ||
+       ![contact.lat,contact.lon,contact.alt,contact.track].every(Number.isFinite) ||
+       Math.abs(contact.lat)>90||Math.abs(contact.lon)>180||contact.alt< -500||contact.alt>1500||
+       contact.track<0||contact.track>360) return Promise.reject(new Error('Position ADS-B au sol invalide'));
+    const req=newReq(),init=new InitPosition();
+    Object.assign(init,{latitude:contact.lat,longitude:contact.lon,altitude:contact.alt,
+      heading:contact.track,onGround:true,airspeed:0});
+    return this.wait(req,h.aICreateNonATCAircraft(title,contact.callsign,init,req),8500,'Création ADS-B sol')
+      .catch(e=>{
+        if(this.handle===h&&/pas de réponse/.test(e.message)){
+          this.expiredCruise.add(req);
+          setTimeout(()=>this.expiredCruise.delete(req),60000).unref?.();
+        }
+        throw e;
+      });
+  }
   createGuidedCruise(title, contact) { return this.createGuidedTraffic(title,contact,false); }
   createGuidedTerminal(title, contact) { return this.createGuidedTraffic(title,contact,true); }
   createGuidedTraffic(title, contact, terminal) {

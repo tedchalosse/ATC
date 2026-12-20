@@ -3,6 +3,6 @@
 function observedTraffic(enabled, ...groups) {
   if (!enabled) return [];
   return groups.flatMap(group => (group || []).filter(contact =>
-    contact?.source === 'adsb' || contact?.source === 'adsb-terminal'));
+    contact?.source === 'adsb' || contact?.source === 'adsb-terminal' || contact?.source === 'adsb-ground'));
 }
 module.exports = { observedTraffic };
