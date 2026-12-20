@@ -1157,14 +1157,16 @@ class Controller extends EventEmitter {
       let r = null;
       if (net && this.lastUser) {
         const busy = (k) => (this.aircraft || []).some((a) => a.onGround && geo.nm(a, k) * geo.M_PER_NM < 30);
-        try { r = net.toStand(this.lastUser, busy, 18); } catch (e) { r = null; }
+        // LAT is a virtual carrier; use the scene's Air France codes for its A320 family.
+        const af=/^(?:LAT|AFR)/.test(this.plan?.callsign||'')&&/^(?:A318|A319|A320|A321|A20N|A21N)$/.test(this.plan?.aircraft||'');
+        try { r = net.toStand(this.lastUser,busy,18,af?['AFR','AF']:[]); } catch (e) { r = null; }
       }
       if (r && r.stand) {
         this.taxiRoute = { points: r.points, names: r.names, via: r.via, to: 'poste ' + r.stand,
-          stand: r.stand, standPos: r.standPos, standLinked: r.standLinked, gate: r.gate, source: 'msfs' };
+          stand: r.stand, standPos: r.standPos, standLinked: r.standLinked, gate: r.gate, airline:r.airline||null, source: 'msfs' };
         delete this.flags.parkedSince;
         this.sendMap('taxi to stand ' + r.stand, r.via);
-        this.emit('stand', { icao: this.arr && this.arr.icao, stand: r.stand }); // pour préparer le poste dans GSX
+        this.emit('stand', { icao: this.arr && this.arr.icao, stand:r.stand, airline:r.airline||null }); // pour préparer le poste dans GSX
         const via = viaPhrase(r.via, lang);
         const finish = r.standLinked ? '' : (fr ? ', dernier raccord non vérifié, suivez le marquage près du poste' : ', final connection unverified, follow the stand markings');
         return this.say('ground', 'arr', [fr ? 'roulez poste' : 'taxi to stand', { text: r.stand, say: sayName(r.stand, lang) }, via ? ',' : '', via, finish, city ? (fr ? ', bienvenue à ' + city : ', welcome to ' + city) : ''], [r.stand], null, {purpose:'taxi-clearance'});
