@@ -1,0 +1,77 @@
+name: Publier ATC fréquences mondiales Test.72
+on:
+  push:
+    branches: ['publication-frequences-mondiales-0.1.0-test.72']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publication-frequences-mondiales-0.1.0-test.72'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Récupérer la préversion Windows validée
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '29982558e852d8ed66a19dfba4353c1a27e606c8'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/publish-atc-test72.yml'
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.72'
+          gh api repos/tedchalosse/ATC/actions/runs/50645026636 | jq -e '.conclusion=="success" and .head_sha=="29982558e852d8ed66a19dfba4353c1a27e606c8"'
+          gh api repos/tedchalosse/ATC/actions/artifacts/17373961431 | jq -e '.expired==false and .name=="ATC-Frequences-Mondiales-0.1.0-test.72" and .workflow_run.id==50645026636 and .workflow_run.head_sha=="29982558e852d8ed66a19dfba4353c1a27e606c8"'
+          curl --retry 3 --fail --location --silent --show-error -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/tedchalosse/ATC/actions/artifacts/17373961431/zip" -o atc-windows.zip
+          echo 'a6c2a32f09cb855c803e57f6de598fe8e31be15a98372034ed05a67a530ce09f  atc-windows.zip' | sha256sum --check
+          unzip -Z -1 atc-windows.zip > entries.txt
+          mkdir dist
+          for name in ATC-Setup-0.1.0-test.72.exe ATC-Setup-0.1.0-test.72.exe.blockmap; do
+            test "$(grep -Fxc "$name" entries.txt)" -eq 1
+            unzip -p atc-windows.zip "$name" > "dist/$name"
+          done
+          manifest=latest.yml
+          if grep -Fxq test.yml entries.txt; then manifest=test.yml; fi
+          test "$(grep -Fxc "$manifest" entries.txt)" -eq 1
+          unzip -p atc-windows.zip "$manifest" > dist/test.yml
+      - name: Vérifier installateur, blockmap et manifeste Test
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='ATC-Setup-0.1.0-test.72.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=fs.readFileSync('dist/test.yml','utf8').replace(/\r/g,'').split('\n').map(l=>l.trim());
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          for(const line of ['version: 0.1.0-test.72','path: '+file,'- url: '+file,'sha512: '+hash,'size: '+exe.length])
+            assert.ok(manifest.includes(line),'Entrée manquante : '+line);
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          NODE
+      - name: Publier uniquement en Test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V=0.1.0-test.72
+          cat > notes.md <<'NOTES'
+          - Huit centres européens avec canaux groupés IVAO documentés pour simulation (Bremen Radar, Langen, München, Amsterdam, Brussels, Scottish, London et Copenhagen).
+          - 4 075 aéroports et 10 567 fréquences de secours OurAirports (données ouvertes) ; priorité aux fréquences MSFS, services ambigus écartés. Sources affichées au survol et dans les journaux.
+          - Les canaux non documentés restent inconnus ; pas de couverture exhaustive. Usage simulation uniquement. Inclut Test.71. Tests Windows et installateur validés. Stable inchangée.
+          NOTES
+          stable_before="$(gh api repos/tedchalosse/ATC/releases/latest --jq .id || true)"
+          if ! gh release view "v$V" >/dev/null 2>&1; then
+            gh release create "v$V" --draft --prerelease --latest=false --target '29982558e852d8ed66a19dfba4353c1a27e606c8' --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+            gh release edit "v$V" --draft=false --prerelease --latest=false
+          fi
+          test "$(gh api repos/tedchalosse/ATC/git/ref/tags/v$V --jq .object.sha)" = '29982558e852d8ed66a19dfba4353c1a27e606c8'
+          test "$(gh api repos/tedchalosse/ATC/releases/latest --jq .id || true)" = "$stable_before"
+          gh release view "v$V" --json isDraft,isPrerelease,assets | jq -e '.isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==["ATC-Setup-0.1.0-test.72.exe","ATC-Setup-0.1.0-test.72.exe.blockmap","test.yml"]'
