@@ -23,6 +23,7 @@ const { Sim } = require('./sim');
 const { importCsv, fetchSchedule, mergeFlights } = require('./real-schedule');
 const initialSchedules = require('./data/horaires-initiaux');
 const { Controller } = require('./controller');
+const { enrichAirportFrequencies, auditAirportFrequencies } = require('./airport-frequencies');
 const { topOfDescent } = require('./descent');
 const { Voice, voiceFor } = require('./voice');
 const P = require('./phrases');
@@ -207,8 +208,9 @@ async function loadPlanNow() {
 async function loadAirports() {
   if (!ctl.plan || !sim.connected) return;
   const [d, a] = await Promise.all([ctl.dep ? null : sim.airportFull(ctl.plan.origin.icao), ctl.arr ? null : sim.airportFull(ctl.plan.dest.icao)]);
+  for (const x of [d,a]) if (x) enrichAirportFrequencies(x);
   ctl.setAirports(d, a);
-  for (const x of [d, a]) if (x) { airports[x.icao] = x; log(x.icao + ' : ' + x.runways.length + ' pistes, ' + x.freqs.length + ' fréquences'); }
+  for (const x of [d, a]) if (x) { airports[x.icao] = x; log(x.icao + ' : ' + x.runways.length + ' pistes, ' + auditAirportFrequencies(x)); }
   loadTaxi();
   if (a) {
     // Separate optional request; the runway/ATC service remains available immediately.
