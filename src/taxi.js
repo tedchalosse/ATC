@@ -96,10 +96,53 @@ class TaxiNet {
     return best ? { n: best, m: bd * geo.M_PER_NM } : null;
   }
 
+  // Départ à l'arrivée : projection sur un segment réellement présent dans la
+  // scène MSFS, jamais un nœud lointain ni un raccord inventé. Les pistes ne
+  // sont pas des points de départ de roulage, sauf leur extrémité reliée à une voie.
+  startOnScene(pos) {
+    if(!Number.isFinite(pos?.lat)||!Number.isFinite(pos?.lon))return null;
+    const cands=[];
+    for(const [id,links] of this.adj) for(const {to,e} of links) {
+      if(id>=to||e.type===PATH_RUNWAY)continue;
+      const a=this.node.get(id), b=this.node.get(to);
+      const n=geo.nm(a,b), length=n*geo.M_PER_NM;
+      if(!Number.isFinite(length)||length<0.5)continue;
+      const angle=geo.angle(geo.bearing(a,b),geo.bearing(a,pos))*Math.PI/180;
+      const f=Math.max(0,Math.min(1,geo.nm(a,pos)*Math.cos(angle)/n));
+      const point=geo.along(a,b,f), gap=geo.nm(pos,point)*geo.M_PER_NM;
+      if(gap<=35)cands.push({a,b,e,f,length,point,gap});
+    }
+    cands.sort((a,b)=>a.gap-b.gap);
+    const best=cands[0];
+    if(!best)return null;
+    // Deux voies non reliées à distance quasi identique : la position seule
+    // ne confirme pas la bonne branche (intersection ou voies parallèles).
+    const ambiguous=cands.slice(1).some(c=>c.gap-best.gap<3&&
+      ![best.a.id,best.b.id].some(id=>id===c.a.id||id===c.b.id));
+    if(ambiguous)return null;
+    if(best.f*best.length<0.5)return {node:best.a,gap:best.gap};
+    if((1-best.f)*best.length<0.5)return {node:best.b,gap:best.gap};
+    return best;
+  }
+
+  routeFromScene(start) {
+    if(start.node)return this.dijkstra(start.node.id);
+    // Source virtuelle SUR le segment, pas à la position brute de l'avion.
+    // Les deux directions sont confirmées par le graphe existant.
+    return this.dijkstra('@scene-start',start);
+  }
+
   // plus courts chemins depuis un nœud (Dijkstra)
-  dijkstra(fromId) {
+  dijkstra(fromId, projection) {
     const dist = new Map([[fromId, 0]]), prev = new Map(), done = new Set();
     const queue = [[0, fromId]];
+    const origin=projection?{id:fromId,...projection.point}:null;
+    if(projection) {
+      done.add(fromId);queue.length=0;
+      for(const [node,weight] of [[projection.a,projection.length*projection.f],[projection.b,projection.length*(1-projection.f)]]) {
+        dist.set(node.id,weight);prev.set(node.id,{from:fromId,e:projection.e});queue.push([weight,node.id]);
+      }
+    }
     while (queue.length) {
       let bi = 0; for (let i = 1; i < queue.length; i++) if (queue[i][0] < queue[bi][0]) bi = i;
       const [d, u] = queue.splice(bi, 1)[0];
@@ -109,7 +152,7 @@ class TaxiNet {
         if (nd < (dist.get(to) ?? Infinity)) { dist.set(to, nd); prev.set(to, { from: u, e }); queue.push([nd, to]); }
       }
     }
-    return { dist, prev };
+    return { dist, prev, origin };
   }
 
   pathTo(sp, toId) {
@@ -117,7 +160,7 @@ class TaxiNet {
     const nodes = [toId], edges = [];
     let cur = toId;
     while (sp.prev.has(cur)) { const p = sp.prev.get(cur); edges.unshift(p.e); cur = p.from; nodes.unshift(cur); }
-    return { nodes: nodes.map((id) => this.node.get(id)), edges };
+    return { nodes: nodes.map((id) => id===sp.origin?.id?sp.origin:this.node.get(id)), edges };
   }
 
   // points d'arrêt de la piste de départ (près du seuil, à côté de l'axe)
@@ -148,9 +191,9 @@ class TaxiNet {
 
   // itinéraire jusqu'à une porte libre (occupied(n) : vrai si un avion y est déjà)
   toStand(pos, occupied, minRadius) {
-    const start = this.nearest(pos);
-    if (!start || start.m > 300) return null;
-    const sp = this.dijkstra(start.n.id);
+    const start = this.startOnScene(pos);
+    if (!start) return null;
+    const sp = this.routeFromScene(start);
     // Un numéro vide ou dupliqué ne permet pas de confirmer le poste de la scène.
     const counts = new Map();
     for (const k of this.parkings) {
@@ -173,12 +216,12 @@ class TaxiNet {
     const best = cands.sort((a, b) => a.c.d - b.c.d)[0];
     const path = this.pathTo(sp, best.c.via);
     if (!path) return null;
-    return Object.assign(this.describe(path), { stand: standName(best.k), standPos: { lat: best.k.lat, lon: best.k.lon },
+    return Object.assign(this.describe(path, Infinity), { startGapM:Math.round(start.gap), stand: standName(best.k), standPos: { lat: best.k.lat, lon: best.k.lon },
       standLinked: best.c.via === best.k.id, gate: GATE_TYPES.has(best.k.type) });
   }
 
   // noms des taxiways dans l'ordre (sans répétition), et pistes traversées
-  describe(path) {
+  describe(path, maxVia=6) {
     const via = [];
     for (const e of path.edges) {
       if (e.type === PATH_PARKING) continue;
@@ -188,9 +231,9 @@ class TaxiNet {
       if (last && (last.twy === item.twy && last.rwy === item.rwy)) continue;
       via.push(item);
     }
-    // on garde 6 éléments au plus
+    // Départ historique : six éléments. À l'arrivée, l'itinéraire reste complet.
     const names = path.edges.map(e => e.type === PATH_RUNWAY ? (e.rwy ? 'piste ' + e.rwy : '') : e.type === PATH_PARKING ? '' : e.name);
-    return { via: via.slice(0, 6), names, points: path.nodes.map((n) => ({ lat: n.lat, lon: n.lon })), end: path.nodes[path.nodes.length - 1] };
+    return { via: via.slice(0, maxVia), names, points: path.nodes.map((n) => ({ lat: n.lat, lon: n.lon })), end: path.nodes[path.nodes.length - 1] };
   }
 }
 
