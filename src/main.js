@@ -14,6 +14,7 @@ const { active: canUseCruiseRadio,createCruiseRadio }=require('./cruise-radio-br
 const { summary: summarizeTraffic } = require('./traffic-overview');
 const { TerminalTraffic, supportsTerminalTraffic } = require('./terminal-traffic');
 const { GroundTraffic,supportsGroundAirport }=require('./ground-traffic');
+const parkingAirlines=require('./parking-airlines');
 const { observedTraffic } = require('./observed-traffic');
 const fsltl = require('./fsltl');
 const plan = require('./plan');
@@ -229,7 +230,15 @@ function loadTaxi() {
     const epoch = taxiSceneEpoch;
     sim.airportTaxi(icao).then((raw) => {
       if (!sim.connected || epoch !== taxiSceneEpoch) return;
-      if (raw) ctl.setTaxi(icao, raw);
+      if(raw){
+        ctl.setTaxi(icao,raw);
+        const net=ctl.taxiNets.get(icao);
+        if(net)sim.airportParkingAirlines(icao).then(records=>{
+          if(!sim.connected||epoch!==taxiSceneEpoch||ctl.taxiNets.get(icao)!==net)return;
+          const coded=parkingAirlines.apply(net,records);
+          log(icao+' : '+(records?coded+' postes avec codes compagnies scène MSFS':'codes compagnies parking non disponibles'));
+        }).catch(()=>{});
+      }
       if (!ctl.taxiNets.has(icao)) taxiFailed.set(icao, Date.now());
       if (raw) { log(`${icao} : taxiways ${ctl.taxiNets.has(icao) ? 'chargés' : 'illisibles'} (${raw.points.length} points, ${raw.paths.length} chemins, ${raw.names.filter(Boolean).length} noms, ${raw.parkings.length} postes)`); }
       else log(icao + ' : taxiways indisponibles (roulage sans itinéraire)');
@@ -445,7 +454,8 @@ app.whenReady().then(async () => {
   gsx.start();
   ctl.on('tx', () => { if (ctl.phase !== 'push') pushStatus = ''; });
   bindPushback(ctl, sim, gsx, settings, text => { pushStatus = text; log('GSX : ' + text); push(); });
-  ctl.on('stand', ({ stand }) => {
+  ctl.on('stand', ({ stand, airline }) => {
+    if(stand)log('Poste '+stand+' : '+(airline?'préférence Air France (code scène '+airline+')':'affectation libre, aucun poste Air France éligible confirmé'));
     if (!settings.gsxStand || !stand) return;
     gsx.selectStand(stand).then((r) => log(r.ok ? `GSX : poste ${stand} préparé (${r.how})` : `GSX : poste ${stand} non préparé — ${r.why}`)).catch((e) => log('GSX : ' + e.message));
   });
