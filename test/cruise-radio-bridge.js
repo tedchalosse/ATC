@@ -12,7 +12,7 @@ const {announce,readback}=createCruiseRadio(()=>ctl,()=>user,()=>epoch);
 assert(active(ctl));
 const context=announce('CCA161',32000,34000);
 assert.deepEqual(sent.map(m=>m.kind),['ai','atc-ai']);
-assert.match(sent[0].text.text,/Incheon Control, C C A 161, flight level 340/);
+assert.match(sent[0].text.text,/Incheon Control, Air China 161, flight level 340/);
 assert.match(sent[1].text.text,/radar contact, descend flight level 320/);
 assert.doesNotMatch(sent[0].text.text,/hello|good day/i);
 assert.equal(readback('CCA126',32000,34000,context),false);

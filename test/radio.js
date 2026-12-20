@@ -47,6 +47,15 @@ assert.equal(PP.callsign('AEE83CT','fr').say,'Aegean 83 Charlie Tango');
 // Airportal (portail gouvernemental coréen, fiche SunExpress 2024) : SXS / SUNEXPRESS.
 assert.deepEqual(PP.callsign('SXS8UC','fr'),{text:'SunExpress 8UC',say:'SunExpress 8 Uniform Charlie'});
 assert.deepEqual(PP.callsign('SXS8UC','en'),{text:'SunExpress 8UC',say:'SunExpress eight Uniform Charlie'});
+// Registre FAA embarqué : GFA / GULF AIR, MAC / ARABIA MAROC, CCA / AIR CHINA.
+assert.deepEqual(PP.callsign('GFA003','fr'),{text:'Gulf Air 003',say:'Gulf Air zéro zéro trois'});
+assert.deepEqual(PP.callsign('GFA003','en'),{text:'Gulf Air 003',say:'Gulf Air zero zero three'});
+assert.equal(PP.callsign('MAC148','fr').text,'Arabia Maroc 148');
+assert.equal(PP.callsign('CCA161','en').text,'Air China 161');
+assert.deepEqual(PP.callsign('GFA3A2','en'),{text:'Gulf Air 3A2',say:'Gulf Air tree Alpha two'});
+assert.equal(PP.callsign('ZZZ12','en').say,'Zulu Zulu Zulu one two');
+assert.equal(PP.callsign('AFR100','fr').text,'Air France 100'); // priorité à la graphie existante
+assert(Object.keys(require('../src/data/faa-telephony.json').designators).length>5000);
 {
   const c=setup('center',{callsign:'AEA83CT',alt:34500,source:'adsb',gs:450});
   c.settings.lang='fr';

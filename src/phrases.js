@@ -2,6 +2,8 @@
 // Phraséologie : ce que disent les contrôleurs et les pilotes, en français et en anglais.
 // Chaque message a deux formes : « text » (affiché, chiffres compacts) et « say » (prononcé, chiffres un par un).
 
+// Annuaire FAA embarqué ; les indicatifs locaux/confirmés priment sur les graphies du registre.
+const FAA_TELEPHONY = require('./data/faa-telephony.json').designators;
 const TELEPHONY = {
   LAT: 'Tricolore', AFR: 'Air France', HOP: 'Air Hop', TVF: 'France Soleil', TRA: 'Transavia', EZY: 'Easy', EJU: 'Alpine', EZS: 'Topswiss',
   RYR: 'Ryanair', VLG: 'Vueling', IBE: 'Iberia', BAW: 'Speedbird', SHT: 'Shuttle', VIR: 'Virgin', DLH: 'Lufthansa', EWG: 'Eurowings',
@@ -18,7 +20,10 @@ const digits = (s, lang) => String(s).replace(/\D/g, '').split('').map((d) => (l
 
 // « 1204 » → français « douze zéro quatre », anglais « one two zero four »
 function flightNumber(n, lang) {
-  const s = String(n || '').replace(/^0+/, '') || '0';
+  const raw = String(n || '0');
+  // Respecter les zéros significatifs transmis dans l’indicatif ADS-B (ex. GFA003).
+  if (raw.length > 1 && raw.startsWith('0')) return lang === 'fr' ? digits(raw,'fr') : digits(raw,'en').replace(/tree/g,'three').replace(/fife/g,'five').replace(/niner/g,'nine');
+  const s = raw;
   if (lang !== 'fr') return digits(s, 'en').replace(/tree/g, 'three').replace(/fife/g, 'five').replace(/niner/g, 'nine');
   if (s.length === 4 && s[2] !== '0') return `${+s.slice(0, 2)} ${+s.slice(2)}`;
   if (s.length === 4) return `${+s.slice(0, 2)} ${digits(s.slice(2), 'fr')}`;
@@ -27,11 +32,16 @@ function flightNumber(n, lang) {
 }
 
 function callsign(cs, lang) {
-  const m = /^([A-Z]{3})(\d{1,4})([A-Z]{0,2})$/.exec(String(cs || '').toUpperCase());
+  const code = String(cs || '').toUpperCase();
+  const m = /^([A-Z]{3})([0-9][A-Z0-9]{0,5})$/.exec(code);
   if (!m) return { text: cs, say: String(cs || '').split('').join(' ') };
-  const name = TELEPHONY[m[1]] || m[1].split('').join(' ');
-  const say = `${name} ${flightNumber(m[2], lang)}${m[3] ? ' ' + m[3].split('').map(letter=>ICAO_ALPHABET[letter]).join(' ') : ''}`;
-  return { text: `${name} ${m[2]}${m[3]}`, say };
+  const company = TELEPHONY[m[1]] || FAA_TELEPHONY[m[1]];
+  const name = company || m[1].split('').join(' ');
+  const spokenName = company || m[1].split('').map(letter=>ICAO_ALPHABET[letter]).join(' ');
+  const plain = /^(\d{1,4})([A-Z]{0,2})$/.exec(m[2]);
+  const spoken = plain ? flightNumber(plain[1],lang)+(plain[2] ? ' '+plain[2].split('').map(letter=>ICAO_ALPHABET[letter]).join(' ') : '') :
+    m[2].split('').map(ch=>/\d/.test(ch)?digits(ch,lang):ICAO_ALPHABET[ch]).join(' ');
+  return { text: `${name} ${m[2]}`, say: `${spokenName} ${spoken}` };
 }
 
 // Keep machine-readable readback constraints internal to the controller, not to the

@@ -1,0 +1,5 @@
+# Annuaire des indicatifs radio (simulation)
+
+Le fichier `src/data/faa-telephony.json` contient les faits d'identification (code à trois lettres et désignation téléphonique) extraits de la [section 3 du chapitre 3 de la FAA JO 7340.2](https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html), relevée le 20 décembre 2026. Les colonnes compagnie et pays ne sont pas nécessaires à cette fonction et ne sont pas distribuées. Seuls les indicatifs présents, non ambigus et valides sont retenus ; les champs vides ou inconnus ne créent aucun nom. La casse est adaptée à la synthèse vocale. Les graphies vérifiées dans phrases.js (dont LAT Tricolore et SXS SunExpress, dont le registre FAA ne renseigne pas la téléphonie) restent prioritaires.
+
+Ce dictionnaire local n'injecte aucun avion et ne change aucun filtre ADS-B. Il sert exclusivement à la prononciation du trafic déjà identifié en simulation. Les suffixes restent prononcés en alphabet OACI ; les zéros initiaux sont conservés.
