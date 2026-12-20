@@ -159,6 +159,12 @@ function renderTrafficDiagnostic() {
         cap:'plafond atteint','rate-limited':'quota atteint',rate_limited:'quota atteint',unavailable:'source indisponible','map-missing':'plan de roulage MSFS indisponible',ok:'source ADS-B reçue'};
       hint.push(label+' : '+(status[mode.status]||'en attente'));
     }
+    const sample=tInfo?.ground?.sample;
+    if(tInfo?.ground?.enabled&&sample){
+      const labels={position:'position',identite:'indicatif/type',vitesse:'vitesse',ancien:'ancien',precision:'précision',cap:'cap',piste:'sur piste',scene:'hors poste/voie'};
+      const reasons=Object.entries(sample.rejected||{}).map(([k,n])=>n+' '+(labels[k]||k)).join(', ');
+      hint.push('Sol CDG : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(reasons?' (écartés : '+reasons+')':''));
+    }
     $('trafficDiagMode').textContent=hint.join(' · ') || (S?.atc?.plan?'Modes ADS-B désactivés. Aucun trafic de remplacement.':
       'Charge un plan SimBrief pour activer les modes de trafic réel.');
   } else $('trafficDiagMode').textContent='';

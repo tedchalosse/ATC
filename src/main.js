@@ -332,7 +332,7 @@ function state() {
       performance: frameStats || null, enabled: settings.traffic,
       cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length},
       terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length},
-      ground:{enabled:settings.liveGroundTraffic,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length},
+      ground:{enabled:settings.liveGroundTraffic,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
       fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows)
     },
     aircraft: visible,

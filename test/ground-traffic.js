@@ -12,12 +12,13 @@ const apt={icao:'LFPG',lat:49.01,lon:2.55,alt:392,runways:[
 const p=geo.dest(apt,180,0.6), moved=geo.dest(p,90,0.13);
 const geom={paths:[{a:p,b:moved}],stands:[{...p,radius:36}]};
 let now=Date.now();
-const contact={...p,flight:'AFR123',hex:'abcdef',t:'A320',alt_baro:'ground',gs:0,track:90,seen_pos:1};
+const contact={...p,flight:'AFR123',hex:'abcdef',t:'A320',alt_baro:'ground',gs:0,track:90,seen_pos:1,rc:186};
 const invalids=[
   {...contact,alt_baro:400}, {...contact,flight:''}, {...contact,t:undefined}, {...contact,gs:80},
   {...contact,seen_pos:30}, {...contact,rc:500}, {...contact,...apt.runways[0]}, {...contact,...geo.dest(apt,180,2)}
 ];
-assert.ok(groundCandidate(contact,now,now,apt,geom));
+assert.ok(groundCandidate(contact,now,now,apt,geom),'NIC8 rc 186 m accepté');
+let rejection; assert.equal(groundCandidate({...contact,rc:500},now,now,apt,geom,why=>rejection=why),null);assert.equal(rejection,'precision');
 assert.ok(groundCandidate({...contact,track:undefined,true_heading:92},now,now,apt,geom));
 for(const a of invalids)assert.equal(groundCandidate(a,now,now,apt,geom),null,JSON.stringify(a));
 assert.equal(groundCandidate(contact,now-30000,now,apt,geom),null);
@@ -27,7 +28,7 @@ async function run(){
   const raw={now:now/1000,ac:[contact,{...contact,hex:'aabbcc',alt_baro:5200},{...contact,hex:'aaabbb',dbFlags:1},{...contact,hex:'aaaccc',true_heading:100}]};
   const source=new LiveRunwaySource({now:()=>now,fetcher:async(url)=>{assert.match(url,/\/5$/);return new Response(JSON.stringify(raw),{headers:{'content-type':'application/json'}});}});
   const sample=await source.sampleGround(apt);
-  assert.equal(sample.status,'ok');assert.equal(sample.aircraft.length,2);
+  assert.equal(sample.status,'ok');assert.equal(sample.aircraft.length,2);assert.equal(sample.groundReceived,3);
   assert.equal(sample.aircraft[1].true_heading,100);
   assert.equal((await source.sampleGround(apt)).status,'cooldown');
   const obj=new Map(),creates=[],removed=[];
@@ -40,25 +41,31 @@ async function run(){
   const tick=()=>engine.tick({user:{...apt,onGround:true,at:now,simTime:now},airport:apt,
     enabled:true,now,geometry:()=>geom,maxAi:10,blocked:new Set(['LAT999']),isCurrent:()=>isCurrent});
   await tick();
-  assert.equal(creates.length,1);assert.equal(engine.aircraft().length,0);
+  assert.equal(creates.length,1);assert.equal(engine.aircraft().length,0);assert.equal(engine.sampleStats.received,4);
+  const closeUser=geo.dest(p,180,0.12);
+  await engine.tick({user:{...closeUser,onGround:true,at:now,simTime:now},airport:apt,enabled:true,now,geometry:()=>geom,maxAi:10});
+  assert.equal(creates.length,1);assert.equal(engine.aircraft().length,0);assert.deepEqual(removed,[1]);
+  // Rejoue l’observation à distance avant le scénario de déplacement.
+  await tick();assert.equal(creates.length,2);
+  removed.length=0;
   assert.equal(engine.diagnostics(apt,now).find(x=>x.callsign==='AFR123').status,'awaiting_telemetry');
-  obj.set(1,{...p,at:now,onGround:true,gs:0,alt:392});
+  obj.set(2,{...p,at:now,onGround:true,gs:0,alt:392});
   assert.equal(engine.aircraft().length,1);assert.equal(engine.rows()[0].source,'adsb-ground');
   assert.equal(observedTraffic(true,engine.aircraft()).length,1);
   assert.equal(nearby({station:'ground',aircraft:engine.aircraft(),aptFor:()=>apt},apt,now).length,0,'pas d’échange radio inventé');
   now+=46000;
   rows=[{...contact,...moved,gs:18}];
   await tick();
-  assert.deepEqual(removed,[1]);assert.equal(creates.length,2);
-  assert.equal(geo.nm(creates[1],moved),0);
+  assert.deepEqual(removed,[2]);assert.equal(creates.length,3);
+  assert.equal(geo.nm(creates[2],moved),0);
   assert.equal(engine.aircraft().length,0,'nouvelle position non confirmée');
-  obj.set(2,{...moved,at:now,onGround:true,gs:0,alt:392});
+  obj.set(3,{...moved,at:now,onGround:true,gs:0,alt:392});
   assert.match(engine.rows()[0].status,/roulage observé/);
   now+=66000;rows=[];
   await tick();
-  assert.deepEqual(removed,[1,2]);assert.equal(engine.aircraft().length,0);
+  assert.deepEqual(removed,[2,3]);assert.equal(engine.aircraft().length,0);
   now+=46000; rows=[contact];isCurrent=false;
-  await tick();assert.equal(creates.length,2);
+  await tick();assert.equal(creates.length,3);
   console.log('CDG sol ADS-B : source, positions, télémétrie, déplacement observé, expiration et exclusion du trafic fictif OK');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

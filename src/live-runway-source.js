@@ -122,7 +122,7 @@ class LiveRunwaySource {
         seen.add(a.hex); aircraft.push(a);
         if(aircraft.length>=(mode.cruise || mode.terminal || mode.ground ? 300 : MAX_AIRCRAFT))break;
       }
-      return {status:'ok',aircraft,observedAt};
+      return {status:'ok',aircraft,observedAt,...(mode.ground?{groundReceived:raw.ac.filter(a=>a?.alt_baro==='ground').length}:{})};
     } catch(e) {
       this.nextRequest=Math.max(this.nextRequest,this.now()+FAILURE_INTERVAL);
       return empty('unavailable');
