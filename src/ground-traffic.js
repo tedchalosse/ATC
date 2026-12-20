@@ -3,6 +3,7 @@
 const geo = require('./geo');
 const RW = require('./runways');
 const {Diagnostics,positionState}=require('./traffic-diagnostics');
+const {observedMove,withinMotion,motionProgress,distanceToSegment}=require('./ground-motion');
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const position=p=>finite(p?.lat,-90,90)&&finite(p?.lon,-180,180);
 const CAP=12, MAX_SAMPLE_AGE=65000, CREATE_AGE=28000, LIVE_AGE=10000;
@@ -41,7 +42,7 @@ function groundCandidate(a,observedAt,now,airport,geometry,onReject=()=>{}) {
   // Le relevé doit correspondre à un poste ou une voie de la scène, sans déplacer le point ADS-B.
   if(!nearMovement(a,geometry))return reject('scene');
   return {lat:a.lat,lon:a.lon,alt:airport.alt,airport:airport.icao,track:heading,hex:a.hex,callsign:a.flight,
-    type:a.t,airline:a.flight.slice(0,3),gs:a.gs,seenAt,rc:a.rc??null};
+    type:a.t,airline:a.flight.slice(0,3),gs:a.gs,seenAt,rc:a.rc??null,trueHeading:finite(a.true_heading,0,360)?a.true_heading:null};
 }
 class GroundTraffic {
   constructor({sim,source,model,clock=Date.now,log=()=>{}}) {
@@ -63,21 +64,28 @@ class GroundTraffic {
     finite(user.at,now-9000,now+1000)&&finite(user.simTime,now-900000,now+900000)&&geo.nm(user,airport)<=5;}
   telemetry(u,now){
     const p=this.sim.objects().get(u.id);
-    return p&&p.onGround===true&&position(p)&&finite(p.at,now-LIVE_AGE,now+1000)&&finite(p.gs,0,8)&&meters(p,u.c)<=150?p:null;
+    if(!p||p.onGround!==true||!position(p)||!finite(p.at,now-LIVE_AGE,now+1000))return null;
+    if(u.motion)return finite(p.gs,0,u.motion.kind==='pushback'?6:16)&&withinMotion(p,u.motion)?p:null;
+    return finite(p.gs,0,8)&&meters(p,u.c)<=150?p:null;
   }
   aircraft(now=this.clock()){
     return [...this.units.values()].flatMap(u=>{
       if(u.bad||u.c.airport!==this.airportIcao||now-u.c.seenAt>MAX_SAMPLE_AGE)return [];
       const p=this.telemetry(u,now);
       return p?[{...p,objectId:u.id,callsign:u.c.callsign,type:u.c.type,source:'adsb-ground',airport:u.c.airport,isLat:false,
-        seenAt:p.at,observedGs:u.c.gs}]:[];
+        seenAt:p.at,observedGs:u.c.gs,motionKind:u.motion?.verified?u.motion.kind:null}]:[];
     });
   }
   rows(now=this.clock()){return this.aircraft(now).map(a=>({id:'ground-'+a.callsign,callsign:a.callsign,to:a.airport,type:a.type,
-    source:'adsb-ground',kind:'ai',status:a.observedGs>3?'Sol ADS-B · roulage observé, position confirmée':'Sol ADS-B · position confirmée'}));}
+    source:'adsb-ground',kind:'ai',status:a.motionKind==='pushback'?'Sol ADS-B · repoussage observé, déplacement confirmé':a.motionKind==='taxi'?'Sol ADS-B · roulage observé, déplacement confirmé':a.observedGs>3?'Sol ADS-B · roulage observé, position confirmée (statique)':'Sol ADS-B · position confirmée'}));}
   diagnostics(user,now=this.clock()){
-    const current=[...this.units.values()].filter(u=>!u.bad).map(u=>({id:u.c.callsign,callsign:u.c.callsign,airport:u.c.airport,source:'adsb-ground',
-      ...positionState(this.telemetry(u,now),user,now,u.created,u.lastSeen,LIVE_AGE)}));
+    const current=[...this.units.values()].filter(u=>!u.bad).map(u=>{
+      const state=positionState(this.telemetry(u,now),user,now,u.created,u.lastSeen,LIVE_AGE);
+      if(u.motion&&state.status==='confirmed')state.reason=u.motion.verified?
+        (u.motion.kind==='pushback'?'Repoussage':'Roulage')+' : déplacement SimConnect confirmé':
+        'Déplacement demandé à MSFS ; mouvement encore non confirmé';
+      return {id:u.c.callsign,callsign:u.c.callsign,airport:u.c.airport,source:'adsb-ground',...state};
+    });
     for(const c of this.contacts.values())if(!this.units.has(c.callsign)&&now-c.seenAt<=MAX_SAMPLE_AGE)
       current.push({id:c.callsign,callsign:c.callsign,airport:c.airport,source:'adsb-ground',status:'detected',reason:'Position réelle au sol, sans objet MSFS confirmé',at:c.seenAt});
     return this.diagnosticsLog.view(current,now);
@@ -119,15 +127,64 @@ class GroundTraffic {
     if(epoch!==this.epoch||!isCurrent()||!this.validUser(own,airport,t)){await this.clear();return;}
     const unsafe=c=>blocked.has(c.callsign)||meters(own,c)<ownMargin(c)||
       contacts.some(a=>a.callsign===c.callsign||(a.onGround&&position(a)&&meters(a,c)<110));
+    const corridorClear=(m,c,u,p=currentUser())=>{
+      if(!position(p)||distanceToSegment(p,m.from,m.to)<ownMargin(c))return false;
+      const others=[...contacts,...[...this.units.values()].filter(x=>x!==u&&!x.bad).flatMap(x=>{
+        const live=this.telemetry(x,this.clock());
+        return live?[live,x.c]:[x.c];
+      }),...[...this.contacts.values()].filter(x=>x.callsign!==c.callsign)];
+      return !others.some(a=>position(a)&&a.onGround!==false&&distanceToSegment(a,m.from,m.to)<110);
+    };
     for(const u of this.units.values()){
       const c=this.contacts.get(u.c.callsign), a=this.telemetry(u,t);
       if(a)u.lastSeen=a.at;
       if(u.bad||u.c.airport!==airport.icao||!c||c.hex!==u.c.hex||t-c.seenAt>MAX_SAMPLE_AGE||unsafe(c)||
-        meters(u.c,c)>65||geo.angle(u.c.track,c.track)>20||this.units.size>cap||
-        (!a&&t-(u.lastSeen||u.created)>18000)){
-        await this.remove(u,'Relevé expiré, déplacé ou trop proche',t);continue;
+          this.units.size>cap||(!a&&t-(u.lastSeen||u.created)>18000)){
+        await this.remove(u,'Relevé expiré ou trop proche',t);continue;
       }
-      // On conserve l'objet seulement si le relevé reste proche de son point d'origine.
+      if(u.motion){
+        const m=u.motion, progress=a?motionProgress(a,m):null;
+        const raw=this.sim.objects().get(u.id);
+        const fresh=raw&&finite(raw.at,t-LIVE_AGE,t+1000);
+        if(c.seenAt>u.c.seenAt && meters(c,m.to)>15 ||
+           !corridorClear(m,c,u)||t>m.deadline||
+           (fresh&&!a)||(!m.verified&&t-m.started>14000)){
+          await this.remove(u,'Déplacement ADS-B non confirmé, terminé ou hors couloir',t);continue;
+        }
+        if(progress!=null&&progress>8&&a.gs>0.5)m.verified=true;
+        if(progress!=null&&progress>=m.distance-10&&a.gs<=2){
+          u.motion=null;u.c={...c};u.observed=c;
+        }else {
+          u.c={...u.c,seenAt:c.seenAt};u.observed=c;continue;
+        }
+      }
+      // Animate only a new pair of genuine observations, and only from a
+      // confirmed MSFS position close to the previous observation.
+      const prev=u.observed||u.c;
+      if(c.seenAt>prev.seenAt){
+        u.observed=c;
+        const m=observedMove(prev,c,geometry(),airport);
+        if(m&&a&&a.gs<=2&&meters(a,m.from)<=25&&t-c.seenAt<=CREATE_AGE&&
+           corridorClear(m,c,u)&&typeof this.sim.setGroundObservedWaypoint==='function'){
+          try{
+            await this.sim.setGroundObservedWaypoint(u.id,m.to,m.kt,m.kind==='pushback');
+            const started=this.clock();
+            if(epoch!==this.epoch||!isCurrent()||!this.validUser(currentUser(),airport,started)||!corridorClear(m,c,u)){
+              await this.remove(u,'Déplacement interrompu : contexte changé',started);continue;
+            }
+            u.motion={...m,started,deadline:started+m.durationMs,verified:false};
+            u.c={...c};
+            continue;
+          } catch(e) {
+            this.log('ADS-B sol : déplacement natif indisponible ('+c.callsign+')');
+            await this.remove(u,'Déplacement natif refusé',t);continue;
+          }
+        }
+      }
+      if(meters(u.c,c)>65||geo.angle(u.c.track,c.track)>20){
+        await this.remove(u,'Relevé déplacé sans mouvement confirmé',t);continue;
+      }
+      // Un relevé sans trajet compatible reste un objet statique.
       u.c={...u.c,seenAt:c.seenAt,gs:c.gs,rc:c.rc};
     }
     for(const [id,until] of this.failed)if(t>=until)this.failed.delete(id);
@@ -146,7 +203,7 @@ class GroundTraffic {
       admitted++;
       try{
         const id=await this.sim.createGroundObserved(model.title,c);
-        const u={id,c,created:this.clock(),bad:false};
+        const u={id,c,observed:c,created:this.clock(),bad:false};
         // Une réponse tardive après changement de vol ne doit jamais laisser un objet orphelin.
         if(epoch!==this.epoch||!isCurrent()||!this.validUser(currentUser(),airport,this.clock())||meters(currentUser(),c)<ownMargin(c)||this.clock()-c.seenAt>CREATE_AGE){
           try{await this.sim.remove(id);}catch{u.bad=true;if(epoch===this.epoch)this.units.set(c.callsign,u);}
