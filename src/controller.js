@@ -184,8 +184,9 @@ class Controller extends EventEmitter {
       // langue du centre : celle de son pays (London Control en anglais, Paris Contrôle en français)
       const lang = this.lang(this.centerIcao(n));
       const freq = pos ? fir.frequency(n,pos) : this.centerChannel;
-      const callSign = n === 'Shanwick Oceanic' && freq === 127.9 ? 'Shanwick Radio' : n;
-      return { role, apt: null, base: n, name: n ? (/Oceanic|Radio|Radar|Control|Contrôle|OAC/i.test(callSign) ? callSign : P.station(callSign, 'center', lang)) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq, lang };
+      const combined = fir.combinedInfo(n,freq);
+      const callSign = combined?.name || (n === 'Shanwick Oceanic' && freq === 127.9 ? 'Shanwick Radio' : n);
+      return { role, apt: null, base: n, name: n ? (/Oceanic|Radio|Radar|Control|Contrôle|OAC/i.test(callSign) ? callSign : P.station(callSign, 'center', lang)) : (lang === 'fr' ? 'Contrôle' : 'Center'), freq, lang, freqSource: combined?.source || (freq ? 'Canal documenté' : null) };
     }
     const f = this.freqOf(apt, role);
     let base = f?.type === role ? P.stationBase(f.name) : '';
@@ -193,7 +194,7 @@ class Controller extends EventEmitter {
       if (['tower', 'ground', 'clearance'].includes(role)) base = 'Mérignac';
       if (role === 'approach') base = LFBD_APPROACH_NAMES.get(f?.mhz) || base || 'Mérignac';
     }
-    return { role, apt: apt && apt.icao, name: P.station(base || this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang };
+    return { role, apt: apt && apt.icao, name: P.station(base || this.baseOf(apt), role, lang), freq: f ? f.mhz : null, lang, freqSource: f ? (f.source === 'ourairports' ? 'OurAirports (secours, simulation)' : 'MSFS') : null };
   }
   current(pos) { return this.stationInfo(this.station, this.stationAptKey || 'dep', this.station === 'center' && this.centerCur ? null : pos); }
 
