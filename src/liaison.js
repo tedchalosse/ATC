@@ -96,7 +96,7 @@ class Liaison {
         (this.ctl.usableRunway && !this.ctl.usableRunway('dep',rwy)) || !Array.isArray(route.scenePoints) ||
         route.scenePoints.length<2 || route.scenePoints.length>500 || !Array.isArray(route.sceneNames) ||
         route.sceneNames.length!==route.scenePoints.length-1 || !Array.isArray(route.via) ||
-        route.holdingConfirmed !== true) return null;
+        typeof route.holdingConfirmed !== 'boolean') return null;
     const valid = p => Number.isFinite(p?.lat) && Number.isFinite(p?.lon) && Math.abs(p.lat)<=90 && Math.abs(p.lon)<=180;
     if (!valid(depRwy.threshold) || !route.scenePoints.every(valid)) return null;
     const point = p => ({lat:+p.lat.toFixed(7),lon:+p.lon.toFixed(7)});
@@ -121,7 +121,7 @@ class Liaison {
     }
     return {app:'ATC',schema:1,source:'msfs',callsign:plan.callsign,origin:plan.origin.icao,
       dest:plan.dest.icao,generatedAt:plan.generatedAt||null,rwy,threshold:point(depRwy.threshold),
-      holdingConfirmed:true,points:pts,names:route.sceneNames,via:route.via,ways};
+      holdingConfirmed:route.holdingConfirmed,points:pts,names:route.sceneNames,via:route.via,ways};
   }
 
   trackerTaxiArrival() {
