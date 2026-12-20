@@ -13,7 +13,7 @@ const { CruiseTraffic } = require('./cruise-traffic');
 const { active: canUseCruiseRadio,createCruiseRadio }=require('./cruise-radio-bridge');
 const { summary: summarizeTraffic } = require('./traffic-overview');
 const { TerminalTraffic, supportsTerminalTraffic } = require('./terminal-traffic');
-const { GroundTraffic }=require('./ground-traffic');
+const { GroundTraffic,supportsGroundAirport }=require('./ground-traffic');
 const { observedTraffic } = require('./observed-traffic');
 const fsltl = require('./fsltl');
 const plan = require('./plan');
@@ -238,7 +238,7 @@ async function trafficLoop() {
     const flight = ctl.plan;
     const enabled = !!(flight && settings.liveCruiseTraffic && settings.traffic && sim.connected);
     const blocked = new Set([flight?.callsign].filter(Boolean));
-    const groundAirport=()=>[ctl.dep,ctl.arr].find(a=>a?.icao==='LFPG'&&sim.user?.onGround&&geo.nm(sim.user,a)<=5)||null;
+    const groundAirport=()=>sim.user?.onGround ? [ctl.dep,ctl.arr].filter(a=>supportsGroundAirport(a)&&geo.nm(sim.user,a)<=5).sort((a,b)=>geo.nm(sim.user,a)-geo.nm(sim.user,b))[0]||null : null;
     const ga=groundAirport();
     await ground.tick({user:sim.user,airport:ga,geometry:()=>ctl.taxiNets?.get(ga?.icao)?.mapGeometry(),
       enabled:!!(flight&&settings.liveGroundTraffic&&settings.traffic&&sim.connected),
@@ -332,7 +332,7 @@ function state() {
       performance: frameStats || null, enabled: settings.traffic,
       cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length},
       terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length},
-      ground:{enabled:settings.liveGroundTraffic,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
+      ground:{enabled:settings.liveGroundTraffic,icao:ground?.airportIcao||null,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
       fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows)
     },
     aircraft: visible,

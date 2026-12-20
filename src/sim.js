@@ -287,7 +287,7 @@ class Sim extends EventEmitter {
     const h=this.handle;
     if(!h || !/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(contact?.callsign||'') ||
        ![contact.lat,contact.lon,contact.alt,contact.track].every(Number.isFinite) ||
-       Math.abs(contact.lat)>90||Math.abs(contact.lon)>180||contact.alt< -500||contact.alt>1500||
+       Math.abs(contact.lat)>90||Math.abs(contact.lon)>180||contact.alt< -1500||contact.alt>15000||
        contact.track<0||contact.track>360) return Promise.reject(new Error('Position ADS-B au sol invalide'));
     const req=newReq(),init=new InitPosition();
     Object.assign(init,{latitude:contact.lat,longitude:contact.lon,altitude:contact.alt,

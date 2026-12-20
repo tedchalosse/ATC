@@ -1,4 +1,5 @@
 [
+  {"version":"0.1.0-test.61","date":"2026-12-20","added":["Trafic ADS-B au sol dans les aéroports de départ et d’arrivée du plan, avec vérification du réseau de roulage MSFS et du relevé réel."],"fixed":["Changement d’aéroport : retrait des anciens objets et réinitialisation du diagnostic sol."],"removed":[]},
   {"version":"0.1.0-test.60","date":"2026-12-20","added":["Diagnostic CDG : échos ADS-B reçus, compatibles et motifs de filtrage."],"fixed":["Accepte le rayon ADS-B de 186 m réellement observé à CDG. Conserve la validation des voies de la scène et élargit la marge autour de l’avion du joueur."],"removed":[]},
   {"version":"0.1.0-test.59","date":"2026-12-20","added":["Trafic au sol à Paris-CDG : contacts ADS-B réels sur les postes et voies de roulage, injectés par relevés et vérifiés par la télémétrie de MSFS."],"fixed":["Diagnostic séparé du trafic ADS-B au sol."],"removed":[]},
   {"version":"0.1.0-test.58","date":"2026-12-19","added":["Profil ILS 26L à Paris-CDG : palier publié de 4 000 ft à IG26L."],"fixed":["L’Approche peut reprendre la descente depuis le FL120 vers l’ILS 26L lorsque la géométrie et les clairances le permettent."],"removed":[]},

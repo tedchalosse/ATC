@@ -113,7 +113,7 @@ function renderTrafficPage() {
   trafficPage = Math.max(0, Math.min(trafficPage, totalPages - 1));
   const page = flights.slice(trafficPage * pageSize, (trafficPage + 1) * pageSize);
   $('tTraffic').innerHTML = page.length
-    ? page.map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${f.source==='adsb-ground' ? 'LFPG · Sol ADS-B' : f.source==='adsb-terminal' ? esc(f.to) + ' · Approche ADS-B' : 'Observation ADS-B'}</td><td>—</td><td>—</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
+    ? page.map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${f.source==='adsb-ground' ? esc(f.to) + ' · Sol ADS-B' : f.source==='adsb-terminal' ? esc(f.to) + ' · Approche ADS-B' : 'Observation ADS-B'}</td><td>—</td><td>—</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
     : `<tr class="empty"><td colspan="6">${S.traffic.enabled ? 'Aucun vol pour le moment.' : 'Trafic désactivé (Réglages).'}</td></tr>`;
   $('trafficPageInfo').textContent = 'Page ' + (trafficPage + 1) + ' / ' + totalPages + ' · ' + flights.length + ' vols';
   $('trafficPrev').disabled = trafficPage <= 0;
@@ -131,7 +131,7 @@ const DIAG_STATES={
 const DIAG_PROBLEM=new Set(['missing_model','refused','no_telemetry','stale']);
 const DIAG_PENDING=new Set(['detected','awaiting_telemetry']);
 const DIAG_SOURCES={
-  'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B approche','adsb-ground':'ADS-B sol CDG'
+  'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B approche','adsb-ground':'ADS-B sol'
 };
 let trafficDiagKey='';
 function renderTrafficDiagnostic() {
@@ -152,7 +152,7 @@ function renderTrafficDiagnostic() {
     const modes=[
       [tInfo?.cruise,'ADS-B croisière','attend la croisière et l’heure réelle'],
       [tInfo?.terminal,'ADS-B approche','attend un vol à CDG ou Toulouse et l’heure réelle'],
-      [tInfo?.ground,'ADS-B sol CDG','attend le sol à CDG et l’heure réelle']
+      [tInfo?.ground,'ADS-B sol'+(tInfo?.ground?.icao?' '+tInfo.ground.icao:''),'attend le sol à l’aéroport et l’heure réelle']
     ];
     for(const [mode,label,waiting] of modes)if(mode?.enabled) {
       const status={waiting,off:waiting,search:'recherche en cours',cooldown:'nouvelle lecture en attente',
@@ -163,7 +163,7 @@ function renderTrafficDiagnostic() {
     if(tInfo?.ground?.enabled&&sample){
       const labels={position:'position',identite:'indicatif/type',vitesse:'vitesse',ancien:'ancien',precision:'précision',cap:'cap',piste:'sur piste',scene:'hors poste/voie'};
       const reasons=Object.entries(sample.rejected||{}).map(([k,n])=>n+' '+(labels[k]||k)).join(', ');
-      hint.push('Sol CDG : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(reasons?' (écartés : '+reasons+')':''));
+      hint.push('Sol '+(sample.airport||'')+' : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(reasons?' (écartés : '+reasons+')':''));
     }
     $('trafficDiagMode').textContent=hint.join(' · ') || (S?.atc?.plan?'Modes ADS-B désactivés. Aucun trafic de remplacement.':
       'Charge un plan SimBrief pour activer les modes de trafic réel.');
@@ -490,7 +490,7 @@ function render(s) {
   const terminal=s.traffic.terminal;
   if(terminal?.enabled)$('scheduleSummary').textContent += ' · Approche ADS-B : '+terminal.observed+' observé(s), '+terminal.confirmed+' injecté(s) confirmé(s) · '+(cruiseStatus[terminal.status]||'en attente');
   const ground=s.traffic.ground;
-  if(ground?.enabled)$('scheduleSummary').textContent += ' · Sol CDG : '+ground.observed+' observé(s), '+ground.confirmed+' confirmé(s) · '+(cruiseStatus[ground.status]||'en attente');
+  if(ground?.enabled)$('scheduleSummary').textContent += ' · Sol '+(ground.icao||'aéroport')+' : '+ground.observed+' observé(s), '+ground.confirmed+' confirmé(s) · '+(cruiseStatus[ground.status]||'en attente');
   const fps=s.traffic.performance;
   if(fps?.fps!=null && s.traffic.enabled)
     $('scheduleSummary').textContent += ' · '+fps.fps+' FPS MSFS'+(fps.level?' · trafic lointain réduit':'');

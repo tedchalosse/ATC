@@ -69,7 +69,6 @@ class LiveRunwaySource {
     });
   }
   async sampleGround(apt) {
-    if(apt?.icao!=='LFPG')return empty('unavailable');
     return this.sample(apt,{ground:true,radius:5});
   }
   async sampleTerminal(apt) {

@@ -21,9 +21,10 @@ function nearMovement(p,geometry) {
 // readsb fournit rc en mètres (rayon de confinement, pas une erreur mesurée).
 // 186 m (NIC 8) est courant ; on garde le filtre de la scène et une marge locale élargie.
 const ownMargin=c=>Math.max(180,(c.rc||0)+150);
+const supportsGroundAirport=a=>/^[A-Z0-9]{4}$/.test(a?.icao||'')&&position(a)&&finite(a.alt,-1500,15000)&&RW.ends(a.runways).length>0;
 function groundCandidate(a,observedAt,now,airport,geometry,onReject=()=>{}) {
   const reject=why=>{onReject(why);return null;};
-  if(airport?.icao!=='LFPG'||!position(airport)||!finite(airport.alt,-500,1500)||!position(a)||a.alt_baro!=='ground'||
+  if(!supportsGroundAirport(airport)||!position(a)||a.alt_baro!=='ground'||
     geo.nm(a,airport)>4.5)return reject('position');
   if(!/^[0-9a-f]{6}$/.test(a.hex||'')||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(a.flight||'')||
     !/^[A-Z0-9]{2,4}$/.test(a.t||''))return reject('identite');
@@ -39,26 +40,26 @@ function groundCandidate(a,observedAt,now,airport,geometry,onReject=()=>{}) {
   if(!ends.length||ends.some(e=>{const p=RW.project(e,a);return p.along>=-60&&p.along<=e.lengthM+60&&Math.abs(p.cross)<=e.widthM/2+45;}))return reject('piste');
   // Le relevé doit correspondre à un poste ou une voie de la scène, sans déplacer le point ADS-B.
   if(!nearMovement(a,geometry))return reject('scene');
-  return {lat:a.lat,lon:a.lon,alt:airport.alt,track:heading,hex:a.hex,callsign:a.flight,
+  return {lat:a.lat,lon:a.lon,alt:airport.alt,airport:airport.icao,track:heading,hex:a.hex,callsign:a.flight,
     type:a.t,airline:a.flight.slice(0,3),gs:a.gs,seenAt,rc:a.rc??null};
 }
 class GroundTraffic {
   constructor({sim,source,model,clock=Date.now,log=()=>{}}) {
     Object.assign(this,{sim,source,model,clock,log});
     this.units=new Map();this.diagnosticsLog=new Diagnostics();this.epoch=0;this.next=0;
-    this.status='off';this.contacts=new Map();this.observed=0;this.failed=new Map();this.sampleStats=null;
+    this.status='off';this.contacts=new Map();this.observed=0;this.failed=new Map();this.sampleStats=null;this.airportIcao=null;
   }
   count(){return this.units.size;}
   claimed(){return new Set(this.units.keys());}
-  reset(){this.epoch++;this.units.clear();this.contacts.clear();this.failed.clear();this.next=0;this.observed=0;this.sampleStats=null;this.status='off';this.diagnosticsLog.clear();}
+  reset(){this.epoch++;this.units.clear();this.contacts.clear();this.failed.clear();this.next=0;this.observed=0;this.sampleStats=null;this.status='off';this.airportIcao=null;this.diagnosticsLog.clear();}
   async remove(u,reason,now=this.clock()){
     u.bad=true;
     try{await this.sim.remove(u.id);if(this.units.get(u.c.callsign)===u)this.units.delete(u.c.callsign);}
     catch(e){this.log('ADS-B sol : retrait à réessayer ('+u.c.callsign+')');}
-    if(reason)this.diagnosticsLog.record({id:u.c.callsign,callsign:u.c.callsign,airport:'LFPG',source:'adsb-ground',status:'removed',reason,at:now});
+    if(reason)this.diagnosticsLog.record({id:u.c.callsign,callsign:u.c.callsign,airport:u.c.airport,source:'adsb-ground',status:'removed',reason,at:now});
   }
-  async clear(){this.epoch++;this.contacts.clear();this.observed=0;this.sampleStats=null;this.status='off';for(const u of this.units.values())await this.remove(u);}
-  validUser(user,airport,now){return airport?.icao==='LFPG'&&position(airport)&&position(user)&&user.onGround===true&&
+  async clear(){this.epoch++;this.contacts.clear();this.observed=0;this.sampleStats=null;this.status='off';this.airportIcao=null;this.next=0;this.failed.clear();for(const u of this.units.values())await this.remove(u);}
+  validUser(user,airport,now){return supportsGroundAirport(airport)&&position(user)&&user.onGround===true&&
     finite(user.at,now-9000,now+1000)&&finite(user.simTime,now-900000,now+900000)&&geo.nm(user,airport)<=5;}
   telemetry(u,now){
     const p=this.sim.objects().get(u.id);
@@ -66,19 +67,19 @@ class GroundTraffic {
   }
   aircraft(now=this.clock()){
     return [...this.units.values()].flatMap(u=>{
-      if(u.bad||now-u.c.seenAt>MAX_SAMPLE_AGE)return [];
+      if(u.bad||u.c.airport!==this.airportIcao||now-u.c.seenAt>MAX_SAMPLE_AGE)return [];
       const p=this.telemetry(u,now);
-      return p?[{...p,objectId:u.id,callsign:u.c.callsign,type:u.c.type,source:'adsb-ground',airport:'LFPG',isLat:false,
+      return p?[{...p,objectId:u.id,callsign:u.c.callsign,type:u.c.type,source:'adsb-ground',airport:u.c.airport,isLat:false,
         seenAt:p.at,observedGs:u.c.gs}]:[];
     });
   }
-  rows(now=this.clock()){return this.aircraft(now).map(a=>({id:'ground-'+a.callsign,callsign:a.callsign,to:'LFPG',type:a.type,
+  rows(now=this.clock()){return this.aircraft(now).map(a=>({id:'ground-'+a.callsign,callsign:a.callsign,to:a.airport,type:a.type,
     source:'adsb-ground',kind:'ai',status:a.observedGs>3?'Sol ADS-B · roulage observé, position confirmée':'Sol ADS-B · position confirmée'}));}
   diagnostics(user,now=this.clock()){
-    const current=[...this.units.values()].filter(u=>!u.bad).map(u=>({id:u.c.callsign,callsign:u.c.callsign,airport:'LFPG',source:'adsb-ground',
+    const current=[...this.units.values()].filter(u=>!u.bad).map(u=>({id:u.c.callsign,callsign:u.c.callsign,airport:u.c.airport,source:'adsb-ground',
       ...positionState(this.telemetry(u,now),user,now,u.created,u.lastSeen,LIVE_AGE)}));
     for(const c of this.contacts.values())if(!this.units.has(c.callsign)&&now-c.seenAt<=MAX_SAMPLE_AGE)
-      current.push({id:c.callsign,callsign:c.callsign,airport:'LFPG',source:'adsb-ground',status:'detected',reason:'Position réelle au sol, sans objet MSFS confirmé',at:c.seenAt});
+      current.push({id:c.callsign,callsign:c.callsign,airport:c.airport,source:'adsb-ground',status:'detected',reason:'Position réelle au sol, sans objet MSFS confirmé',at:c.seenAt});
     return this.diagnosticsLog.view(current,now);
   }
   async tick({user,airport,geometry=()=>null,enabled,now=this.clock(),maxAi,scheduled=0,blocked=new Set(),contacts=[],
@@ -89,6 +90,10 @@ class GroundTraffic {
       if(this.units.size||this.contacts.size)await this.clear();
       this.status=enabled?(ready?'cap':'waiting'):'off';
       return;
+    }
+    if(this.airportIcao!==airport.icao){
+      await this.clear();this.diagnosticsLog.clear();this.airportIcao=airport.icao;
+      if(!isCurrent())return;
     }
     const epoch=this.epoch;
     if(now>=this.next) {
@@ -107,7 +112,7 @@ class GroundTraffic {
           if(c&&!this.contacts.has(c.callsign)&&!seenHex.has(c.hex)){this.contacts.set(c.callsign,c);seenHex.add(c.hex);}
         }
         this.observed=this.contacts.size;
-        this.sampleStats={received:sample.groundReceived??sample.aircraft.length,usable:sample.aircraft.length,eligible:this.observed,rejected,at:t};
+        this.sampleStats={airport:airport.icao,received:sample.groundReceived??sample.aircraft.length,usable:sample.aircraft.length,eligible:this.observed,rejected,at:t};
       }
     }
     const t=this.clock(),own=currentUser();
@@ -117,7 +122,7 @@ class GroundTraffic {
     for(const u of this.units.values()){
       const c=this.contacts.get(u.c.callsign), a=this.telemetry(u,t);
       if(a)u.lastSeen=a.at;
-      if(u.bad||!c||c.hex!==u.c.hex||t-c.seenAt>MAX_SAMPLE_AGE||unsafe(c)||
+      if(u.bad||u.c.airport!==airport.icao||!c||c.hex!==u.c.hex||t-c.seenAt>MAX_SAMPLE_AGE||unsafe(c)||
         meters(u.c,c)>65||geo.angle(u.c.track,c.track)>20||this.units.size>cap||
         (!a&&t-(u.lastSeen||u.created)>18000)){
         await this.remove(u,'Relevé expiré, déplacé ou trop proche',t);continue;
@@ -135,7 +140,7 @@ class GroundTraffic {
       const model=this.model(c);
       if(!model||model.type!==c.type){
         this.failed.set(c.hex,n+90000);
-        this.diagnosticsLog.record({id:c.callsign,callsign:c.callsign,airport:'LFPG',source:'adsb-ground',status:'missing_model',reason:'Aucun modèle correspondant au type ADS-B',at:n});
+        this.diagnosticsLog.record({id:c.callsign,callsign:c.callsign,airport:c.airport,source:'adsb-ground',status:'missing_model',reason:'Aucun modèle correspondant au type ADS-B',at:n});
         continue;
       }
       admitted++;
@@ -151,9 +156,9 @@ class GroundTraffic {
         this.diagnosticsLog.forget(c.callsign);
       }catch(e){
         this.failed.set(c.hex,n+90000);
-        this.diagnosticsLog.record({id:c.callsign,callsign:c.callsign,airport:'LFPG',source:'adsb-ground',status:/pas de réponse/i.test(e.message)?'no_telemetry':'refused',reason:e.message,at:n});
+        this.diagnosticsLog.record({id:c.callsign,callsign:c.callsign,airport:c.airport,source:'adsb-ground',status:/pas de réponse/i.test(e.message)?'no_telemetry':'refused',reason:e.message,at:n});
       }
     }
   }
 }
-module.exports={GroundTraffic,groundCandidate};
+module.exports={GroundTraffic,groundCandidate,supportsGroundAirport};

@@ -23,10 +23,12 @@ assert.ok(groundCandidate({...contact,track:undefined,true_heading:92},now,now,a
 for(const a of invalids)assert.equal(groundCandidate(a,now,now,apt,geom),null,JSON.stringify(a));
 assert.equal(groundCandidate(contact,now-30000,now,apt,geom),null);
 assert.equal(groundCandidate(contact,now,now,apt,null),null);
-assert.equal(groundCandidate(contact,now,now,{...apt,icao:'LFBO'},geom),null);
+assert.equal(groundCandidate(contact,now,now,{...apt,icao:'LFBO'},geom).airport,'LFBO');
+assert.equal(groundCandidate(contact,now,now,{...apt,icao:'SPZO',alt:10860},geom).alt,10860);
+assert.equal(groundCandidate(contact,now,now,{...apt,icao:'XX',runways:[]},geom),null);
 async function run(){
   const raw={now:now/1000,ac:[contact,{...contact,hex:'aabbcc',alt_baro:5200},{...contact,hex:'aaabbb',dbFlags:1},{...contact,hex:'aaaccc',true_heading:100}]};
-  const source=new LiveRunwaySource({now:()=>now,fetcher:async(url)=>{assert.match(url,/\/5$/);return new Response(JSON.stringify(raw),{headers:{'content-type':'application/json'}});}});
+  const source=new LiveRunwaySource({now:()=>now,fetcher:async(url)=>{assert.match(url,/\/5$/);return new Response(JSON.stringify({...raw,now:now/1000}),{headers:{'content-type':'application/json'}});}});
   const sample=await source.sampleGround(apt);
   assert.equal(sample.status,'ok');assert.equal(sample.aircraft.length,2);assert.equal(sample.groundReceived,3);
   assert.equal(sample.aircraft[1].true_heading,100);
@@ -66,6 +68,21 @@ async function run(){
   assert.deepEqual(removed,[2,3]);assert.equal(engine.aircraft().length,0);
   now+=46000; rows=[contact];isCurrent=false;
   await tick();assert.equal(creates.length,3);
-  console.log('CDG sol ADS-B : source, positions, télémétrie, déplacement observé, expiration et exclusion du trafic fictif OK');
+  isCurrent=true;now+=46000;
+  rows=[contact];await tick();assert.equal(engine.airportIcao,'LFPG');
+  const formerId=creates.length;obj.set(formerId,{...p,at:now,onGround:true,gs:0,alt:392});
+  assert.equal(engine.aircraft()[0].airport,'LFPG');
+  const b={...apt,icao:'LFBO'};
+  // Simule un changement d’aéroport et vérifie que l’ancien objet et ses données disparaissent.
+  await engine.tick({user:{...b,onGround:true,at:now,simTime:now},airport:b,
+    enabled:true,now,geometry:()=>geom,maxAi:10,isCurrent:()=>true});
+  assert.equal(engine.airportIcao,'LFBO');assert.ok(removed.includes(formerId));
+  assert.equal(engine.aircraft().length,0);
+  const nextId=creates.length;assert.equal(creates.at(-1).airport,'LFBO');
+  obj.set(nextId,{...p,at:now,onGround:true,gs:0,alt:392});
+  assert.equal(engine.aircraft()[0].airport,'LFBO');assert.equal(engine.rows()[0].to,'LFBO');
+  assert.equal(engine.sampleStats.airport,'LFBO');
+  assert.equal((await source.sampleGround({...apt,icao:'RJTT'})).status,'ok');
+  console.log('Sol ADS-B multi-aéroports : source, positions, télémétrie, déplacement observé, expiration et exclusion du trafic fictif OK');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});
