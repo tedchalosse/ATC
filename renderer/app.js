@@ -435,7 +435,10 @@ function render(s) {
   const st = a.station;
   $('fMhz').textContent = st && st.freq ? Number(st.freq).toFixed(3) : '---.---';
   $('fName').textContent = st ? st.name : '—';
+  $('fMhz').title = st?.freq ? (st.freqSource || 'Canal documenté') : (st ? 'Fréquence non documentée pour ce service' : '');
+  $('fName').title = $('fMhz').title;
   $('fNext').textContent = a.next ? `${a.next.freq ? Number(a.next.freq).toFixed(3) + ' · ' : ''}${a.next.name}` : '—';
+  $('fNext').title = a.next ? (a.next.freq ? (a.next.freqSource || 'Canal documenté') : 'Fréquence non documentée pour ce service') : '';
   $('fPhase').textContent = a.phaseLabel || '—';
   const sug = a.suggestions || [];
   const sk = JSON.stringify(sug);
