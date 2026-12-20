@@ -8,6 +8,7 @@ const P = require('./phrases');
 const fir = require('./fir');
 const { nextCenter } = require('./next-center');
 const descent = require('./descent');
+const cdgInitial = require('./cdg-initial');
 const haneda = require('./haneda');
 const approach = require('./approach');
 const goAround = require('./go-around');
@@ -1234,6 +1235,7 @@ class Controller extends EventEmitter {
   }
 
   descentHold() {
+    if(this.station==='approach'&&!this.flags.missed&&!this.flags.missedRejoin){const reason=cdgInitial.hold(this.plan,this.arrRwy,this.lastUser,this.clearedFt);if(reason)return reason;}
     const planned = this.plan?.dest.runway;
     return descent.holdReason(this.descentProfile, this.lastUser, this.clearedFt,
       planned ? this.matchesArrivalProcedure() : null);
@@ -1264,6 +1266,10 @@ class Controller extends EventEmitter {
     if (!this.descentProfile || !this.lastUser || this.lastUser.onGround || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt || this.flags.missedRejoin) return null;
     const plannedRunway = runway(this.plan.dest.runway);
     const matches = this.matchesArrivalProcedure();
+    if(this.station==='approach'&&this.phaseIs('descent','approach')&&matches&&(!this.flags.missed&&!this.flags.missedRejoin)) {
+      const bridge=cdgInitial.target(this.plan,this.arrRwy,this.lastUser,this.clearedFt);
+      if(bridge&&(descent.minimumAhead(this.descentProfile,this.lastUser)||0)<=bridge.fl*100)return bridge;
+    }
     const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt, matches, this.arr?.alt || 0);
     if (target) return target;
     if (this.descentProfile.haneda && matches) return null;
@@ -1453,7 +1459,7 @@ class Controller extends EventEmitter {
   spacingVectorContext() {
     const user=this.lastUser, runway=this.arrRwy;
     const profile=approach.ilsProfile(this.plan?.dest.icao, runway?.name, this.arr, this.plan?.dest.approach);
-    const starMin=this.descentProfile && user ? descent.minimumAhead(this.descentProfile,user) : null;
+    const starMin=Math.max(this.descentProfile && user ? descent.minimumAhead(this.descentProfile,user)||0 : 0, cdgInitial.floor(this.plan,runway,user)||0)||null;
     return {user,runway,profile,starMin,airport:this.arr,contacts:this.aircraft,now:this.now(),clearedFt:this.clearedFt};
   }
 
@@ -1849,7 +1855,7 @@ class Controller extends EventEmitter {
         if (ils && !this.flags.ilsReady) {
           const geometry = approach.finalGeometry(e, user);
           const altitude = approach.interceptAltitude(profile, geometry, user);
-          const starMinimum = !this.flags.missedRejoin && this.plan.dest.runway === e.name && this.descentProfile ? descent.minimumAhead(this.descentProfile, user) : null;
+          const starMinimum = !this.flags.missedRejoin ? (Math.max(this.plan.dest.runway === e.name && this.descentProfile ? descent.minimumAhead(this.descentProfile, user)||0 : 0, cdgInitial.floor(this.plan,e,user)||0)||null) : null;
           const beforeIf = profile && geometry.ahead >= approach.referenceNm(profile) &&
             geometry.ahead <= 25 && geometry.cross < 5 && geometry.heading != null && geometry.heading <= 95;
           const readyAltitude = !profile || (Number.isFinite(user.ialt) && user.ialt <= profile.ft + 200);
