@@ -256,14 +256,22 @@ async function trafficLoop() {
     const chooseEnd=()=>!airport ? null : airport===ctl.arr && ctl.arrRwy ? ctl.arrRwy :
       airport.icao==='LFBO' && airport===ctl.dep && ctl.depRwy ? ctl.depRwy :
       RW.chooseFor('arr',airport,ctl.weather(airport===ctl.arr?'arr':'dep')?.wind,{closed:settings.closed,pos:sim.user,time:sim.user?.simTime});
-    const end=chooseEnd();
-    const nativeAllowed=()=>airport?.icao==='LFBO' ? settings.liveToulouseNative===true : settings.liveTerminalNative===true;
-    await terminal.tick({user:sim.user,airport,end,now:Date.now(),maxAi:settings.maxAi,scheduled:cruise.count()+ground.count(),
+    const generic=airport && !['LFPG','LFBO'].includes(airport.icao);
+    const chooseEnds=()=>{
+      if(!airport)return [];
+      if(!generic){const end=chooseEnd();return end?[end]:[];}
+      // Hors CDG/Toulouse : on laisse l'alignement ADS-B déterminer la piste parmi les pistes de la scène.
+      const all=RW.ends(airport.runways),closed=RW.closedSet(settings.closed,all);
+      return all.filter(e=>!closed.has(e.name));
+    };
+    const ends=chooseEnds(), end=ends[0]||null, endsKey=ends.map(e=>e.name).sort().join(',');
+    const nativeAllowed=()=>airport?.icao==='LFBO' ? settings.liveToulouseNative===true : airport?.icao==='LFPG' && settings.liveTerminalNative===true;
+    await terminal.tick({user:sim.user,airport,end,ends,now:Date.now(),maxAi:settings.maxAi,scheduled:cruise.count()+ground.count(),
       enabled:!!(flight && settings.liveTerminalTraffic && settings.traffic && sim.connected),density:settings.density,radiusNm:settings.radiusNm,
       blocked:new Set([...blocked,...cruise.claimed(),...ground.claimed()]),contacts:observedTraffic(settings.traffic,cruise.aircraft(),ground.aircraft()),currentUser:()=>sim.user,
       nativeEnabled:nativeAllowed(),nativeAllowed,scheduledFlights:nativeAllowed() ? mergeFlights(initialSchedules,importedSchedules) : [],airportDb:airports,
       isCurrent:()=>!quitting && sim.connected && sim.user && settings.liveTerminalTraffic && settings.traffic && ctl.plan===flight &&
-        airport && end && nearbyAirport()===airport && chooseEnd()?.name===end.name});
+        airport && end && nearbyAirport()===airport && chooseEnds().map(e=>e.name).sort().join(',')===endsKey});
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
 }
 async function refreshLiveRunways() {

@@ -307,8 +307,8 @@ class Sim extends EventEmitter {
     if (!this.handle) return Promise.reject(new Error('Simulateur non connecté'));
     if(!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(contact?.callsign || '') ||
        ![contact.lat,contact.lon,contact.alt,contact.track].every(Number.isFinite) ||
-       Math.abs(contact.lat)>90 || Math.abs(contact.lon)>180 || contact.alt<(terminal?3000:17500) ||
-       contact.alt>(terminal?9500:47000) || contact.track<0 || contact.track>360 ||
+       Math.abs(contact.lat)>90 || Math.abs(contact.lon)>180 || contact.alt<(terminal?2500:17500) ||
+       contact.alt>(terminal?24500:47000) || contact.track<0 || contact.track>360 ||
        (terminal && (!Number.isFinite(contact.gs)||contact.gs<135||contact.gs>245))) return Promise.reject(new Error('Position de trafic guidé invalide'));
     const req = newReq(), h=this.handle, init=new InitPosition();
     Object.assign(init,{latitude:contact.lat,longitude:contact.lon,altitude:contact.alt,
@@ -328,7 +328,7 @@ class Sim extends EventEmitter {
     const h=this.handle;
     if(!h || !this.objReq.has(objectId) || !Array.isArray(route) || route.length<2 || route.length>5 ||
        route.some(p=>![p.lat,p.lon,p.alt].every(Number.isFinite) || Math.abs(p.lat)>90 ||
-         Math.abs(p.lon)>180 || p.alt<(terminal?2100:17000) || p.alt>(terminal?9500:47000) ||
+         Math.abs(p.lon)>180 || p.alt<(terminal?1800:17000) || p.alt>(terminal?24500:47000) ||
          (terminal && (!Number.isFinite(p.kt)||p.kt<145||p.kt>215))))
       throw new Error('Route invalide ou objet non suivi');
     if(this.cruiseRouteHandle!==h){

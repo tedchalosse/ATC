@@ -5,16 +5,17 @@ const { Diagnostics, positionState } = require('./traffic-diagnostics');
 const RW=require('./runways');
 const {supportsNativeRunway}=require('./native-arrival-runway');
 const {separated}=require('./cruise-traffic');
-const SUPPORTED_AIRPORTS = new Set(['LFPG', 'LFBO']);
-const supportsTerminalTraffic = airport => SUPPORTED_AIRPORTS.has(airport?.icao);
+const supportsTerminalTraffic = airport => /^[A-Z0-9]{4}$/.test(airport?.icao||'') && position(airport) &&
+  finite(airport?.alt,-500,15000) && Array.isArray(airport.runways) && RW.ends(airport.runways).some(validEnd);
 const CAP=2, MIN_NM=13, MAX_NM=25, RELEASE_NM=7, LIVE_MS=8500;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const position=p=>finite(p?.lat,-90,90)&&finite(p?.lon,-180,180);
+const validEnd=e=>position(e?.threshold)&&position(e?.end)&&/^\d{2}[LRC]?$/.test(e?.name||'')&&finite(e.hdg,0,360)&&finite(e.lengthM,1000,7000);
 function distance(end,p){return -RW.project(end,p).along/geo.M_PER_NM;}
 function candidate(a,observedAt,now,airport,end) {
-  if(!position(a)||!position(end?.threshold)||!finite(airport?.alt,-500,1500)||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(a.flight||'')||
+  if(!position(a)||!position(end?.threshold)||!finite(airport?.alt,-500,15000)||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(a.flight||'')||
     !finite(a.gs,135,245)||!finite(a.track,0,360)||!finite(a.seen_pos,0,10)||!finite(observedAt,now-17000,now+3000)||
-    !finite(a.alt_geom,3000,9500)||!finite(a.alt_baro,2600,10000)||Math.abs(a.alt_geom-a.alt_baro)>1200||
+    !finite(a.alt_geom-airport.alt,3000,9500)||!finite(a.alt_baro-airport.alt,2600,10000)||Math.abs(a.alt_geom-a.alt_baro)>1200||
     !finite(a.geom_rate??a.baro_rate,-1800,-250))return null;
   const age=Math.max(0,(now-observedAt)/1000)+a.seen_pos;
   if(age>18)return null;
@@ -74,7 +75,7 @@ class TerminalTraffic {
   }
   live(u,now){
     const a=this.sim.objects().get(u.id);
-    return position(a)&&typeof a.onGround==='boolean'&&finite(a.alt,u.native?0:1800,12000)&&
+    return position(a)&&typeof a.onGround==='boolean'&&finite(a.alt,u.native?0:1800,Math.max(12000,u.elev+10000))&&
       finite(a.gs,u.native?0:90,330)&&finite(a.at,now-LIVE_MS,now+1000)&&(!a.onGround||u.native)?a:null;
   }
   nativeProgress(u,a,now) {
@@ -146,18 +147,19 @@ class TerminalTraffic {
     }catch(e){this.log('Approche ADS-B : retrait non confirmé ('+e.message+')');}
   }
   async clear(){this.epoch++;this.status='off';this.observed=0;for(const u of this.units.values())await this.remove(u);this.diagnosticDetected=[];}
-  async tick({user,airport,end,enabled,now,maxAi,scheduled=0,blocked=new Set(),contacts=[],density,radiusNm=25,nativeEnabled=false,scheduledFlights=[],airportDb={},nativeAllowed=()=>nativeEnabled,isCurrent=()=>true,currentUser=()=>user}) {
-    const ready=enabled&&supportsTerminalTraffic(airport)&&position(airport)&&position(end?.threshold)&&position(user)&&
+  async tick({user,airport,end,ends,enabled,now,maxAi,scheduled=0,blocked=new Set(),contacts=[],density,radiusNm=25,nativeEnabled=false,scheduledFlights=[],airportDb={},nativeAllowed=()=>nativeEnabled,isCurrent=()=>true,currentUser=()=>user}) {
+    const runwayEnds=(Array.isArray(ends)?ends:[end]).filter(validEnd);
+    const ready=enabled&&supportsTerminalTraffic(airport)&&runwayEnds.length>0&&position(user)&&
       finite(user.at,now-9000,now+1000)&&finite(user.simTime,now-900000,now+900000)&&geo.nm(user,airport)<=32&&
-      (user.onGround||finite(user.alt,0,12000));
-    const key=ready?airport.icao+'/'+end.name:null;
+      (user.onGround||finite(user.alt,Math.max(-1000,airport.alt-1000),airport.alt+12000));
+    const key=ready?airport.icao+'/'+runwayEnds.map(e=>e.name).sort().join(','):null;
     if(this.key!==key){this.key=key;this.observed=0;this.next=0;this.diagnosticDetected=[];}
     const cap=Math.max(0,Math.min(CAP,Math.ceil(CAP*density/100),maxAi-scheduled));
     for(const u of this.units.values()){
       const a=this.check(u,now);
       const timeLimit=u.native?600000:260000;
       const out=a&&(geo.nm(user,a)>radiusNm*1.35||
-        (!u.native&&distance(end,a)<=RELEASE_NM)||(u.native?nativeConflict(user,a,end,u.elev):near(user,a)));
+        (!u.native&&distance(u.end,a)<=RELEASE_NM)||(u.native?nativeConflict(user,a,u.end,u.elev):near(user,a)));
       const why=u.bad||(!ready||u.key!==key||this.units.size>cap||blocked.has(u.c.callsign)||u.native&&!nativeEnabled?'hors secteur ou option arrêtée':
         now-u.created>timeLimit?'fin de suivi':!a&&now-(u.lastSeen||u.created)>22000?'contact simulateur perdu':out?'hors marge de suivi':null);
       if(why){await this.remove(u,why,now);continue;}
@@ -176,12 +178,15 @@ class TerminalTraffic {
     if(sample.status!=='ok'){this.observed=0;this.diagnosticDetected=[];if(sample.status==='cooldown')this.next=now+15000;return;}
     const t=this.clock(), own=currentUser();
     if(!position(own)||!finite(own.at,t-9000,t+1000))return;
-    const inbound=sample.aircraft.map(a=>candidate(a,sample.observedAt,t,airport,end)).filter(Boolean);
-    this.observed=new Set(inbound.map(c=>c.hex)).size;
-    this.diagnosticDetected=inbound.slice(0,40).map(c=>({...c,id:c.callsign,source:'adsb-terminal',
+    const inbound=sample.aircraft.flatMap(a=>{
+      const matches=runwayEnds.map(r=>({c:candidate(a,sample.observedAt,t,airport,r),runway:r})).filter(x=>x.c);
+      return matches.length===1 ? matches : []; // ne pas deviner une piste en cas d’ambiguïté
+    });
+    this.observed=new Set(inbound.map(x=>x.c.hex)).size;
+    this.diagnosticDetected=inbound.slice(0,40).map(({c})=>({...c,id:c.callsign,source:'adsb-terminal',
       status:'detected',reason:'Écho ADS-B, sans position confirmée dans MSFS',at:sample.observedAt}));
     for(const [hex,until] of this.tried)if(t>=until)this.tried.delete(hex);
-    for(const c of inbound.sort((a,b)=>a.n-b.n)){
+    for(const {c,runway:end} of inbound.sort((a,b)=>a.c.n-b.c.n)){
       if(!isCurrent()||this.units.size>=cap)break;
       if(blocked.has(c.callsign)||this.units.has(c.callsign)||this.tried.has(c.hex)||near(own,c)||geo.nm(own,c)>radiusNm||
         contacts.some(a=>position(a)&&!a.onGround&&Math.abs(a.alt-c.alt)<1400&&geo.nm(a,c)<4)||

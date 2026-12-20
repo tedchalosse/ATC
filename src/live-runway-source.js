@@ -72,7 +72,7 @@ class LiveRunwaySource {
     return this.sample(apt,{ground:true,radius:5});
   }
   async sampleTerminal(apt) {
-    return this.sample(apt,{terminal:true,radius:29});
+    return this.sample(apt,{terminal:true,radius:29,elevation:finite(apt?.alt,-500,15000)?apt.alt:0});
   }
   async sample(apt, mode={}) {
     if(!apt || typeof apt.icao!=='string' || !/^[A-Z0-9]{4}$/.test(apt.icao) ||
@@ -113,7 +113,7 @@ class LiveRunwaySource {
         if(!a || seen.has(a.hex))continue;
         if(mode.cruise || mode.terminal || mode.ground){
           if((Number(row.dbFlags)&13)!==0 || typeof row.flight!=='string' || row.flight.length>16 ||
-             !(mode.ground ? a.alt_baro==='ground' : mode.terminal ? finite(a.alt_baro,2600,10000) : finite(a.alt_baro,18000,46000)))continue;
+             !(mode.ground ? a.alt_baro==='ground' : mode.terminal ? finite(a.alt_baro-mode.elevation,2600,10000) : finite(a.alt_baro,18000,46000)))continue;
           a.flight=row.flight.trim().toUpperCase();
           if(mode.ground && finite(row.true_heading,0,360))a.true_heading=row.true_heading;
           if(typeof row.t==='string' && /^[A-Z0-9]{2,4}$/.test(row.t))a.t=row.t;
