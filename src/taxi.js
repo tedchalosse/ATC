@@ -178,15 +178,15 @@ class TaxiNet {
 
   // itinéraire de l'avion (pos) jusqu'au point d'arrêt de la piste rwyEnd
   toRunway(pos, rwyEnd) {
-    const start = this.nearest(pos);
-    if (!start || start.m > 300) return null;
-    const sp = this.dijkstra(start.n.id);
+    const start = this.startOnScene(pos);
+    if (!start) return null;
+    const sp = this.routeFromScene(start);
     const cands = this.holdingPoints(rwyEnd).filter((c) => sp.dist.has(c.p.id));
     if (!cands.length) return null;
     // le point le plus près du seuil (piste entière), sauf s'il impose un détour énorme
     const best = cands.reduce((b, c) => (c.along < b.along - 50 && sp.dist.get(c.p.id) < sp.dist.get(b.p.id) * 1.6 + 400 ? c : b), cands.sort((a, b) => sp.dist.get(a.p.id) - sp.dist.get(b.p.id))[0]);
     const path = this.pathTo(sp, best.p.id);
-    return path ? { ...this.describe(path), holdingConfirmed: best.hold === true } : null;
+    return path ? { ...this.describe(path, Infinity), holdingConfirmed: best.hold === true } : null;
   }
 
   // itinéraire jusqu'à une porte libre (occupied(n) : vrai si un avion y est déjà)
