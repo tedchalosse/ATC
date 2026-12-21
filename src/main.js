@@ -62,7 +62,7 @@ async function loadRadioBackground() {
 }
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
-  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true, historyTraffic: true, flyItalyCipher: '',
+  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true, historyTraffic: true, historyMode: 'real', flyItalyCipher: '',
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70,
   community: ''
@@ -79,6 +79,7 @@ try {
 function loadSettings() {
   try { settings = Object.assign(JSON.parse(JSON.stringify(DEFAULTS)), JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))); } catch (e) { /* valeurs par défaut */ }
   for (const key of ['openskyId','openskySecret','liveSky','maxLive','extraAirports','airportTraffic','others','skipBooked','stuckMin','latTitles']) delete settings[key];
+  if(!['real','sim','density'].includes(settings.historyMode)) settings.historyMode='real';
   settings.ptt = Object.assign({}, DEFAULTS.ptt, settings.ptt || {});
 }
 function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); }
@@ -332,7 +333,7 @@ async function trafficLoop() {
     const realGround=[...ground.contacts.values()].filter(c=>Date.now()-c.seenAt<=65000);
     const realInbound=(terminal.diagnosticDetected||[]).filter(c=>Date.now()-c.at<=105000);
     await history.tick({enabled:!!(flight&&settings.historyTraffic&&settings.traffic&&sim.connected),
-      airport:ha,user:sim.user,geometry:()=>ctl.taxiNets?.get(ha?.icao)?.mapGeometry(),
+      airport:ha,user:sim.user,mode:settings.historyMode,geometry:()=>ctl.taxiNets?.get(ha?.icao)?.mapGeometry(),
       maxAi:Math.max(0,settings.maxAi-Math.min(4,Math.floor(settings.maxAi/2))),scheduled:ground.count()+terminal.count()+cruise.count(),density:settings.density,
       blocked:new Set([...blocked,...ground.claimed(),...terminal.claimed(),...cruise.claimed(),...realGround.map(c=>c.callsign),...realInbound.map(c=>c.callsign)]),
       blockedHex:new Set([...realGround,...realInbound].map(c=>c.hex)),contacts:observedTraffic(settings.traffic,ground.aircraft(),terminal.aircraft(),cruise.aircraft()),
@@ -413,7 +414,7 @@ function state() {
       cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length},
       terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length},
       ground:{enabled:settings.liveGroundTraffic,icao:ground?.airportIcao||null,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
-      history:{enabled:settings.historyTraffic,status:history?.status,icao:history?.airport,date:history?.date,eligible:history?.eligible||0,confirmed:historyRows.length,stats:history?.stats||null},
+      history:{enabled:settings.historyTraffic,mode:settings.historyMode,status:history?.status,icao:history?.airport,date:history?.date,eligible:history?.eligible||0,confirmed:historyRows.length,stats:history?.stats||null},
       fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows,historyRows)
     },
     aircraft: visible,
@@ -609,6 +610,7 @@ app.whenReady().then(async () => {
     if (typeof n.simbriefUser === 'string') settings.simbriefUser = txt(n.simbriefUser, 60);
     if (typeof n.azureKey === 'string' && n.azureKey && !/^•+$/.test(n.azureKey)) settings.azureKey = txt(n.azureKey, 200);
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
+    if (['real','sim','density'].includes(n.historyMode)) settings.historyMode=n.historyMode;
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
     const wasFollowing = settings.followRealRunways;

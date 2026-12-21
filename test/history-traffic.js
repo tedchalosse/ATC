@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {FlyItalySource,referenceDay}=require('../src/flyitaly-source');
-const {HistoryTraffic,localHistoryRows,standPool}=require('../src/history-traffic');
+const {HistoryTraffic,localHistoryRows,plausibleParkingRows,standPool}=require('../src/history-traffic');
 const {observedTraffic}=require('../src/observed-traffic');
 const geo=require('../src/geo');
 const now=Date.parse('2026-12-21T18:00:00Z'),date=referenceDay(now),base=Date.parse(date+'T18:00:00Z');
@@ -25,6 +25,23 @@ async function run(){
  const alias={...dayRows[0],callsign:'AFR999',from:{airport:'LFPG',seen:'ground',time:(base+20*60000)/1000}};
  assert.equal(localHistoryRows([dayRows[0],alias],'LFPG',date,now)[0].callsign,'AFR999');
  assert.equal(localHistoryRows([dayRows[0],alias],'LFPG',date,now,new Set([dayRows[0].icao+'|'+dayRows[0].callsign]))[0].callsign,dayRows[0].callsign,'existing observable identity stays stable');
+ const event=(hex,cs,role,minutes)=>({icao:hex,callsign:cs,t:'A320',[role==='arr'?'to':'from']:{airport:'LFPG',seen:'ground',time:(base+minutes*60000)/1000}});
+ const rotations=[
+   event('4a0001','AFR201','arr',-180),event('4a0001','AFR202','dep',180), // paired layover
+   event('4a0002','AFR301','arr',-90),event('4a0002','AFR302','dep',-20), // already left
+   event('4a0003','AFR401','arr',-30), // recent arrival
+   event('4a0004','AFR501','dep',60), // departure soon
+   event('4a0005','AFR601','arr',-300), // too old, no observed next leg
+   event('4a0006','AFR701','dep',210), // too far away without arrival
+   event('4a0007','AFR801','arr',120), // not arrived yet
+   event('4a0008','AFR901','dep',-30),event('4a0008','AFR902','dep',30) // departure was last known event
+ ];
+ const realtime=plausibleParkingRows(rotations,'LFPG',date,now);
+ assert.deepEqual(realtime.map(x=>x.callsign).sort(),['AFR202','AFR401','AFR501']);
+ assert.equal(realtime[0].estimate,'rotation observée');
+ assert.equal(realtime[0].arrivalAt,base-180*60000);assert.equal(realtime[0].departureAt,base+180*60000);
+ assert.equal(plausibleParkingRows(rotations,'LFPG',date,now+240*60000).some(x=>x.hex==='4a0001'),false,'observed departure ends parking interval');
+ assert.equal(plausibleParkingRows(rotations,'LFPG',date,now,new Set(['4a0001|AFR201']))[0].callsign,'AFR201','same parked aircraft retains its observed identity');
  assert.equal(standPool(geometry(),airport).length,22);
  let clock=now, key='',calls=[];
  const source=new FlyItalySource({now:()=>clock,key:()=>key,fetcher:async(url,opt)=>{

@@ -12,35 +12,70 @@ const meters=(a,b)=>geo.nm(a,b)*1852;
 // The daily fallback means actual observed identities, NOT a reconstruction
 // of their current hour. Rank realistic temporal matches first, then longer
 // parking windows and finally the day's other observed flights.
-function localHistoryRows(rows,icao,date,simTime,existing=new Set()){
- const base=Date.parse(date+'T00:00:00Z'),time=base+((simTime%DAY)+DAY)%DAY;
- const unique=new Map();
+function historyEvents(rows,icao,date){
+ const base=Date.parse(date+'T00:00:00Z'),events=new Map();
  for(const x of rows||[]){
   const hex=String(x?.icao||'').toLowerCase(),cs=String(x?.callsign||'').trim().toUpperCase(),type=String(x?.t||'').trim().toUpperCase();
-  // Exact observed identity and recognized civil airliner sizing; no guesses.
   if(!/^[0-9a-f]{6}$/.test(hex)||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(cs)||!parkingRadius(type)||(Number(x.dbFlags)&13)!==0)continue;
-  const events=[['dep',x.from],['arr',x.to]];
-  for(const [role,e] of events){
+  for(const [role,e] of [['dep',x.from],['arr',x.to]]){
    if(e?.airport!==icao||!['ground','low'].includes(e.seen)||!Number.isFinite(e.time))continue;
-   const at=e.time*1000;
-   if(at<base||at>=base+DAY)continue;
-   const minutes=(at-time)/MIN;
-   const close=role==='dep'?minutes>=5&&minutes<=100:minutes<=-8&&minutes>=-80;
-   const extended=role==='dep'?minutes>=0&&minutes<=360:minutes<=0&&minutes>=-360;
-   const tier=close?0:extended?1:2;
-   const row={hex,callsign:cs,airline:cs.slice(0,3),type,airport:icao,date,role,eventAt:at,minutes,tier,from:x.from?.airport||null,to:x.to?.airport||null};
-   const key=hex+'|'+cs;
-   const prev=unique.get(key);
-   if(!prev||tier<prev.tier||tier===prev.tier&&Math.abs(minutes)<Math.abs(prev.minutes))unique.set(key,row);
+   const at=e.time*1000;if(at<base||at>=base+DAY)continue;
+   const row={hex,callsign:cs,airline:cs.slice(0,3),type,airport:icao,date,role,eventAt:at,from:x.from?.airport||null,to:x.to?.airport||null};
+   events.set(hex+'|'+cs+'|'+role+'|'+at,row);
   }
  }
- // Never seed two flights of one aircraft, or duplicate the callsign.
+ return [...events.values()];
+}
+const refTime=(date,time)=>Date.parse(date+'T00:00:00Z')+((time%DAY)+DAY)%DAY;
+function localHistoryRows(rows,icao,date,simTime,existing=new Set()){
+ const time=refTime(date,simTime),unique=new Map();
+ for(const e of historyEvents(rows,icao,date)){
+   const minutes=(e.eventAt-time)/MIN;
+   const close=e.role==='dep'?minutes>=5&&minutes<=100:minutes<=-8&&minutes>=-80;
+   const extended=e.role==='dep'?minutes>=0&&minutes<=360:minutes<=0&&minutes>=-360;
+   const tier=close?0:extended?1:2;
+   const row={...e,minutes,tier};
+   const key=e.hex+'|'+e.callsign,prev=unique.get(key);
+   if(!prev||tier<prev.tier||tier===prev.tier&&Math.abs(minutes)<Math.abs(prev.minutes))unique.set(key,row);
+ }
  const out=[],hexes=new Set(),calls=new Set();
  const present=r=>existing.has(r.hex+'|'+r.callsign)?0:1;
  for(const row of [...unique.values()].sort((a,b)=>present(a)-present(b)||a.tier-b.tier||Math.abs(a.minutes)-Math.abs(b.minutes)||a.callsign.localeCompare(b.callsign))){
   if(hexes.has(row.hex)||calls.has(row.callsign))continue;hexes.add(row.hex);calls.add(row.callsign);out.push(row);
  }
  return out;
+}
+// "Heure réelle" is a reconstruction of parking intervals on the reference
+// day, not the current occupancy of the real airport. Strongest evidence
+// is an observed arrival followed by a departure of the SAME aircraft hex.
+// If the history has only one endpoint, make a bounded, labelled estimate.
+function plausibleParkingRows(rows,icao,date,time,existing=new Set()){
+ const at=refTime(date,time),byHex=new Map();
+ for(const e of historyEvents(rows,icao,date)){
+  if(!byHex.has(e.hex))byHex.set(e.hex,[]);byHex.get(e.hex).push(e);
+ }
+ const out=[];
+ for(const events of byHex.values()){
+  events.sort((a,b)=>a.eventAt-b.eventAt||a.role.localeCompare(b.role));
+  // Conflicting event identities at the same time are ambiguous.
+  if(events.some((e,i)=>i&&e.eventAt===events[i-1].eventAt&&e.role!==events[i-1].role))continue;
+  const previous=events.filter(e=>e.eventAt<=at).at(-1),next=events.find(e=>e.eventAt>at);
+  let base=null,estimate=null,arrivalAt=null,departureAt=null;
+  if(previous?.role==='dep')continue; // a departure is evidence of leaving
+  if(previous?.role==='arr'&&next?.role==='dep'&&previous.type===next.type&&next.eventAt-previous.eventAt<=18*60*MIN){
+   base=existing.has(previous.hex+'|'+previous.callsign)?previous:next;
+   estimate='rotation observée';arrivalAt=previous.eventAt;departureAt=next.eventAt;
+  }else if(previous?.role==='arr'&&at-previous.eventAt<=120*MIN&&(!next||next.role==='dep')){
+   base=previous;estimate='arrivée récente';arrivalAt=previous.eventAt;
+  }else if(!previous&&next?.role==='dep'&&next.eventAt-at<=90*MIN){
+   base=next;estimate='départ proche';departureAt=next.eventAt;
+  }
+  if(base)out.push({...base,minutes:(base.eventAt-at)/MIN,tier:0,estimate,arrivalAt,departureAt});
+ }
+ const calls=new Set();
+ return out.sort((a,b)=>Number(b.estimate==='rotation observée')-Number(a.estimate==='rotation observée')||
+  Number(existing.has(b.hex+'|'+b.callsign))-Number(existing.has(a.hex+'|'+a.callsign))||Math.abs(a.minutes)-Math.abs(b.minutes))
+  .filter(e=>{if(calls.has(e.callsign))return false;calls.add(e.callsign);return true;});
 }
 function standPool(geometry,airport){
  const stands=geometry?.stands||[],counts=new Map();
@@ -63,12 +98,12 @@ class HistoryTraffic{
   const a=this.sim.objects().get(u.id);
   return !u.bad&&goodPos(a)&&a.onGround===true&&Number.isFinite(a.gs)&&a.gs<=2&&Number.isFinite(a.at)&&a.at>=now-10000&&a.at<=now+1000&&meters(a,u.stand)<=30?a:null;
  }
- aircraft(now=this.clock()){return [...this.units.values()].flatMap(u=>{const p=this.live(u,now);return p?[{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,to:u.f.airport,airport:u.f.airport,source:'adsb-history',historical:true,referenceDate:u.f.date,referenceAt:u.f.eventAt,historyTier:u.f.tier,isLat:false,seenAt:p.at}]:[]});}
- rows(now=this.clock()){return this.aircraft(now).map(a=>({id:'history-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,source:a.source,historical:true,kind:'ai',status:'Historique '+a.referenceDate+' '+new Date(a.referenceAt).toISOString().slice(11,16)+'Z · parking simulé'+(a.historyTier===2?' · horaire décalé':'')}));}
+ aircraft(now=this.clock()){return [...this.units.values()].flatMap(u=>{const p=this.live(u,now);return p?[{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,to:u.f.airport,airport:u.f.airport,source:'adsb-history',historical:true,referenceDate:u.f.date,referenceAt:u.f.eventAt,historyTier:u.f.tier,parkingEstimate:u.f.estimate||null,arrivalAt:u.f.arrivalAt||null,departureAt:u.f.departureAt||null,isLat:false,seenAt:p.at}]:[]});}
+ rows(now=this.clock()){return this.aircraft(now).map(a=>({id:'history-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,source:a.source,historical:true,kind:'ai',status:'Historique '+a.referenceDate+' '+new Date(a.referenceAt).toISOString().slice(11,16)+'Z · parking simulé'+(a.parkingEstimate?' · '+a.parkingEstimate:a.historyTier===2?' · horaire décalé':'')}));}
  diagnostics(user,now=this.clock()){
-  return this.d.view([...this.units.values()].filter(u=>!u.bad).map(u=>{const st=positionState(this.live(u,now),user,now,u.created,u.lastSeen);return {id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',...st,reason:st.status==='confirmed'?'Poste simulé · '+u.f.date+' '+new Date(u.f.eventAt).toISOString().slice(11,16)+'Z'+(u.f.tier===2?' · horaire décalé':''):st.reason};}),now);
+  return this.d.view([...this.units.values()].filter(u=>!u.bad).map(u=>{const st=positionState(this.live(u,now),user,now,u.created,u.lastSeen);return {id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',...st,reason:st.status==='confirmed'?'Poste simulé · '+u.f.date+' '+new Date(u.f.eventAt).toISOString().slice(11,16)+'Z'+(u.f.estimate?' · '+u.f.estimate:u.f.tier===2?' · horaire décalé':''):st.reason};}),now);
  }
- async tick({enabled,airport,user,geometry=()=>null,maxAi,scheduled=0,density=100,blocked=new Set(),blockedHex=new Set(),contacts=[],isCurrent=()=>true,currentUser=()=>user,now=this.clock()}){
+ async tick({enabled,airport,user,geometry=()=>null,maxAi,scheduled=0,density=100,blocked=new Set(),blockedHex=new Set(),contacts=[],mode='density',isCurrent=()=>true,currentUser=()=>user,now=this.clock()}){
   for(const [cs,until] of this.failed)if(until<=now)this.failed.delete(cs);
   const cap=Math.max(0,Math.min(CAP,Math.ceil(CAP*density/100),maxAi-scheduled));
   const ready=enabled&&airport&&goodPos(airport)&&goodPos(user)&&Number.isFinite(user.at)&&now-user.at>=-1000&&now-user.at<9000&&
@@ -98,10 +133,12 @@ class HistoryTraffic{
   const clock=this.clock(),own=currentUser();
   if(epoch!==this.epoch||this.revision!==this.source.revision||!isCurrent()||!goodPos(own)||!Number.isFinite(own.at)||!Number.isFinite(own.simTime)||clock-own.at>9000||own.at>clock+1000)return;
   const existing=new Set([...this.units.values()].map(u=>u.f.hex+'|'+u.f.callsign));
-  const eligible=localHistoryRows(this.raw,airport.icao,date,own.simTime,existing);
+  const referenceTime=mode==='sim'?own.simTime:clock;
+  const eligible=mode==='density'?localHistoryRows(this.raw,airport.icao,date,referenceTime,existing):plausibleParkingRows(this.raw,airport.icao,date,referenceTime,existing);
+  const byIdentity=new Map(eligible.map(f=>[f.callsign+'|'+f.hex,f]));
   this.eligible=eligible.length;
   const active=new Set(eligible.map(f=>f.callsign+'|'+f.hex));
-  this.stats={departures:this.depRaw.length,arrivals:this.arrRaw.length,near:eligible.filter(f=>f.tier===0).length,extended:eligible.filter(f=>f.tier===1).length,day:eligible.filter(f=>f.tier===2).length,stands:0,cap};
+  this.stats={mode,clockUTC:new Date(referenceTime).toISOString().slice(11,16)+'Z',paired:eligible.filter(f=>f.estimate==='rotation observée').length,departures:this.depRaw.length,arrivals:this.arrRaw.length,near:eligible.filter(f=>f.tier===0).length,extended:eligible.filter(f=>f.tier===1).length,day:eligible.filter(f=>f.tier===2).length,stands:0,cap};
   const safe=(p,f)=>!blocked.has(f.callsign)&&!blockedHex.has(f.hex)&&meters(own,p)>Math.max(70,parkingRadius(f.type)+45)&&
    !contacts.some(a=>a.callsign===f.callsign||goodPos(a)&&a.onGround===true&&meters(a,p)<(a.gs<=2&&parkingRadius(a.type)?Math.max(55,parkingRadius(a.type)+parkingRadius(f.type)+12):110));
   for(const u of this.units.values()){
@@ -109,7 +146,7 @@ class HistoryTraffic{
    if(u.bad||u.f.date!==date||!active.has(u.f.callsign+'|'+u.f.hex)||!safe(u.stand,u.f)||this.units.size>cap||!p&&clock-(u.lastSeen||u.created)>18000){
     this.failed.set(u.f.callsign,clock+90*1000);
     await this.remove(u,'Trafic historique terminé, priorité live ou position non confirmée');
-   }
+   }else u.f=byIdentity.get(u.f.callsign+'|'+u.f.hex)||u.f;
   }
   const stands=standPool(geometry(),airport);this.stats.stands=stands.length;
   const candidates=eligible.filter(f=>!this.units.has(f.callsign)&&!blocked.has(f.callsign)&&!blockedHex.has(f.hex));
@@ -133,4 +170,4 @@ class HistoryTraffic{
   }
  }
 }
-module.exports={HistoryTraffic,localHistoryRows,standPool};
+module.exports={HistoryTraffic,localHistoryRows,plausibleParkingRows,historyEvents,standPool};
