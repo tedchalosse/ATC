@@ -1518,6 +1518,8 @@ class Controller extends EventEmitter {
     if (initial && rwy) this.recordTrackerArrival(rwy, 'expected');
     const star = initial && this.plan.star && this.matchesArrivalProcedure(rwy) ? (fr ? ', attendez l’arrivée ' : ', expect arrival ') + this.plan.star : '';
     const atDiscretion = initial && (!asked || !descent.descentDue(this.descentProfile, this.lastUser, target, distanceToAirport, this.arr?.alt || 0));
+    this.flags.descentAssignment={ft,mode:atDiscretion?'discretion':'immediate',at:this.now(),startAltitude:this.lastUser?.ialt,started:false};
+    delete this.flags.descentRecovery;delete this.flags.descentRecoveryNotice;
     const instruction = atDiscretion ? (fr ? 'descendez à votre discrétion' : 'descend at your discretion') : (fr ? 'descendez' : 'descend');
     const vertical = asAltitude ? P.altitude(ft, lang) : P.level(target.fl, lang);
     const crossing = target.exact ? [',',fr ? 'franchissez ' + target.ident + ' à' : 'cross ' + target.ident + ' at', vertical]
@@ -1583,12 +1585,19 @@ class Controller extends EventEmitter {
     if (!Number.isFinite(altitude)) return false;
     const diff=altitude-this.clearedFt;
     const earlyLow=diff< -900;
-    const returningHigh=diff>1000&&this.phaseIs('descent','approach')&&user.vs> -300&&
+    const assignment=this.flags.descentAssignment;
+    if(assignment?.ft===this.clearedFt&&user.vs< -300&&Number.isFinite(assignment.startAltitude)&&assignment.startAltitude-altitude>=500)assignment.started=true;
+    // A discretion clearance deliberately permits a later start. Do not
+    // treat a level aircraft before its TOD as an altitude excursion.
+    const progress=this.descentProfile?.tod?descent.progress(this.descentProfile.points,user):null;
+    const pastTod=Number.isFinite(progress)&&progress>=this.descentProfile.tod.at+5;
+    const discretionaryWaiting=assignment?.ft===this.clearedFt&&assignment.mode==='discretion'&&!assignment.started&&!pastTod&&!asked;
+    const returningHigh=!discretionaryWaiting&&diff>1000&&this.phaseIs('descent','approach')&&user.vs> -300&&
       this.now()-(this.flags.descentAt??-Infinity)>=45000;
     let r=this.flags.descentRecovery;
     if (!earlyLow&&!returningHigh) {
       if(r&&r.ft===this.clearedFt&&Math.abs(diff)<=600) {
-        delete this.flags.descentRecovery;
+        delete this.flags.descentRecovery;delete this.flags.descentRecoveryNotice;
         this.emit('descentDiagnostic',{airport:this.plan.dest.icao,runway:this.arrRwy?.name||'?',ft:this.clearedFt,
           action:'resume',source:'niveau autorisé retrouvé après écart altimétrique'});
       }
@@ -1601,8 +1610,13 @@ class Controller extends EventEmitter {
     if(r.count<2)return true; // do not send new descent based on an anomalous altitude
     // Pilot already climbing back towards the assigned level: no unsolicited repeat.
     if(direction==='low'&&user.vs>=300&&!asked)return true;
-    if(!asked&&r.reportedAt!==null&&this.now()-r.reportedAt<90000)return true;
+    const notice=this.flags.descentRecoveryNotice;
+    // The automatic collationnement may take more than eight seconds;
+    // reset evidence on a long gap, but NEVER reset the radio cooldown.
+    if(!asked&&notice?.ft===this.clearedFt&&notice.direction===direction&&this.now()-notice.at<90000)return direction==='low';
     r.reportedAt=this.now();
+    this.flags.descentRecoveryNotice={ft:this.clearedFt,direction,at:r.reportedAt};
+    if(direction==='high'&&assignment?.ft===this.clearedFt)assignment.mode='immediate';
     const lang=this.lang(),fr=lang==='fr';
     const vertical=isFl?P.level(this.clearedLevel,lang):P.altitude(this.clearedFt,lang);
     this.emit('descentDiagnostic',{airport:this.plan.dest.icao,runway:this.arrRwy?.name||'?',ft:this.clearedFt,

@@ -204,5 +204,5 @@ function descentDue(data, user, target, distanceToAirport, elevation) {
   return distanceToAirport <= distanceToGo;
 }
 
-module.exports = { profile, nextClearance, descentDue, topOfDescent, minimumAhead, enrouteFallback, directCandidate, holdReason };
+module.exports = { profile, progress, nextClearance, descentDue, topOfDescent, minimumAhead, enrouteFallback, directCandidate, holdReason };
 

@@ -108,6 +108,9 @@ class Liaison {
       squawk: live && v.phase !== 'noplan' && v.phase !== 'gate' && trafficPlan.departure ? v.squawk : null,
       clearedFt: live && !depUnavailable ? v.clearedFt : null,
       clearedLevel: live && !depUnavailable ? v.clearedLevel : null,
+      descentClearance: live && !invalidated && ['descent','approach'].includes(v.phase) &&
+        ctl.flags?.descentAssignment?.ft===v.clearedFt
+        ? {ft:ctl.flags.descentAssignment.ft,mode:ctl.flags.descentAssignment.mode,at:ctl.flags.descentAssignment.at}:null,
       expect: live ? v.expect : null,
       stepOffer: live ? v.stepOffer : null, depRwy: trafficPlan.departure?.rwy || null, arrRwy: trafficPlan.arrival?.rwy || null,
       runwayAssignment: { dep: trafficPlan.departure, arr: trafficPlan.arrival,

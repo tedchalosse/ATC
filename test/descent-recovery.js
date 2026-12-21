@@ -32,6 +32,24 @@ rb();
 frame(79,28000,-1500);assert.equal(c.clearedFt,prior);
 frame(75,prior);assert(diag.some(m=>m.action==='resume'&&m.source.includes('retrouvé')));
 assert.equal(c.flags.descentRecovery,undefined);
+// Reproduce the user's FL200 to 3000 ft: long readback gaps must not
+// reset the 90 s radio cooldown; discretion is not an excursion before TOD.
+c.expect=null;c.flags={};c.phase='descent';c.station='center';c.clearedFt=3000;c.clearedLevel=null;
+c.flags.descentAt=now-60000;
+c.flags.descentAssignment={ft:3000,mode:'discretion',at:now-60000,startAltitude:20000,started:false};
+const sample=(nm,ft=20000,vs=0)=>({...p(nm),at:now,ialt:ft,alt:ft,pressureAlt:ft,vs,onGround:false});
+const n0=lines.length;
+now+=2000;assert.equal(c.recoverDescentClearance(sample(105)),false);
+now+=2000;assert.equal(c.recoverDescentClearance(sample(103)),false);
+assert.equal(lines.length,n0,'no reminder before discretionary TOD');
+now+=2000;c.recoverDescentClearance(sample(82));
+now+=2000;c.recoverDescentClearance(sample(81));
+assert.equal(lines.length,n0+1);assert.equal(c.flags.descentAssignment.mode,'immediate');rb();
+now+=13000;c.recoverDescentClearance(sample(80));
+now+=2000;c.recoverDescentClearance(sample(79));
+assert.equal(lines.length,n0+1,'long radio gap does not reset repeat cooldown');
+now+=90000;c.recoverDescentClearance(sample(65));now+=2000;c.recoverDescentClearance(sample(64));
+assert.equal(lines.length,n0+2,'persistent deviation can be reported after 90s');rb();
 // Stale telemetry must not establish a lower clearance.
 c.lastUser={...c.lastUser,at:now-10000};assert.equal(c.descentTarget(),null);
 c.phase='gate';assert.equal(c.copiloteDemande('descent').ok,false);
