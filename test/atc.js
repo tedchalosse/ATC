@@ -344,11 +344,22 @@ const OFP = {
     c.tick(pos(46.71), []);
     assert.strictEqual(c.clearedFt, 20000, 'FL200 MAX, distinct des 16 000 pieds calculés dans le navlog');
     assert.match(out.at(-1).text, /niveau 200.*franchissez CNA/);
-    await new Promise(resolve => setTimeout(resolve, 20));
+    const settleRadio = async () => {
+      // Advancing simulated time immediately after an unresolved radio
+      // exchange makes the next descent tick legitimately wait on Windows.
+      // Let the actual copilot handler finish; do not clear controller flags.
+      const limit = Date.now() + 1500;
+      while ((c.expect || c.flags.needCheckin) && Date.now() < limit) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert(!c.expect && !c.flags.needCheckin, 'échange radio précédent terminé');
+    };
+    await settleRadio();
     assert(out.some(m => m.byCopilot && /niveau 200/.test(m.text)));
     now += 90000;
     c.tick(pos(45.75,20000), []);
     assert.strictEqual(c.clearedFt, 20000, 'la contrainte précédente reste active jusqu’au point');
+    await settleRadio();
     now += 90000;
     c.tick(pos(45.63,20000), []);
     assert.strictEqual(c.clearedFt, 8000, 'minimum publié à BD011, malgré 7 000 pieds dans SimBrief');
