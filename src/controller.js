@@ -9,6 +9,7 @@ const fir = require('./fir');
 const { nextCenter } = require('./next-center');
 const descent = require('./descent');
 const cdgInitial = require('./cdg-initial');
+const lilleInitial=require('./lille-initial');
 const haneda = require('./haneda');
 const approach = require('./approach');
 const goAround = require('./go-around');
@@ -1431,6 +1432,8 @@ class Controller extends EventEmitter {
     const matches = this.matchesArrivalProcedure();
     if(this.station==='approach'&&this.phaseIs('descent','approach')&&matches&&(!this.flags.missed&&!this.flags.missedRejoin)) {
       const bridge=cdgInitial.target(this.plan,this.arrRwy,this.lastUser,this.clearedFt);
+      const lilleBridge=lilleInitial.target(this.plan,this.arrRwy,this.lastUser,this.clearedFt);
+      if(lilleBridge&&(descent.minimumAhead(this.descentProfile,this.lastUser)||0)<=lilleBridge.fl*100)return lilleBridge;
       if(bridge&&(descent.minimumAhead(this.descentProfile,this.lastUser)||0)<=bridge.fl*100)return bridge;
     }
     const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt, matches, this.arr?.alt || 0);
@@ -1585,6 +1588,14 @@ class Controller extends EventEmitter {
     if (!Number.isFinite(altitude)) return false;
     const diff=altitude-this.clearedFt;
     const earlyLow=diff< -900;
+    if(earlyLow&&this.phase==='approach'&&this.station==='approach'&&this.arrRwy&&this.matchesArrivalProcedure()){
+      const profile=approach.ilsProfile(this.plan.dest.icao,this.arrRwy.name,this.arr,this.plan.dest.approach);
+      const starFloor=this.descentProfile?descent.minimumAhead(this.descentProfile,user):null;
+      // The Lille finals both publish 2000 ft. Only permit the approach
+      // handler to consider clearance at the exact confirmed final geometry.
+      if(profile?.source==='SIA-LFQQ-12/26'&&(starFloor==null||starFloor<=profile.ft)&&
+        approach.readyForIls(profile,approach.finalGeometry(this.arrRwy,user),user))return false;
+    }
     const assignment=this.flags.descentAssignment;
     if(assignment?.ft===this.clearedFt&&user.vs< -300&&Number.isFinite(assignment.startAltitude)&&assignment.startAltitude-altitude>=500)assignment.started=true;
     // A discretion clearance deliberately permits a later start. Do not
@@ -2119,6 +2130,11 @@ class Controller extends EventEmitter {
             const lang = this.lang();
             this.clearedFt = altitude;
             this.clearedLevel = null;
+            if(profile?.source==='SIA-LFQQ-12/26'){
+              this.flags.descentAssignment={ft:altitude,mode:'immediate',at:this.now(),startAltitude:user.ialt,started:false};
+              delete this.flags.descentRecovery;delete this.flags.descentRecoveryNotice;
+              this.emit('descentDiagnostic',{airport:'LFQQ',runway:'26',ft:altitude,action:'descent',source:'SIA 12/26 · finale ILS Y/Z',distance:dThr});
+            }
             delete this.flags.ilsTooHigh;
             const hold=this.flags.descentHoldReason;
             delete this.flags.descentHoldReason;
@@ -2140,6 +2156,11 @@ class Controller extends EventEmitter {
             if (this.missedTrafficHold(user)) break;
             const lang = this.lang();
             this.recordTrackerArrival(e.name, 'approach');
+            if(profile?.source==='SIA-LFQQ-12/26'){
+              this.clearedFt=profile.ft;this.clearedLevel=null;
+              delete this.flags.descentRecovery;delete this.flags.descentRecoveryNotice;
+              this.flags.descentAssignment={ft:profile.ft,mode:'immediate',at:this.now(),started:true};
+            }
             this.flags.ilsPending = true;
             delete this.flags.ilsTooHigh;
             this.say('approach', 'arr', [fr ? 'autorisé approche ILS piste' : 'cleared ILS approach runway',
@@ -2154,7 +2175,7 @@ class Controller extends EventEmitter {
                      (beforeIf || (this.plan.dest.icao==='LFPG' && ['27R','26L'].includes(e.name) &&
                        geometry.ahead>=8 && geometry.ahead<approach.referenceNm(profile) &&
                        geometry.cross<5 && geometry.heading!=null && geometry.heading<=60) ||
-                       profile.source==='MSFS-navdata'&&geometry.ahead>=3&&geometry.ahead<=25&&geometry.cross<=1.25&&geometry.heading!=null&&geometry.heading<=40)) {
+                       ['MSFS-navdata','SIA-LFQQ-12/26'].includes(profile.source)&&geometry.ahead>=3&&geometry.ahead<=25&&geometry.cross<=1.25&&geometry.heading!=null&&geometry.heading<=40)) {
             this.flags.ilsTooHigh = true;
             const proposal=approach.extensionOffer(this.plan.dest.icao,e.name,profile,geometry,user);
             const lang=this.lang();

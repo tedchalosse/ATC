@@ -3,6 +3,7 @@
 const geo = require('./geo');
 const RW = require('./runways');
 const navApproach=require('./approach-navdata');
+const lille=require('./lille-initial');
 
 // SIA LFBD IAC RWY 23 et 29 FNA ILS/LOC, cycle du 26 NOV 2026.
 // 3 000 ft au début de la finale ; distance du FAF au seuil sur les deux cartes.
@@ -27,6 +28,7 @@ const profiles = {
 };
 const referenceNm = profile => profile.ifNm ?? profile.fafNm;
 function ilsProfile(icao, runway, airport, plannedApproach) {
+  if(icao==='LFQQ'&&runway==='26')return lille.profile(airport,runway,plannedApproach)||navApproach.profile(airport,runway,plannedApproach);
   const known=profiles[icao]?.[runway];
   if(icao==='EDDB'&&known) {
     const variant=navApproach.plannedVariant(plannedApproach,runway);
@@ -48,6 +50,10 @@ function interceptAltitude(profile, geometry, user) {
   if (!profile || !Number.isFinite(user.ialt) || geometry.heading == null || geometry.heading > 95) return null;
   const { ahead, cross } = geometry;
   const ref = referenceNm(profile);
+  if(profile.source==='SIA-LFQQ-12/26'){
+    if(ahead<ref+2.5||ahead>25||cross>1.25||geometry.heading>60)return null;
+    return user.ialt-profile.ft<=(ahead-ref-1)*350?profile.ft:null;
+  }
   if (profile.source==='MSFS-navdata') {
     // No invented intermediate level, and no descent outside the straight
     // corridor for a profile without independently documented STAR minima.
@@ -74,6 +80,14 @@ function readyForIls(profile, geometry, user) {
   const { ahead, cross, heading } = geometry;
   if (!Number.isFinite(ahead) || !Number.isFinite(cross) || ahead < 3 || ahead > 25 || cross >= 1.25 || heading != null && heading > 40) return false;
   if (!profile) return true;
+  if(profile.source==='SIA-LFQQ-12/26'){
+    // Both charts share the same 2000-ft FAF. A late join after the IF
+    // remains possible only on the confirmed final, before the FAF.
+    const inside=profile.ifNm!=null&&ahead<profile.ifNm;
+    const min=profile.fafNm+.5;
+    return ahead>=min&&heading!=null&&heading<=(inside?25:40)&&cross<(inside ? .5 : 1.25)&&
+      Number.isFinite(user.ialt)&&user.ialt>=profile.ft-250&&user.ialt<=profile.ft+200;
+  }
   return heading != null && ahead >= referenceNm(profile) - 0.1 && Number.isFinite(user.ialt) &&
     user.ialt >= profile.ft - 250 && user.ialt <= profile.ft + 200;
 }
@@ -81,7 +95,7 @@ function readyForIls(profile, geometry, user) {
 // Distances de préparation pour la simulation, pas une trajectoire ou un cap.
 // On ne propose un retour sur l'axe que dans le corridor documenté des IF 27R et 26L.
 function extensionOffer(icao, runway, profile, geometry, user) {
-  const cdg=icao==='LFPG'&&['27R','26L'].includes(runway), scene=profile?.source==='MSFS-navdata';
+  const cdg=icao==='LFPG'&&['27R','26L'].includes(runway), scene=['MSFS-navdata','SIA-LFQQ-12/26'].includes(profile?.source);
   const ref=profile&&referenceNm(profile);
   if ((!cdg&&!scene) || !Number.isFinite(ref) ||
       !Number.isFinite(user.ialt) || user.ialt <= profile.ft + 200 ||
