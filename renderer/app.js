@@ -113,7 +113,7 @@ function renderTrafficPage() {
   trafficPage = Math.max(0, Math.min(trafficPage, totalPages - 1));
   const page = flights.slice(trafficPage * pageSize, (trafficPage + 1) * pageSize);
   $('tTraffic').innerHTML = page.length
-    ? page.map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${f.source==='adsb-ground' ? esc(f.to) + ' · Sol ADS-B' : f.source==='adsb-terminal' ? esc(f.to) + ' · Approche ADS-B' : 'Observation ADS-B'}</td><td>—</td><td>—</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
+    ? page.map((f) => `<tr><td class="cs">${esc(f.callsign)}</td><td>${f.source==='adsb-history' ? esc(f.to) + ' · Historique observé' : f.source==='adsb-ground' ? esc(f.to) + ' · Sol ADS-B' : f.source==='adsb-terminal' ? esc(f.to) + ' · Approche ADS-B' : 'Observation ADS-B'}</td><td>—</td><td>—</td><td>${esc(f.typeName || f.type || '…')}</td><td><span class="s-${esc(f.kind)}">${esc(f.status)}</span></td></tr>`).join('')
     : `<tr class="empty"><td colspan="6">${S.traffic.enabled ? 'Aucun vol pour le moment.' : 'Trafic désactivé (Réglages).'}</td></tr>`;
   $('trafficPageInfo').textContent = 'Page ' + (trafficPage + 1) + ' / ' + totalPages + ' · ' + flights.length + ' vols';
   $('trafficPrev').disabled = trafficPage <= 0;
@@ -131,15 +131,19 @@ const DIAG_STATES={
 const DIAG_PROBLEM=new Set(['missing_model','refused','no_telemetry','stale']);
 const DIAG_PENDING=new Set(['detected','awaiting_telemetry']);
 const DIAG_SOURCES={
-  'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B approche','adsb-ground':'ADS-B sol'
+  'adsb':'ADS-B', 'adsb-cruise':'ADS-B croisière', 'adsb-terminal':'ADS-B approche','adsb-ground':'ADS-B sol','adsb-history':'Historique observé'
 };
 let trafficDiagKey='';
+function historyLabel(h){
+  const labels={'key-required':'clé gratuite à configurer','key-refused':'clé refusée ou accès indisponible','rate-limited':'quota atteint',cooldown:'nouvelle lecture en attente',unavailable:'source indisponible',off:'en attente de l’aéroport',ok:'source reçue'};
+  return (labels[h.status]||'en attente')+(h.date?' · référence '+h.date:'')+' · '+h.eligible+' vol(s) éligible(s), '+h.confirmed+' poste(s) simulé(s)';
+}
 function renderTrafficDiagnostic() {
   const d=S?.traffic?.diagnostics, dialog=$('trafficDiag');
   if(!dialog.open)return;
   const filter=$('trafficDiagFilter').value;
   const tInfo=S?.traffic;
-  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,tInfo?.ground,S?.atc?.plan?.callsign]);
+  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,tInfo?.ground,tInfo?.history,S?.atc?.plan?.callsign]);
   if(fingerprint===trafficDiagKey)return;
   trafficDiagKey=fingerprint;
   const t=d?.totals;
@@ -163,8 +167,10 @@ function renderTrafficDiagnostic() {
     if(tInfo?.ground?.enabled&&sample){
       const labels={position:'position',identite:'indicatif/type',vitesse:'vitesse',ancien:'ancien',precision:'précision',cap:'cap',piste:'sur piste',scene:'hors poste/voie'};
       const reasons=Object.entries(sample.rejected||{}).map(([k,n])=>n+' '+(labels[k]||k)).join(', ');
-      hint.push('Sol '+(sample.airport||'')+' : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(Number.isFinite(sample.parked)?', '+sample.parked+' au poste et plafond '+sample.capacity:'')+(sample.headingScene?', '+sample.headingScene+' caps issus des postes MSFS':'')+(reasons?' (écartés : '+reasons+')':''));
+      hint.push('Sol '+(sample.airport||'')+' ('+(sample.provider||'adsb.lol')+') : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(Number.isFinite(sample.parked)?', '+sample.parked+' au poste et plafond '+sample.capacity:'')+(sample.headingScene?', '+sample.headingScene+' caps issus des postes MSFS':'')+(reasons?' (écartés : '+reasons+')':''));
     }
+    const h=tInfo?.history;
+    if(h?.enabled)hint.push('Historique FlyItalyADSB : '+(h.icao||'aéroport du plan')+' · '+historyLabel(h));
     $('trafficDiagMode').textContent=hint.join(' · ') || (S?.atc?.plan?'Modes ADS-B désactivés. Aucun trafic de remplacement.':
       'Charge un plan SimBrief pour activer les modes de trafic réel.');
   } else $('trafficDiagMode').textContent='';
@@ -485,7 +491,7 @@ function render(s) {
   ptt = s.settings.ptt;
 
   // trafic
-  $('scheduleSummary').textContent = 'Trafic ADS-B uniquement';
+  $('scheduleSummary').textContent = s.traffic.history?.enabled ? 'Trafic live + historique observé' : 'Trafic ADS-B uniquement';
   const cruiseInfo=s.traffic.cruise;
   const cruiseStatus={ok:'couverture reçue',rate_limited:'quota atteint','rate-limited':'quota atteint',
     cooldown:'en attente',unavailable:'données indisponibles','map-missing':'plan de roulage MSFS indisponible',search:'recherche',waiting:'en attente de croisière et de l’heure réelle',cap:'plafond atteint',off:'en attente'};
@@ -494,13 +500,14 @@ function render(s) {
   if(terminal?.enabled)$('scheduleSummary').textContent += ' · Approche ADS-B : '+terminal.observed+' observé(s), '+terminal.confirmed+' injecté(s) confirmé(s) · '+(cruiseStatus[terminal.status]||'en attente');
   const ground=s.traffic.ground;
   if(ground?.enabled)$('scheduleSummary').textContent += ' · Sol '+(ground.icao||'aéroport')+' : '+ground.observed+' observé(s), '+ground.confirmed+' confirmé(s) · '+(cruiseStatus[ground.status]||'en attente');
+  if(s.traffic.history?.enabled)$('scheduleSummary').textContent += ' · '+historyLabel(s.traffic.history);
   const fps=s.traffic.performance;
   if(fps?.fps!=null && s.traffic.enabled)
     $('scheduleSummary').textContent += ' · '+fps.fps+' FPS MSFS'+(fps.level?' · trafic lointain réduit':'');
   renderTrafficDiagnostic();
-  $('cOth').textContent = (s.traffic.flights || []).length + ' avion(s) ADS-B';
+  $('cOth').textContent = (s.traffic.flights || []).length + ' avion(s) observé(s)';
   renderTrafficPage();
-  $('tFoot').textContent = 'Pas de trafic de remplacement. Les échanges radio sont simulés, pas retransmis du réel.';
+  $('tFoot').textContent = 'Live ADS-B + historique identifié si activé. Les postes historiques sont simulés ; les échanges radio ne sont pas retransmis du réel.';
   $('rDep').textContent = a.depRwy || '—'; $('rArr').textContent = a.arrRwy || '—';
   const w = s.sim.user && s.sim.user.wind;
   $('rWind').textContent = w ? `${String(Math.round(w.dir)).padStart(3, '0')}° / ${Math.round(w.kt)} kt` : '—';
@@ -526,6 +533,7 @@ function fillForm(st) {
   $('sLiveToulouseNative').checked=st.liveToulouseNative === true;
   $('sLiveTerminalTraffic').checked=st.liveTerminalTraffic === true;
   $('sLiveCruiseTraffic').checked = st.liveCruiseTraffic === true;
+  $('sHistoryTraffic').checked=st.historyTraffic === true; $('sFlyItalyKey').value=st.flyItalyKey||'';
   $('sTraffic').checked = st.traffic; $('sRadius').value = st.radiusNm; $('sMax').value = st.maxAi; $('sDensity').value = st.density;
   $('sCommunity').value = st.community || '';
 }
@@ -534,6 +542,7 @@ $('save').addEventListener('click', async () => {
     gsxPushback: $('sGsxPushback').checked, followRealRunways: $('sRealRunways').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
+    historyTraffic: $('sHistoryTraffic').checked, flyItalyKey: $('sFlyItalyKey').value,
     liveGroundTraffic: $('sLiveGroundTraffic').checked, liveTerminalNative: $('sLiveTerminalNative').checked, liveToulouseNative: $('sLiveToulouseNative').checked, liveTerminalTraffic: $('sLiveTerminalTraffic').checked, liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value
   });
   formLoaded = false; render(s);

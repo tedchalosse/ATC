@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('api',{
     Object.assign(s.settings,settings);
     s.traffic.cruise={enabled:settings.liveCruiseTraffic,confirmed:settings.liveCruiseTraffic ? 1 : 0,status:'ok'};
     if (settings.liveCruiseTraffic) s.traffic.flights=[{callsign:'CCA161',source:'adsb',status:'Issu d’ADS-B',kind:'ai'}];
+    if(settings.historyTraffic){s.settings.flyItalyKey=settings.flyItalyKey?'••••••••':'';s.traffic.history={enabled:true,status:'ok',eligible:1,confirmed:1,date:'2026-12-14',icao:'LFBD'};s.traffic.flights.push({callsign:'AFR327',source:'adsb-history',historical:true,kind:'ai',to:'LFBD',status:'Historique 2026-12-14 · parking simulé'});}
     return s;
   },
   testTrafficDiagnostic:connected=>{

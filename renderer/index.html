@@ -198,7 +198,7 @@
         </div>
         <div class="mapfoot">
           <div class="legend">
-            <span><i class="d own"></i>Votre avion</span><span><i class="d ai"></i>Trafic observé ADS-B</span>
+            <span><i class="d own"></i>Votre avion</span><span><i class="d ai"></i>Live ADS-B</span><span><i class="d" style="background:#E6C27B"></i>Historique observé</span>
             <span id="gTaxiLegend"><i class="d taxiway"></i>Voies de roulage</span>
             <span id="gClearanceLegend"><i class="d clearance"></i>Roulage autorisé</span>
             <span id="gRouteLegend"><i class="d route"></i>Route SimBrief</span>
@@ -207,7 +207,7 @@
         </div>
       </div>
       <div class="card">
-        <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip blue" id="cOth">0 avion ADS-B</span><button type="button" class="btn ghost" id="openTrafficDiag">Diagnostic</button></div></div>
+        <div class="head"><h2 class="h1">Trafic autour de vous</h2><div class="chips"><span class="chip blue" id="cOth">0 avion observé</span><button type="button" class="btn ghost" id="openTrafficDiag">Diagnostic</button></div></div>
         <p class="foot" id="scheduleSummary"></p>
         <dialog id="trafficDiag" aria-labelledby="trafficDiagTitle">
           <div class="head"><h2 class="h1" id="trafficDiagTitle">Diagnostic du trafic</h2>
@@ -285,18 +285,22 @@
     </div>
     <div class="card pad stack">
       <h2>Trafic</h2>
-      <label class="check"><input type="checkbox" id="sTraffic">Injecter uniquement des avions observés par ADS-B</label>
+      <label class="check"><input type="checkbox" id="sTraffic">Injecter des avions issus de vols réellement observés</label>
       <label class="check"><input type="checkbox" id="sLiveCruiseTraffic">Trafic réel en croisière · expérimental</label>
       <p class="small">Jusqu’à 8 contacts ADS-B en croisière dans un rayon maximal de 60 NM, selon la densité et le plafond d’avions configurés. Avions IA simulés à partir d’adsb.lol (ODbL 1.0). Position arrondie envoyée ; à utiliser sans autre injecteur.</p>
       <label class="check"><input type="checkbox" id="sLiveGroundTraffic">Trafic réel au sol des aéroports · expérimental</label>
       <p class="small">Jusqu’à 20 contacts ADS-B au sol, dans la limite de la densité et du nombre d’avions autorisé. Positions mises à jour par relevés ; cap de la scène uniquement pour un avion réellement observé et immobile à un poste confirmé. Pas de remplissage ni d’itinéraire inventé ; pas de trafic injecté sur les pistes dans ce mode.</p>
+      <label class="check"><input type="checkbox" id="sHistoryTraffic">Compléter les parkings avec les vols historiques observés · expérimental</label>
+      <label class="col">Clé API FlyItalyADSB (gratuite) <input type="password" id="sFlyItalyKey" autocomplete="off"></label>
+      <p class="small"><a href="https://flyitalyadsb.com/data/api/" target="_blank" rel="noopener noreferrer">Obtenir une clé gratuite ↗</a>. La clé est conservée chiffrée sur ce PC. Les vols sont issus d’observations d’un jour précédent ; les postes de stationnement sont simulés à partir de la scène MSFS, et non observés en direct. Les contacts réels restent prioritaires. Simulation uniquement.</p>
+      <p class="small">Flight data: <a href="https://flyitalyadsb.com/" target="_blank" rel="noopener noreferrer">FlyItalyADSB</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Positions historiques adaptées à la simulation.</p>
       <label class="check"><input type="checkbox" id="sLiveTerminalTraffic">Approches réelles ADS-B aux aéroports du plan · expérimental</label>
       <p class="small">Jusqu’à deux avions IA repris d’adsb.lol, alignés en approche extérieure sur une piste identifiée de la scène MSFS (13–25 NM). Le suivi extérieur s’arrête avant la finale rapprochée (7 NM). Modèles FSLTL requis, injecteur fermé.</p>
       <label class="check"><input type="checkbox" id="sLiveTerminalNative">Essai de roulage IA après atterrissage · CDG 27R</label>
       <p class="small">Essai avancé pour une arrivée ADS-B en 27R dont l’origine figure dans les horaires. La finale et le roulage ne sont affichés que s’ils sont confirmés par MSFS.</p>
       <label class="check"><input type="checkbox" id="sLiveToulouseNative">Atterrissage et dégagement live · Toulouse 32R (expérimental)</label>
       <p class="small">Nécessite le mode Approches réelles, un contact ADS-B compatible, un ILS 32R dans la scène et une origine non ambiguë dans les horaires. La Tour attend la confirmation de MSFS.</p>
-      <p class="small">Sans observation compatible, aucun avion n’est ajouté. Le sol et les approches extérieures sont pris en charge aux aéroports du plan si les données de la scène et les observations sont suffisantes. Les atterrissages natifs restent limités aux pistes expérimentales CDG/Toulouse.</p>
+      <p class="small">Sans vol réellement observé, aucun avion n’est ajouté. Le sol et les approches extérieures sont pris en charge aux aéroports du plan si les données de la scène et les observations sont suffisantes. Les atterrissages natifs restent limités aux pistes expérimentales CDG/Toulouse.</p>
       <label class="row">Rayon (NM) <input type="number" id="sRadius" min="10" max="150"></label>
       <label class="row">Avions maximum <input type="number" id="sMax" min="1" max="60"></label>
       <label class="row">Densité (%) <input type="number" id="sDensity" min="0" max="100"></label>

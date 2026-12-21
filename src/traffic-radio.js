@@ -11,7 +11,7 @@ function nearby(c, user, now) {
   const out = [];
   for (const a of c.aircraft || []) {
     // Les positions au sol n’impliquent aucune clairance ni destination connue.
-    if(a.source==='adsb-ground')continue;
+    if(a.source==='adsb-ground'||a.source==='adsb-history')continue;
     if (!a.callsign || a.callsign === c.plan?.callsign || !Number.isFinite(a.lat) || !Number.isFinite(a.lon)) continue;
     if (a.seenAt && now - a.seenAt > 12000) continue;
     const dist = geo.nm(user, a);

@@ -39,7 +39,7 @@ function updateTrafficSelection(user, contacts) {
   const a = user && contacts.find(a => trafficKey(a) === selectedTraffic);
   const panel = $('gTrafficSelection');
   if (!a) { selectedTraffic = null; panel.hidden = true; return; }
-  const status = a.callsign + ' · ' + relativeTraffic(user, a);
+  const status = a.callsign + (a.historical ? ' · Historique observé' : '') + ' · ' + relativeTraffic(user, a);
   const label = $('gTrafficSelectionText');
   if (label.textContent !== status) label.textContent = status;
   panel.hidden = false;
@@ -349,13 +349,13 @@ function drawGround(mini = false) {
     if (a.onGround && ppn < 25 || !validPos(a)) continue;
     const [x,y] = pixel(a);
     if (!visible(x,y,5)) continue;
-    const color = a.isLat ? '#FF798A' : '#8CBFFF';
+    const color = a.historical ? '#E6C27B' : a.isLat ? '#FF798A' : '#8CBFFF';
     c.fillStyle = color; c.beginPath(); c.arc(x,y,4,0,Math.PI * 2); c.fill();
     const key = !mini ? trafficKey(a) : null;
     if (key && key === selectedTraffic) {
       c.lineWidth = 2; c.strokeStyle = '#FFCC56'; c.beginPath(); c.arc(x,y,9,0,Math.PI * 2); c.stroke();
     }
-    const caption = a.callsign + (a.onGround || !Number.isFinite(a.alt) ? '' : ' · ' + fmtAlt(a.alt));
+    const caption = a.callsign + (a.historical ? ' · HIST' : '') + (a.onGround || !Number.isFinite(a.alt) ? '' : ' · ' + fmtAlt(a.alt));
     const show = label(caption, x + 7, y - 10, color, '#162A3C', '11px Segoe UI');
     if (key) trafficHits.push({key,x,y,label:show ? [x + 7,y - 10,x + 19 + c.measureText(caption).width,y + 10] : null});
   }

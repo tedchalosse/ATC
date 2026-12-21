@@ -1,0 +1,57 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {FlyItalySource,referenceDay}=require('../src/flyitaly-source');
+const {HistoryTraffic,localHistoryRows,standPool}=require('../src/history-traffic');
+const {observedTraffic}=require('../src/observed-traffic');
+const geo=require('../src/geo');
+const now=Date.parse('2026-12-21T18:00:00Z'),date=referenceDay(now),base=Date.parse(date+'T18:00:00Z');
+const rows=Array.from({length:16},(_,i)=>({icao:(0x4d0000+i).toString(16),callsign:'AFR'+(100+i),t:'A320',from:{airport:'LFPG',time:(base+(20+i)*60000)/1000,seen:'low'},to:{airport:'LFBO',time:(base+120*60000)/1000,seen:'ground'}}));
+const airport={icao:'LFPG',lat:49,lon:2.55,alt:400,runways:[{lat:49,lon:2.55,hdg:90,lengthM:3500,widthM:45,primary:'09L',secondary:'27R'}]};
+const stands=Array.from({length:22},(_,i)=>({...geo.dest(geo.dest(airport,0,0.65),90,i*.09-1),name:'A'+(i+1),radius:22,hdg:90,linked:true,commercial:true,airlines:['AFR']}));
+const user={...geo.dest(airport,180,.7),at:now,simTime:now,onGround:true,alt:400};
+const geometry=()=>({stands:[...stands,{...stands[0],name:'B9',linked:false},{...airport,name:'R1',linked:true,commercial:true,hdg:90,radius:25}]});
+async function run(){
+ assert.equal(date,'2026-12-14');
+ assert.equal(localHistoryRows([...rows,rows[0],{...rows[0],icao:'bad'},{...rows[0],icao:'abcdef',callsign:'ZZZ710',dbFlags:1},{...rows[0],icao:'abcdef',callsign:'ZZZ711',from:{airport:'LFPG',time:now/1000,seen:'ground'}}],'LFPG',date,now).length,16);
+ const arr={...rows[0],icao:'aaaaaa',callsign:'BAW78',from:null,to:{airport:'LFPG',seen:'ground',time:(base-25*60000)/1000}};
+ assert.equal(localHistoryRows([arr],'LFPG',date,now)[0].role,'arr');
+ assert.equal(standPool(geometry(),airport).length,22);
+ let clock=now, key='',calls=[];
+ const source=new FlyItalySource({now:()=>clock,key:()=>key,fetcher:async(url,opt)=>{
+   calls.push({url,opt});return Response.json(url.includes('/lat/')?{now:clock/1000,ac:[{hex:'4d0000',flight:'AFR100 ',t:'A320',alt_baro:'ground',lat:49,lon:2.55,gs:0,seen_pos:1},{hex:'4d0001',alt_baro:3000}]}:{flights:url.includes('type=arrivals')?[arr]:rows});
+ }});
+ assert.equal((await source.history('LFPG',date)).status,'key-required'); assert.equal(calls.length,0);
+ key='test-only-key'; assert.equal((await source.history('LFPG',date)).flights.length,16);
+ assert.equal(calls[0].url,'https://api.flyitalyadsb.com/v2/flights/airport/LFPG?type=departures&date='+date);
+ assert.equal(calls[0].opt.headers['X-Api-Key'],key);assert.equal(calls[0].opt.redirect,'error');
+ assert.equal((await source.arrivals('LFPG',date)).status,'cooldown');
+ clock+=1500;
+ assert.equal((await source.arrivals('LFPG',date)).flights.length,1);
+ clock+=1500;
+ const sample=await source.ground(airport);assert.equal(sample.aircraft.length,1);assert.equal(sample.provider,'FlyItalyADSB');assert.equal(sample.presentHex.length,2);
+ assert.equal(calls.at(-1).url,'https://api.flyitalyadsb.com/v2/lat/49.00000/lon/2.55000/dist/10');
+ const limited=new FlyItalySource({now:()=>clock,key:()=>key,fetcher:async()=>new Response(null,{status:429,headers:{'Retry-After':'90'}})});
+ assert.equal((await limited.history('LFPG',date)).status,'rate-limited');assert.equal((await limited.ground(airport)).status,'rate-limited');assert.equal(limited.blockedUntil,clock+90000);
+ const malformed=new FlyItalySource({now:()=>clock,key:()=>key,fetcher:async()=>Response.json({flights:{bad:true}})});
+ assert.equal((await malformed.history('LFPG',date)).status,'unavailable');
+ clock=now;let count=0;const objects=new Map();
+ const sim={objects:()=>objects,async createGroundObserved(title,f){assert.equal(title,'Exact AFR A320');assert.ok(rows.some(x=>x.callsign===f.callsign)||f.callsign===arr.callsign);const id=++count;objects.set(id,{...f,gs:0,onGround:true,at:clock});return id;},async remove(id){objects.delete(id);}};
+ const h=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:rows}),arrivals:async()=>({status:'ok',flights:[arr]})},model:f=>({title:'Exact AFR A320',type:f.type,livery:true}),clock:()=>clock});
+ const tick=async(extra={})=>{user.at=clock;for(const o of objects.values())o.at=clock;return h.tick({enabled:true,airport,user,geometry,maxAi:12,density:100,now:clock,...extra});};
+ for(let i=0;i<5;i++){await tick();clock+=1000;}
+ assert.equal(h.count(),12,'empty live source can be supplemented up to cap');
+ assert.equal(h.aircraft().length,12);assert.ok(h.aircraft().every(a=>a.historical&&a.referenceDate===date&&a.source==='adsb-history'));
+ assert.ok(h.rows().every(a=>a.status.includes('parking simulé')));
+ const lost=h.units.values().next().value;
+ await tick({blockedHex:new Set([lost.f.hex])});
+ assert.ok(!h.claimed().has(lost.f.callsign),'matching live contact preempts historical');
+ const own=h.units.values().next().value;
+ const near={...user,...own.stand};await tick({user:near,currentUser:()=>near});
+ assert.ok(!h.claimed().has(own.f.callsign),'nearby user stand remains clear');
+ assert.equal(observedTraffic(true,[{source:'adsb-history',historical:false},...h.rows()]).length,h.rows().length);
+ await tick({enabled:false});assert.equal(h.count(),0);assert.equal(objects.size,0);
+ const noKey=new HistoryTraffic({sim,source:{history:async()=>({status:'key-required',flights:[]})},model:()=>{throw Error('must not invent')},clock:()=>clock});
+ await noKey.tick({enabled:true,airport,user,geometry,maxAi:20,now:clock});assert.equal(noKey.count(),0);assert.equal(noKey.status,'key-required');
+ console.log('Historique FlyItalyADSB : source, identités, scènes, priorité live, positions confirmées et suppression vérifiés.');
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

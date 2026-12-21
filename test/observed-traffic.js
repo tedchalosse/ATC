@@ -33,7 +33,8 @@ const ctx = {
   RW, mergeFlights:(a,b)=>a.concat(b), observedTraffic, supportsTerminalTraffic, supportsGroundAirport:a=>!!a?.icao, canUseCruiseRadio:()=>false,
   cruise:{async tick(x){seen.cruise=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>contacts},
   terminal:{async tick(x){seen.terminal=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>[]},
-  ground:{async tick(x){seen.ground=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>[]},
+  ground:{async tick(x){seen.ground=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>[],contacts:new Map()},
+  history:{async tick(x){seen.history=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>[]},
   log(e){throw Error(e);}
 };
 async function run(){

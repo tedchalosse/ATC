@@ -1,0 +1,7 @@
+# Test.76 - Trafic observé, parkings historiques
+- Source live ADS-B existante; source de renfort FlyItalyADSB avec clé personnelle gratuite, stockée chiffrée via Windows. Les données de sol ne sont pas mélangées entre les deux bases.
+- Départs et arrivées effectivement observés à l'aéroport du plan, le même jour de la semaine précédente, selon l'heure UTC du simulateur. Le parking est un placement IA simulé sur un poste compatible de la scène, jamais une occupation observée en direct.
+- Jusqu'à 20 objets historiques au plafond max/densité; réserve pour live; identités, types et livrées FSLTL exacts; postes vérifiés, exclusion des pistes et espacement. Pas de données historiques si aucune observation disponible.
+- Les objets sont étiquetés Historique observé et retirés en cas de contact live correspondant ou proximité du joueur. Pas de clairance radio fictive, pas de roulage, de décollage ou d'atterrissage historique dans cette première étape.
+- Données FlyItalyADSB: https://flyitalyadsb.com/, CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Simulation de loisir uniquement, jamais pour navigation réelle. Clé requise; pas d'abonnement payant.
+- Recette : MSFS avec FSLTL installé, autre injecteur arrêté, plan SimBrief chargé, clé personnelle configurée dans Réglages > Trafic. Observer diagnostic, confirmation SimConnect puis rendu 3D. Tester à LFPG, LFQQ et EDDB avec/sans clé. Pas de mesure live avec clé dans la recette automatisée.

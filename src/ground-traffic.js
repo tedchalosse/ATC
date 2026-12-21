@@ -143,7 +143,7 @@ class GroundTraffic {
           if(u.missing==='incompatible')u.rejectReason=rejectedByHex.get(u.c.hex)||null;
         }
         this.observed=this.contacts.size;
-        this.sampleStats={airport:airport.icao,received:sample.groundReceived??sample.aircraft.length,usable:sample.aircraft.length,eligible:this.observed,parked:[...this.contacts.values()].filter(c=>c.parked).length,headingScene:[...this.contacts.values()].filter(c=>c.headingSource==='scene').length,capacity:cap,rejected,at:t};
+        this.sampleStats={airport:airport.icao,received:sample.groundReceived??sample.aircraft.length,usable:sample.aircraft.length,eligible:this.observed,parked:[...this.contacts.values()].filter(c=>c.parked).length,headingScene:[...this.contacts.values()].filter(c=>c.headingSource==='scene').length,capacity:cap,rejected,provider:sample.provider||'adsb.lol',at:t};
       }
     }
     if(this.sampleStats)this.sampleStats.capacity=cap;

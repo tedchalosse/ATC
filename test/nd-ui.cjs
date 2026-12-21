@@ -124,13 +124,15 @@ app.whenReady().then(async () => {
     if (e('sAirportTraffic') || e('sOthers') || e('sBooked')) return false;
     if (e('sLiveCruiseTraffic').checked || !e('sLiveCruiseTraffic').checkVisibility()) return false;
     if (e('sLiveToulouseNative').checked || !e('sLiveToulouseNative').checkVisibility()) return false;
+    if(e('sFlyItalyKey').type!=='password'||e('sHistoryTraffic').checked||!e('sHistoryTraffic').checkVisibility())return false;
+    e('sHistoryTraffic').click();e('sFlyItalyKey').value='fixture-only-key';
     e('sLiveCruiseTraffic').click();
     e('sLiveToulouseNative').click();
     e('save').click();
     await new Promise(resolve=>requestAnimationFrame(resolve));
-    const toulouse=e('sLiveToulouseNative').checked && !e('sLiveTerminalNative').checked;
+    const toulouse=e('sLiveToulouseNative').checked && !e('sLiveTerminalNative').checked && e('sHistoryTraffic').checked && e('sFlyItalyKey').value==='••••••••';
     document.querySelector('[data-tab="trafic"]').click();
-    const active=toulouse && e('scheduleSummary').textContent.includes('Trafic ADS-B uniquement') &&
+    const active=toulouse && e('scheduleSummary').textContent.includes('Trafic live + historique observé') && e('scheduleSummary').textContent.includes('2026-12-14') && e('tTraffic').textContent.includes('Historique observé') && e('tTraffic').textContent.includes('AFR327') &&
       e('tTraffic').textContent.includes('CCA161') && e('tTraffic').textContent.includes('Observation ADS-B') &&
       !e('tTraffic').textContent.includes('ZQA');
     window.api.testConnection(true);

@@ -3,7 +3,7 @@
 // Il suit votre vol SimBrief de la porte à la porte, vous parle avec des voix de qualité (Azure),
 // comprend vos réponses (clavier ou voix), reproduit des avions observés par ADS-B (modèles FSLTL)
 // et range tout le monde sur les pistes.
-const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const geo = require('./geo');
@@ -14,6 +14,8 @@ const { active: canUseCruiseRadio,createCruiseRadio }=require('./cruise-radio-br
 const { summary: summarizeTraffic } = require('./traffic-overview');
 const { TerminalTraffic, supportsTerminalTraffic } = require('./terminal-traffic');
 const { GroundTraffic,supportsGroundAirport }=require('./ground-traffic');
+const {FlyItalySource}=require('./flyitaly-source');
+const {HistoryTraffic}=require('./history-traffic');
 const parkingAirlines=require('./parking-airlines');
 const { observedTraffic } = require('./observed-traffic');
 const fsltl = require('./fsltl');
@@ -60,7 +62,7 @@ async function loadRadioBackground() {
 }
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
-  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true,
+  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true, historyTraffic: true, flyItalyCipher: '',
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70,
   community: ''
@@ -83,9 +85,22 @@ function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.write
 
 let win = null;
 let pushStatus = '';
-let sim, cruise, terminal, ground, ctl, voice, liaison, gsx, clearanceAudio;
+let sim, cruise, terminal, ground, history, ctl, voice, liaison, gsx, clearanceAudio;
 const metar = new Metar();
 const liveRunwaySource = new LiveRunwaySource();
+let flyItalyKey='';
+const flyItaly=new FlyItalySource({key:()=>flyItalyKey});
+const liveGroundSource={async sampleGround(airport){
+  const first=await liveRunwaySource.sampleGround(airport);
+  const primary={...first,provider:'adsb.lol'};
+  // Prefer existing validated feed; use the optional second network when
+  // the first lacks sufficient usable civil ground reports. Do not mix
+  // raw data collections or pretend an old report is new.
+  const usable=r=>(r?.aircraft||[]).filter(a=>/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(a.flight||'')&&a.t&&Number.isFinite(a.gs)&&a.gs<=45).length;
+  if(!flyItalyKey||first.status==='ok'&&usable(first)>=6)return primary;
+  const second=await flyItaly.ground(airport);
+  return second.status==='ok'&&(first.status!=='ok'||usable(second)>usable(first))?second:primary;
+}};
 const liveRunwayEvidence = new RunwayEvidence();
 let runwayPolling = false;
 let runwayEpoch = 0;
@@ -93,7 +108,7 @@ let models = new fsltl.Models([]);
 let fsltlInfo = { found: false, files: [] };
 const airports = Object.fromEntries(Object.entries(schedule.BUNDLED.airports)
   .map(([icao,a])=>[icao,{icao,name:a.name,lat:a.lat,lon:a.lon,alt:0}]));
-const observedAircraft = () => observedTraffic(settings.traffic,cruise?.aircraft(),terminal?.aircraft(),ground?.aircraft());
+const observedAircraft = () => observedTraffic(settings.traffic,cruise?.aircraft(),terminal?.aircraft(),ground?.aircraft(),settings.historyTraffic?history?.aircraft():[]);
 let importedSchedules = [];
 let scheduleLoading = false;
 const scheduleFile = () => path.join(dataDir(),'horaires-importes.json');
@@ -277,13 +292,16 @@ async function trafficLoop() {
     const blocked = new Set([flight?.callsign].filter(Boolean));
     const groundAirport=()=>sim.user?.onGround ? [ctl.dep,ctl.arr].filter(a=>supportsGroundAirport(a)&&geo.nm(sim.user,a)<=5).sort((a,b)=>geo.nm(sim.user,a)-geo.nm(sim.user,b))[0]||null : null;
     const ga=groundAirport();
+    const historyAirport=()=>[ctl.dep,ctl.arr].filter(a=>supportsGroundAirport(a)&&sim.user&&geo.nm(sim.user,a)<=10)
+      .sort((a,b)=>geo.nm(sim.user,a)-geo.nm(sim.user,b))[0]||null;
+    const ha=historyAirport();
     await ground.tick({user:sim.user,airport:ga,geometry:()=>ctl.taxiNets?.get(ga?.icao)?.mapGeometry(),
       enabled:!!(flight&&settings.liveGroundTraffic&&settings.traffic&&sim.connected),
-      now:Date.now(),maxAi:settings.maxAi,scheduled:terminal.count()+cruise.count(),density:settings.density,
-      blocked:new Set([...blocked,...terminal.claimed(),...cruise.claimed()]),
-      contacts:observedTraffic(settings.traffic,terminal.aircraft(),cruise.aircraft()),currentUser:()=>sim.user,
+      now:Date.now(),maxAi:settings.maxAi,scheduled:terminal.count()+cruise.count()+history.count(),density:settings.density,
+      blocked:new Set([...blocked,...terminal.claimed(),...cruise.claimed(),...history.claimed()]),
+      contacts:observedTraffic(settings.traffic,terminal.aircraft(),cruise.aircraft(),history.aircraft()),currentUser:()=>sim.user,
       isCurrent:()=>!quitting&&!!ga&&sim.connected&&settings.liveGroundTraffic&&settings.traffic&&ctl.plan===flight&&groundAirport()===ga});
-    await cruise.tick({user:sim.user,now:Date.now(),maxAi:settings.maxAi,scheduled:terminal.count()+ground.count(),blocked:new Set([...blocked,...terminal.claimed(),...ground.claimed()]),enabled,
+    await cruise.tick({user:sim.user,now:Date.now(),maxAi:settings.maxAi,scheduled:terminal.count()+ground.count()+history.count(),blocked:new Set([...blocked,...terminal.claimed(),...ground.claimed(),...history.claimed()]),enabled,
       radiusNm:settings.radiusNm,density:settings.density,
       allowRadio:canUseCruiseRadio(ctl),
       isCurrent:()=>!quitting && sim.connected && sim.user?.onGround===false && settings.liveCruiseTraffic && settings.traffic && ctl.plan===flight});
@@ -303,12 +321,22 @@ async function trafficLoop() {
     };
     const ends=chooseEnds(), end=ends[0]||null, endsKey=ends.map(e=>e.name).sort().join(',');
     const nativeAllowed=()=>airport?.icao==='LFBO' ? settings.liveToulouseNative===true : airport?.icao==='LFPG' && settings.liveTerminalNative===true;
-    await terminal.tick({user:sim.user,airport,end,ends,now:Date.now(),maxAi:settings.maxAi,scheduled:cruise.count()+ground.count(),
+    await terminal.tick({user:sim.user,airport,end,ends,now:Date.now(),maxAi:settings.maxAi,scheduled:cruise.count()+ground.count()+history.count(),
       enabled:!!(flight && settings.liveTerminalTraffic && settings.traffic && sim.connected),density:settings.density,radiusNm:settings.radiusNm,
-      blocked:new Set([...blocked,...cruise.claimed(),...ground.claimed()]),contacts:observedTraffic(settings.traffic,cruise.aircraft(),ground.aircraft()),currentUser:()=>sim.user,
+      blocked:new Set([...blocked,...cruise.claimed(),...ground.claimed(),...history.claimed()]),contacts:observedTraffic(settings.traffic,cruise.aircraft(),ground.aircraft(),history.aircraft()),currentUser:()=>sim.user,
       nativeEnabled:nativeAllowed(),nativeAllowed,scheduledFlights:nativeAllowed() ? mergeFlights(initialSchedules,importedSchedules) : [],airportDb:airports,
       isCurrent:()=>!quitting && sim.connected && sim.user && settings.liveTerminalTraffic && settings.traffic && ctl.plan===flight &&
         airport && end && nearbyAirport()===airport && chooseEnds().map(e=>e.name).sort().join(',')===endsKey});
+    // Real observations always have priority. Reserve capacity and remove a
+    // simulated historic stand when an actual matching flight is reported.
+    const realGround=[...ground.contacts.values()].filter(c=>Date.now()-c.seenAt<=65000);
+    const realInbound=(terminal.diagnosticDetected||[]).filter(c=>Date.now()-c.at<=105000);
+    await history.tick({enabled:!!(flight&&settings.historyTraffic&&settings.traffic&&sim.connected),
+      airport:ha,user:sim.user,geometry:()=>ctl.taxiNets?.get(ha?.icao)?.mapGeometry(),
+      maxAi:Math.max(0,settings.maxAi-Math.min(4,Math.floor(settings.maxAi/2))),scheduled:ground.count()+terminal.count()+cruise.count(),density:settings.density,
+      blocked:new Set([...blocked,...ground.claimed(),...terminal.claimed(),...cruise.claimed(),...realGround.map(c=>c.callsign),...realInbound.map(c=>c.callsign)]),
+      blockedHex:new Set([...realGround,...realInbound].map(c=>c.hex)),contacts:observedTraffic(settings.traffic,ground.aircraft(),terminal.aircraft(),cruise.aircraft()),
+      now:Date.now(),currentUser:()=>sim.user,isCurrent:()=>!quitting&&!!ha&&sim.connected&&settings.historyTraffic&&settings.traffic&&ctl.plan===flight&&historyAirport()===ha});
   } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
 }
 async function refreshLiveRunways() {
@@ -360,8 +388,9 @@ function state() {
   const adsbRows = observedTraffic(settings.traffic,cruise?.rows());
   const terminalRows = observedTraffic(settings.traffic,terminal?.rows());
   const groundRows=observedTraffic(settings.traffic,ground?.rows());
+  const historyRows=observedTraffic(settings.traffic,settings.historyTraffic?history?.rows():[]);
   const now=Date.now();
-  const trafficDiag=summarizeTraffic([terminal?.diagnostics?.(u,now),cruise?.diagnostics?.(u,now),ground?.diagnostics?.(u,now)],
+  const trafficDiag=summarizeTraffic([terminal?.diagnostics?.(u,now),cruise?.diagnostics?.(u,now),ground?.diagnostics?.(u,now),history?.diagnostics?.(u,now)],
     {enabled:settings.traffic,connected:sim?.connected,models:fsltlInfo.found,now});
   const frameStats=settings.lowMemory && sim?.framePressure.state();
   const visible = observedAircraft();
@@ -384,10 +413,11 @@ function state() {
       cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length},
       terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length},
       ground:{enabled:settings.liveGroundTraffic,icao:ground?.airportIcao||null,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
-      fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows)
+      history:{enabled:settings.historyTraffic,status:history?.status,icao:history?.airport,date:history?.date,eligible:history?.eligible||0,confirmed:historyRows.length},
+      fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows,historyRows)
     },
     aircraft: visible,
-    settings: Object.assign({}, settings, { azureKey: settings.azureKey ? '••••••••' : '' }),
+    settings: Object.assign({}, settings, { azureKey: settings.azureKey ? '••••••••' : '', flyItalyCipher:undefined,flyItalyKey:flyItalyKey?'••••••••':'' }),
     log: logLines.slice(-40)
   };
 }
@@ -424,6 +454,7 @@ async function waitForLock() {
 app.whenReady().then(async () => {
   if (!(await waitForLock())) { app.quit(); return; } // le même ATC tourne déjà : il est remis devant
   loadSettings();
+  try{if(settings.flyItalyCipher&&safeStorage.isEncryptionAvailable())flyItalyKey=safeStorage.decryptString(Buffer.from(settings.flyItalyCipher,'base64'));}catch{flyItalyKey='';}
   // micro autorisé pour le bouton « Parler »
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   voice = new Voice(dataDir()); voice.setKey(settings.azureKey, settings.azureRegion);
@@ -436,7 +467,8 @@ app.whenReady().then(async () => {
   ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true } });
   // Un horaire peut préciser l'origine d'un contact déjà observé, jamais créer un avion.
   const observedModel = c => models.pick(c.airline,c.type || models.usualType(c.airline) || 'A320',c.callsign);
-  ground=new GroundTraffic({sim,source:liveRunwaySource,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false}),log});
+  ground=new GroundTraffic({sim,source:liveGroundSource,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false}),log});
+  history=new HistoryTraffic({sim,source:flyItaly,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false}),log});
   terminal = new TerminalTraffic({sim,source:liveRunwaySource,model:observedModel,
     nativePlan:(c,origin,airport,end)=>plan.writeTerminal(path.join(dataDir(),'plans'),c.callsign,origin,airport,end,c),log});
   cruise = new CruiseTraffic({sim,source:liveRunwaySource,model:observedModel,log,
@@ -580,7 +612,15 @@ app.whenReady().then(async () => {
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
     const wasFollowing = settings.followRealRunways;
-    for (const k of ['liveGroundTraffic', 'liveTerminalNative', 'liveToulouseNative', 'liveTerminalTraffic', 'liveCruiseTraffic', 'followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
+    if(typeof n.flyItalyKey==='string'&&!/^•+$/.test(n.flyItalyKey)){
+      const k=n.flyItalyKey.trim();
+      if(!k){flyItalyKey='';settings.flyItalyCipher='';flyItaly.reset();}
+      else if(k!==flyItalyKey&&/^[A-Za-z0-9._~+\/=-]{8,256}$/.test(k)){
+        try{if(!safeStorage.isEncryptionAvailable())throw Error('Chiffrement indisponible');settings.flyItalyCipher=safeStorage.encryptString(k).toString('base64');flyItalyKey=k;flyItaly.reset();}
+        catch{log('Clé FlyItalyADSB : chiffrement Windows indisponible, clé non enregistrée');}
+      }
+    }
+    for (const k of ['historyTraffic', 'liveGroundTraffic', 'liveTerminalNative', 'liveToulouseNative', 'liveTerminalTraffic', 'liveCruiseTraffic', 'followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
@@ -597,7 +637,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { if (!s.connected) { cruise.reset(); terminal.reset(); ground.reset(); runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (!s.connected) { cruise.reset(); terminal.reset(); ground.reset(); history.reset(); runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.setTrafficFrames(settings.lowMemory);
   sim.start();
   if (settings.simbriefUser || process.env.ATC_DEMO_OFP) loadPlan();
@@ -637,7 +677,7 @@ let quitting = false;
 app.on('before-quit', async (e) => {
   if (quitting || !cruise || !terminal) return;
   e.preventDefault(); quitting = true;
-  try { await Promise.race([Promise.all([cruise.clear(),terminal.clear(),ground.clear()]), new Promise((r) => setTimeout(r, 2000))]); } catch (err) { /* rien */ }
+  try { await Promise.race([Promise.all([cruise.clear(),terminal.clear(),ground.clear(),history.clear()]), new Promise((r) => setTimeout(r, 2000))]); } catch (err) { /* rien */ }
   try { sim.stop(); } catch (err) { /* rien */ }
   app.quit();
 });
