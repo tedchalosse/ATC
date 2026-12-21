@@ -61,4 +61,4 @@ function motionProgress(p,m){
   const q=project(p,m.from,m.to);
   return q&&withinMotion(p,m)?q.along:null;
 }
-module.exports={observedMove,withinMotion,motionProgress,distanceToSegment};
+module.exports={observedMove,withinMotion,motionProgress,distanceToSegment,runwayClear};

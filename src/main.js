@@ -62,7 +62,7 @@ async function loadRadioBackground() {
 }
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
-  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true, historyTraffic: true, historyMode: 'real', flyItalyCipher: '',
+  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true, historyTraffic: true, historyMotion: true, historyMode: 'real', flyItalyCipher: '',
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70,
   community: ''
@@ -330,10 +330,11 @@ async function trafficLoop() {
         airport && end && nearbyAirport()===airport && chooseEnds().map(e=>e.name).sort().join(',')===endsKey});
     // Real observations always have priority. Reserve capacity and remove a
     // simulated historic stand when an actual matching flight is reported.
+    const historyMode=settings.historyMode;
     const realGround=[...ground.contacts.values()].filter(c=>Date.now()-c.seenAt<=65000);
     const realInbound=(terminal.diagnosticDetected||[]).filter(c=>Date.now()-c.at<=105000);
     await history.tick({enabled:!!(flight&&settings.historyTraffic&&settings.traffic&&sim.connected),
-      airport:ha,user:sim.user,mode:settings.historyMode,geometry:()=>ctl.taxiNets?.get(ha?.icao)?.mapGeometry(),
+      airport:ha,user:sim.user,mode:historyMode,motionEnabled:settings.historyMotion===true,movementCurrent:()=>settings.historyMotion===true&&settings.historyMode===historyMode,geometry:()=>ctl.taxiNets?.get(ha?.icao)?.mapGeometry(),
       maxAi:Math.max(0,settings.maxAi-Math.min(4,Math.floor(settings.maxAi/2))),scheduled:ground.count()+terminal.count()+cruise.count(),density:settings.density,
       blocked:new Set([...blocked,...ground.claimed(),...terminal.claimed(),...cruise.claimed(),...realGround.map(c=>c.callsign),...realInbound.map(c=>c.callsign)]),
       blockedHex:new Set([...realGround,...realInbound].map(c=>c.hex)),contacts:observedTraffic(settings.traffic,ground.aircraft(),terminal.aircraft(),cruise.aircraft()),
@@ -622,7 +623,7 @@ app.whenReady().then(async () => {
         catch{log('Clé FlyItalyADSB : chiffrement Windows indisponible, clé non enregistrée');}
       }
     }
-    for (const k of ['historyTraffic', 'liveGroundTraffic', 'liveTerminalNative', 'liveToulouseNative', 'liveTerminalTraffic', 'liveCruiseTraffic', 'followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
+    for (const k of ['historyTraffic', 'historyMotion', 'liveGroundTraffic', 'liveTerminalNative', 'liveToulouseNative', 'liveTerminalTraffic', 'liveCruiseTraffic', 'followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
