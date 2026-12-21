@@ -161,8 +161,8 @@ function renderTrafficDiagnostic() {
     ];
     for(const [mode,label,waiting] of modes)if(mode?.enabled) {
       const status={waiting,off:waiting,search:'recherche en cours',cooldown:'nouvelle lecture en attente',
-        cap:'plafond atteint','rate-limited':'quota atteint',rate_limited:'quota atteint',unavailable:'source indisponible','map-missing':'plan de roulage MSFS indisponible',ok:'source ADS-B reçue'};
-      hint.push(label+' : '+(status[mode.status]||'en attente'));
+        cap:'plafond atteint',clock:'heure MSFS trop différente de l’heure réelle',telemetry:'position MSFS non disponible', 'no-match':'aucun contact compatible','rate-limited':'quota atteint',rate_limited:'quota atteint',unavailable:'source indisponible','map-missing':'plan de roulage MSFS indisponible',ok:'source ADS-B reçue'};
+      hint.push(label+' : '+(status[mode.status]||'en attente')+(mode===tInfo?.cruise&&mode.sample?' · '+mode.sample.received+' reçu(s), '+mode.sample.eligible+' compatible(s), '+mode.sample.reconciled+' suivi(s) recoupé(s)':''));
     }
     const sample=tInfo?.ground?.sample;
     if(tInfo?.ground?.enabled&&sample){
@@ -495,7 +495,7 @@ function render(s) {
   $('scheduleSummary').textContent = s.traffic.history?.enabled ? 'Trafic live + historique observé' : 'Trafic ADS-B uniquement';
   const cruiseInfo=s.traffic.cruise;
   const cruiseStatus={ok:'couverture reçue',rate_limited:'quota atteint','rate-limited':'quota atteint',
-    cooldown:'en attente',unavailable:'données indisponibles','map-missing':'plan de roulage MSFS indisponible',search:'recherche',waiting:'en attente de croisière et de l’heure réelle',cap:'plafond atteint',off:'en attente'};
+    cooldown:'en attente',unavailable:'données indisponibles','map-missing':'plan de roulage MSFS indisponible',search:'recherche',waiting:'attend le vol et l’heure réelle',clock:'heure MSFS décalée',telemetry:'position MSFS non disponible','no-match':'aucun contact compatible',cap:'plafond atteint',off:'en attente'};
   if(cruiseInfo?.enabled)$('scheduleSummary').textContent += ' · ADS-B : '+cruiseInfo.confirmed+' confirmé(s), '+(cruiseStatus[cruiseInfo.status] || 'en attente');
   const terminal=s.traffic.terminal;
   if(terminal?.enabled)$('scheduleSummary').textContent += ' · Approche ADS-B : '+terminal.observed+' observé(s), '+terminal.confirmed+' injecté(s) confirmé(s) · '+(cruiseStatus[terminal.status]||'en attente');

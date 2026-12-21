@@ -14,6 +14,8 @@ const {Engine}=require('../src/engine');
     gs:460,track:105,alt_baro:35000,seen_pos:1,baro_rate:0,t:'A359'});
   const valid=sample('AFR92A'), blocked=sample('JAL041',30);
   assert(admitted(valid,t,user(),t,60));
+  assert(admitted({...valid,...geo.dest(base,5,12.5),gs:240},t,user(),t,60),'contact commercial plus lent sans relâcher la séparation');
+  assert(!admitted({...valid,...geo.dest(base,5,9),gs:240},t,user(),t,60),'pas de création trop proche');
   const climb={...user(),alt:13000,gs:200};
   const low={...valid,alt_baro:19000,gs:285};
   assert(admitted(low,t,climb,t,60),'contact haut compatible pendant la montée');
@@ -21,6 +23,20 @@ const {Engine}=require('../src/engine');
     {...valid,alt_baro:'ground'},{...valid,gs:999}]) assert(!admitted(bad,t,user(),t,60));
   assert(!admitted(valid,t-29000,user(),t,60));
 
+  const trackStart=t;
+  let moment=trackStart, available=true, spawn=0, drop=0;
+  const trackObjects=new Map();
+  const sustained=new CruiseTraffic({sim:{objects:()=>trackObjects,createGuidedCruise:async()=>++spawn,setCruiseWaypoints:async()=>{},remove:async id=>{drop++;trackObjects.delete(id);}},
+   source:{sampleCruise:async()=>({status:'ok',aircraft:available?[valid]:[],observedAt:moment})},model:()=>({title:'airliner'})});
+  const sustainedTick=async(minutes)=>{
+    moment=trackStart+minutes*60000;
+    for(const x of sustained.units.values())trackObjects.set(x.id,{...x.c,alt:x.c.alt,gs:x.c.gs,hdg:x.c.track,at:moment,onGround:false});
+    await sustained.tick({user:{...base,at:moment,simTime:moment},now:moment,maxAi:1,radiusNm:60,density:100,enabled:true,allowRadio:false});
+  };
+  await sustainedTick(0);await sustainedTick(4);await sustainedTick(8);
+  assert.equal(sustained.units.get(valid.flight)?.id,1);assert.equal(spawn,1);assert.equal(drop,0);assert.equal(sustained.sampleSummary.reconciled,1);
+  available=false;await sustainedTick(12);await sustainedTick(16);
+  assert.equal(drop,1,'contact non recoupé expiré');assert.equal(spawn,1,'aucun remplacement automatique');
   const live=new Map(), requested=[], created=[], removed=[], calls=[], readbacks=[], logs=[];
   let samples=0;
   let id=80;

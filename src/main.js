@@ -411,7 +411,7 @@ function state() {
     traffic: {
       diagnostics:trafficDiag,
       performance: frameStats || null, enabled: settings.traffic,
-      cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length},
+      cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length,sample:cruise?.sampleSummary||null},
       terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length},
       ground:{enabled:settings.liveGroundTraffic,icao:ground?.airportIcao||null,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
       history:{enabled:settings.historyTraffic,mode:settings.historyMode,status:history?.status,icao:history?.airport,date:history?.date,eligible:history?.eligible||0,confirmed:historyRows.length,stats:history?.stats||null},
