@@ -191,3 +191,18 @@ t += 180000;
 assert.equal(speak(sameChannel).length, 0, 'pas de deuxième présentation sur le même canal');
 sameChannel.centerCur = 'Canarias';
 assert(speak(sameChannel).length, 'nouvelle présentation après transfert');
+
+const groundCase=setup('ground',{source:'adsb-history',historical:true,airport:'LFPG',objectId:18,onGround:true,gs:3,motion:'pushback',seenAt:t});
+groundCase.arr.freqs.push({type:'ground',mhz:121.8});
+groundCase.arrRwy={name:'26L'};
+const g=speak(groundCase);
+assert.deepEqual(g.map(m=>m.purpose),['simulated-ai-ground-clearance','simulated-ai-ground-readback']);
+assert.equal(speak(groundCase).length,0);
+t+=60000;
+groundCase.aircraft[0]={...groundCase.aircraft[0],motion:'taxi',seenAt:t};
+assert.deepEqual(speak(groundCase).map(m=>m.kind),['atc-ai','ai']);
+t+=60000;
+for(const a of [{source:'adsb-ground'},{motion:'held'},{seenAt:t-6000},{nativeHistory:true}]){
+ groundCase.aircraft=[{...testPilot,source:'adsb-history',historical:true,airport:'LFPG',objectId:19,onGround:true,gs:3,motion:'pushback',seenAt:t,...a}];
+ assert.equal(speak(groundCase).length,0);
+}

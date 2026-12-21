@@ -2299,6 +2299,10 @@ class Controller extends EventEmitter {
       const station = this.stationInfo(role, this.stationAptKey || 'dep', user);
       const cs = P.callsign(a.callsign, lang);
       const rwy = e ? P.runway(e.name, lang) : null;
+      if(a.source==='adsb-history'){
+        if(!st.onRwy&&trafficRadio.simulatedGroundExchange(this,station,a,e,now,apt)){this.lastAi=now;return;}
+        continue;
+      }
       let report = null;
       if (role === 'tower' && rwy && st.onRwy && a.gs < 20 && !prev.saidRunway) {
         report = P.join([fr ? 'sur la piste' : 'on runway', rwy]);

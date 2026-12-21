@@ -5,13 +5,34 @@ const P = require('./phrases');
 const { levelParts } = require('./traffic-level');
 const { radioGreeting } = require('./radio-greeting');
 
+function historicalGroundMotion(a,apt,now){
+  return a.source==='adsb-history'&&a.historical===true&&!a.nativeHistory&&a.airport===apt?.icao&&
+    Number.isInteger(a.objectId)&&a.objectId>0&&a.onGround===true&&
+    (a.motion==='pushback'||a.motion==='taxi')&&Number.isFinite(a.seenAt)&&now-a.seenAt>=0&&now-a.seenAt<=5000;
+}
+
+function simulatedGroundExchange(c,station,a,e,now,apt){
+  // Radio reconstitution, never an actual clearance to external live traffic.
+  if(station.role!=='ground'||!Number.isFinite(station.freq)||!historicalGroundMotion(a,apt,now)||!e)return false;
+  const key=contactKey(c,station,a.callsign)+'/hist-'+a.objectId+'/'+a.motion;
+  if(c.aiState.has(key))return false;
+  c.aiState.set(key,{at:now,count:1});
+  const fr=station.lang==='fr',cs=P.callsign(a.callsign,station.lang);
+  const push=a.motion==='pushback';
+  const instruction=push?(fr?'repoussage approuvé':'pushback approved'):(fr?'poursuivez le roulage':'continue taxi');
+  const reply=push?instruction:(fr?'poursuivons le roulage':'continuing taxi');
+  c.tx('atc-ai',station,P.join([cs,',',instruction]),{to:a.callsign,purpose:'simulated-ai-ground-clearance'});
+  c.tx('ai',station,P.join([reply,',',cs]),{from:a.callsign,voiceKey:'pilot-'+a.callsign,purpose:'simulated-ai-ground-readback'});
+  return true;
+}
+
 function nearby(c, user, now) {
   const role = c.station;
   const apt = c.aptFor(c.stationAptKey || 'dep');
   const out = [];
   for (const a of c.aircraft || []) {
     // Les positions au sol n’impliquent aucune clairance ni destination connue.
-    if(a.source==='adsb-ground'||a.source==='adsb-history')continue;
+    if(a.source==='adsb-ground'||a.source==='adsb-history'&&!(role==='ground'&&historicalGroundMotion(a,apt,now)))continue;
     if (!a.callsign || a.callsign === c.plan?.callsign || !Number.isFinite(a.lat) || !Number.isFinite(a.lon)) continue;
     if (a.seenAt && now - a.seenAt > 12000) continue;
     const dist = geo.nm(user, a);
@@ -82,4 +103,4 @@ function exchange(c, user, traffic, now) {
   }
   return false;
 }
-module.exports = { nearby, exchange, introduceCenter };
+module.exports = { nearby, exchange, introduceCenter, simulatedGroundExchange };
