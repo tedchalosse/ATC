@@ -136,7 +136,7 @@ function onTx(m) {
     ambientChain = Promise.resolve();
   }
   const epoch = radioEpoch;
-  const plan = ctl.plan;
+  const plan = ctl.plan, flightRevision = ctl.flightRevision;
   if (m.kind === 'atc' || m.kind === 'me') log(`[radio] ${m.kind === 'atc' ? m.station + ' → vous' : (m.byCopilot ? 'Copilote' : 'Vous') + ' → ' + m.station} : ${m.text}`);
   const lang = m.lang;
   let key, country;
@@ -156,7 +156,10 @@ function onTx(m) {
     const read = (settings.myVoice || m.byCopilot) && !m.byVoice && voice.ready;
     const mine = m.byCopilot ? 'fr-FR-RemyMultilingualNeural' : lang === 'fr' ? 'fr-FR-MauriceNeural' : 'en-GB-OliverNeural';
     const pm = read ? voice.speak(audioText, mine, lang, '+4%').catch((e) => { log('voix : ' + e.message); return null; }) : Promise.resolve(null);
-    voiceChain = voiceChain.then(() => pm).then((buf) => send('tx', { msg, audio: buf ? buf.toString('base64') : null }));
+    voiceChain = voiceChain.then(() => pm).then((buf) => {
+      if (flightRevision !== ctl.flightRevision) return;
+      send('tx', { msg, audio: buf ? buf.toString('base64') : null });
+    });
     return;
   }
   const v = voiceFor(key, lang, country);
@@ -171,6 +174,7 @@ function onTx(m) {
     return;
   }
   voiceChain = voiceChain.then(() => p).then(buf => {
+    if (flightRevision !== ctl.flightRevision) return;
     if (clearanceId && !clearanceAudio.deliver(clearanceId, buf ? 'audio' : 'text')) return;
     if (clearanceId && (!win || win.isDestroyed())) {
       clearanceAudio.finish(clearanceId, 'failed');
@@ -207,19 +211,33 @@ async function loadPlanNow() {
 }
 async function loadAirports() {
   if (!ctl.plan || !sim.connected) return;
+  const flightRevision = ctl.flightRevision;
   const [d, a] = await Promise.all([ctl.dep ? null : sim.airportFull(ctl.plan.origin.icao), ctl.arr ? null : sim.airportFull(ctl.plan.dest.icao)]);
+  if (!sim.connected || ctl.flightRevision !== flightRevision) return;
   for (const x of [d,a]) if (x) enrichAirportFrequencies(x);
   ctl.setAirports(d, a);
   for (const x of [d, a]) if (x) { airports[x.icao] = x; log(x.icao + ' : ' + x.runways.length + ' pistes, ' + auditAirportFrequencies(x)); }
   loadTaxi();
-  if (a) {
-    // Separate optional request; the runway/ATC service remains available immediately.
-    sim.airportApproaches(a.icao).then(procedures=>{
-      if(!sim.connected||ctl.arr!==a)return;
-      a.navApproaches=procedures||[];
-      log(a.icao+' : procédures de finale MSFS '+(procedures?procedures.length+' reçues':'indisponibles'));
-    }).catch(()=>{});
-  }
+  if(a)loadArrivalNav(a);
+}
+let arrivalNavEpoch=0;
+function loadArrivalNav(a) {
+  // Independent optional requests; an unreadable STAR must not stall normal
+  // airport/ILS services. Reject late packets after disconnect/plan change.
+  const epoch=++arrivalNavEpoch;
+  const valid=()=>sim.connected&&ctl.arr===a&&epoch===arrivalNavEpoch;
+  sim.airportApproaches(a.icao).then(procedures=>{
+    if(!valid())return;
+    a.navApproaches=procedures||[];
+    log(a.icao+' : procédures de finale MSFS '+(procedures?procedures.length+' reçues':'indisponibles'));
+  }).catch(()=>{});
+  sim.airportStars(a.icao).then(procedures=>{
+    if(!valid())return;
+    a.navStars=procedures||[];
+    ctl.setAirports(null,a);
+    log(a.icao+' : STAR MSFS '+(procedures?procedures.length+' reçues':'indisponibles'));
+    push();
+  }).catch(()=>{});
 }
 // réseau des taxiways (départ et arrivée), pour donner l'itinéraire de roulage « via … »
 const taxiLoading = new Set(), taxiFailed = new Map();
@@ -318,7 +336,13 @@ function atcLoop() {
   try {
     if (sim.connected && ctl.plan && (!ctl.dep || !ctl.arr)) loadAirports().catch(() => {});
     else if (sim.connected && ctl.plan) loadTaxi();
-    if (sim.user) ctl.tick(sim.user, observedAircraft());
+    const age = Date.now() - sim.user?.at;
+    // Un paquet retenu par SimConnect n'est pas une nouvelle position du vol.
+    if (sim.connected && Number.isFinite(age) && age>=0 && age<=4000) ctl.tick(sim.user, observedAircraft());
+    else {
+      liaison?.invalidateLive();
+      if (ctl.lastUser) ctl.tick(null, []);
+    }
     refreshLiveRunways();
   } catch (e) { log('contrôle : ' + (e.message || e)); }
   push();
@@ -448,7 +472,7 @@ app.whenReady().then(async () => {
   }
   ctl.on('map', sendMap);
   ipcMain.handle('map-resend', () => sendMap(ctl.currentMap()));
-  liaison = new Liaison({ ctl, version: app.getVersion(), log, clearanceAudio });
+  liaison = new Liaison({ ctl, version: app.getVersion(), log, clearanceAudio, isLive:()=>sim.connected });
   liaison.onChange = () => push();
   liaison.start();
   // GSX : le poste donné par le sol à l'arrivée est préparé dans GSX
@@ -578,7 +602,12 @@ app.whenReady().then(async () => {
   sim.start();
   if (settings.simbriefUser || process.env.ATC_DEMO_OFP) loadPlan();
   sim.on('status', (s) => {
-    if (!s.connected) { taxiSceneEpoch++; taxiFailed.clear(); ctl.invalidateTaxiScene(); }
+    if (!s.connected) {
+      taxiSceneEpoch++; taxiFailed.clear(); ctl.invalidateTaxiScene(); liaison?.invalidateLive();
+      arrivalNavEpoch++;
+      if(ctl.arr){delete ctl.arr.navStars;delete ctl.arr.navApproaches;ctl.setAirports(null,ctl.arr);}
+    }
+    else if(ctl.arr)loadArrivalNav(ctl.arr);
   });
   setInterval(atcLoop, 2000);
   setInterval(() => refreshMetars().catch(() => {}), 10 * 60000);

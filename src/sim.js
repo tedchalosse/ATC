@@ -20,6 +20,8 @@ const DEF_NAV_APPROACH = 8;
 const DEF_PARKING_AIRLINES=9;
 const parkingAirlines=require('./parking-airlines');
 const navApproach = require('./approach-navdata');
+const navStar = require('./star-navdata');
+const DEF_NAV_STAR = 10;
 const DEF_TAXI = 4; // réseau de roulage (points, parkings, chemins, noms)
 let nextReq = 100;
 const f64 = (b) => { try { return b.readFloat64(); } catch (e) { return NaN; } };
@@ -135,6 +137,12 @@ class Sim extends EventEmitter {
       this.navApproachSupported=true;
     } catch { /* older SimConnect: keep documented fallback profiles */ }
 
+    this.navStarSupported=false;
+    try {
+      for(const field of navStar.fields)h.addToFacilityDefinition(DEF_NAV_STAR,field);
+      this.navStarSupported=true;
+    } catch { /* Optional MSFS arrival data; existing airport service remains available. */ }
+
     this.parkingAirlinesSupported=false;
     try {
       for(const field of parkingAirlines.fields)h.addToFacilityDefinition(DEF_PARKING_AIRLINES,field);
@@ -202,6 +210,7 @@ class Sim extends EventEmitter {
       try {
         const b = d.data;
         if (p.navApproach) { navApproach.consume(p.data,d,rwyName); return; }
+        if (p.navStar) { navStar.collect(p.data,d,rwyName); return; }
         if(p.parkingAirlines){parkingAirlines.collect(p.data,d);return;}
         if (p.taxi) {
           const t = p.data, i = d.itemIndex;
@@ -226,7 +235,7 @@ class Sim extends EventEmitter {
           const type = b.readInt32(), hz = b.readInt32(), name = String(b.readString64() || '').trim();
           if (FREQ_TYPES[type] && hz > 0) p.data.freqs.push({ type: FREQ_TYPES[type], mhz: Math.round(hz / 1000) / 1000, name });
         }
-      } catch (e) { if(p.navApproach||p.parkingAirlines)p.data.invalid=true; /* champ illisible : on garde le reste */ }
+      } catch (e) { if(p.navApproach||p.parkingAirlines||p.navStar)p.data.invalid=true; /* champ illisible : on garde le reste */ }
     });
     h.on('facilityDataEnd', (d) => {
       const p = this.facReq.get(d.userRequestId);
@@ -428,6 +437,18 @@ class Sim extends EventEmitter {
       this.facReq.set(req,{navApproach:true,data,timer,resolve:d=>resolve(d?navApproach.complete(d):null)});
       try { this.sends.set(this.handle.requestFacilityData(DEF_NAV_APPROACH,req,icao),req); }
       catch { clearTimeout(timer);this.facReq.delete(req);resolve(null); }
+    });
+  }
+
+  airportStars(icao){
+    if(!this.handle||!this.navStarSupported)return Promise.resolve(null);
+    const req=newReq();
+    return new Promise(resolve=>{
+      const data=navStar.init();
+      const timer=setTimeout(()=>{this.facReq.delete(req);resolve(null);},15000);
+      this.facReq.set(req,{navStar:true,data,timer,resolve:d=>resolve(d?navStar.complete(d):null)});
+      try{this.sends.set(this.handle.requestFacilityData(DEF_NAV_STAR,req,icao),req);}
+      catch{clearTimeout(timer);this.facReq.delete(req);resolve(null);}
     });
   }
 

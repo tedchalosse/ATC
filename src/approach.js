@@ -81,13 +81,15 @@ function readyForIls(profile, geometry, user) {
 // Distances de préparation pour la simulation, pas une trajectoire ou un cap.
 // On ne propose un retour sur l'axe que dans le corridor documenté des IF 27R et 26L.
 function extensionOffer(icao, runway, profile, geometry, user) {
-  if (icao !== 'LFPG' || !['27R','26L'].includes(runway) || !Number.isFinite(profile?.ifNm) ||
+  const cdg=icao==='LFPG'&&['27R','26L'].includes(runway), scene=profile?.source==='MSFS-navdata';
+  const ref=profile&&referenceNm(profile);
+  if ((!cdg&&!scene) || !Number.isFinite(ref) ||
       !Number.isFinite(user.ialt) || user.ialt <= profile.ft + 200 ||
       ![geometry.ahead,geometry.cross,geometry.heading].every(Number.isFinite) ||
-      geometry.ahead < 8 || geometry.ahead > 25 || geometry.cross >= 5 || geometry.heading > 60) return null;
-  const minRejoin = Math.ceil(profile.ifNm + Math.max(2.5, (user.ialt - profile.ft) / 350 + 1));
-  // 26L : information de préparation uniquement, pas de cap, altitude ou clairance inventés.
-  const maxRejoin=runway==='26L'?45:25;
+      geometry.ahead < (scene?3:8) || geometry.ahead > 25 || geometry.cross >= (scene?1.25:5) || geometry.heading > (scene?40:60)) return null;
+  const minRejoin = Math.ceil(ref + Math.max(2.5, (user.ialt - profile.ft) / 350 + 1));
+  // Verified MSFS approach: planning distance only, never a vector/altitude/clearance.
+  const maxRejoin=scene||runway==='26L'?45:25;
   return minRejoin > geometry.ahead && minRejoin <= maxRejoin ? { minRejoin } : null;
 }
 

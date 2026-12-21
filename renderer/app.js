@@ -477,7 +477,7 @@ function render(s) {
       '. En Auto : trafic réel fiable (ADS-B), sinon piste SimBrief utilisable. Le vent est affiché pour le choix manuel.' + changed;
   } else runwayInfo.textContent = '';
   $('qTitle').textContent = 'File d’attente piste ' + (['approach', 'final', 'landed'].includes(a.phase) ? (a.arrRwy || '') : (a.depRwy || ''));
-  $('queue').innerHTML = (a.queue || []).length ? a.queue.map(x => `<div><span><b>${esc(x.callsign)}</b></span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Aucun trafic suivi sur cet axe.</div>';
+  $('queue').innerHTML = (a.queue || []).length ? a.queue.map(x => `<div><span><b>${esc(x.callsign)}</b></span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Aucun trafic confirmé sur cet axe. La couverture ADS-B peut être incomplète.</div>';
   const vw = !s.voice.ready ? 'Pas de clé Azure : les messages s’affichent sans voix. Ajoutez votre clé dans les Réglages.' : s.voice.error;
   $('voiceWarn').hidden = !vw; $('voiceWarn').textContent = vw || '';
   $('pttHint').textContent = $('pttHint').textContent || `Maintenez « Parler » ou ${pttLabel(s.settings.ptt)} pour parler.`;

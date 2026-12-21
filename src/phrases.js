@@ -74,7 +74,7 @@ function freq(mhz, lang) {
   const fr = lang === 'fr';
   return { text: s, say: fr ? `${+a} décimale ${digits(b, 'fr')}` : `${digits(a, 'en')} decimal ${digits(b, 'en')}` };
 }
-const squawk = (code, lang) => ({ text: String(code), say: digits(code, lang) });
+const squawk = (code, lang) => readbackPart({ text: String(code), say: digits(code, lang) }, {kind:'squawk', code:String(code)});
 const wind = (w, lang) => {
   if (!w || w.kt < 3) return { text: lang === 'fr' ? 'vent calme' : 'wind calm', say: lang === 'fr' ? 'vent calme' : 'wind calm' };
   const dir = String(Math.round(w.dir / 10) * 10 || 360).padStart(3, '0');

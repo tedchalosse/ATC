@@ -2,6 +2,7 @@
 
 const geo = require('./geo');
 const haneda = require('./haneda');
+const navStar = require('./star-navdata');
 
 // SIA, AD 2 LFBD DATA STAR RWY ALL RNAV CODE 01 et CONV INSTR 01 (eAIP du 26 NOV 2026).
 // Valeurs de passage en niveaux de vol : [minimum, maximum] aux seuls points publiés.
@@ -30,7 +31,7 @@ function topOfDescent(plan) {
   return first ? { lat: first.lat, lon: first.lon, alt: first.alt, ident: first.ident, estimated: !t } : null;
 }
 
-function profile(plan) {
+function profile(plan, airport) {
   const route = [plan.origin, ...(plan.fixes || []), plan.dest].filter(valid);
   let length = 0;
   const points = route.map((p, i) => {
@@ -62,7 +63,11 @@ function profile(plan) {
   // STAR ou un plan sans le début de la STAR ne suffisent pas pour activer ces limites.
   const restrictions = Object.keys(published).every((fix, i) => positions[i]?.ident === fix) ?
     positions.map(p => ({ ...p, min: published[p.ident][0], max: published[p.ident][1] })) : [];
-  return { points, tod, restrictions };
+  if(restrictions.length) return { points,tod,restrictions };
+  // Do not guess missing publication restrictions from a calculated OFP.
+  // Optional live MSFS records must match this STAR, runway, fix order and geometry.
+  const scene=navStar.match(plan,points,airport);
+  return scene?.restrictions.length ? {points,tod,restrictions:scene.restrictions,sceneStar:true} : { points, tod, restrictions };
 }
 
 function progress(route, user, maxGap = 20) {
@@ -81,10 +86,12 @@ function progress(route, user, maxGap = 20) {
 }
 
 function minimumAhead(data, user) {
-  const at = progress(data.points, user);
-  if (at == null) return null;
-  const fix = data.restrictions.find(p => p.at >= at - 0.5 && p.min != null);
-  return fix ? fix.min * 100 : null;
+  const at = progress(data.points, user, data.sceneStar ? 4 : 20);
+  // A scene STAR is not a vectoring/MVA database. If off route, retain the
+  // known published minima until a positively matched route position returns.
+  if (at == null && !data.sceneStar) return null;
+  const mins=data.restrictions.filter(p => (at==null||p.at>=at-.5)&&p.min!=null);
+  return mins.length ? (data.sceneStar ? Math.max(...mins.map(p=>p.min)) : mins[0].min)*100 : null;
 }
 
 // A direct is intentionally limited to the next existing STAR fix. The imported
@@ -128,14 +135,14 @@ function holdReason(data, user, clearedFt, runwayMatches) {
 }
 
 function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
-  const at = progress(data.points, user, data.haneda && runwayMatches ? 4 : 20);
+  const at = progress(data.points, user, (data.haneda || data.sceneStar) && runwayMatches ? 4 : 20);
   if (at == null || !Number.isFinite(user.ialt)) return null;
   const ceiling = Math.min(user.ialt, currentClearance || user.ialt);
   const fix = runwayMatches ? data.restrictions.find(p => p.at >= at - 0.5) : null;
   if (fix) {
-    const fl = fix.max ?? fix.min;
-    if (fl * 100 >= ceiling - 99) return null;
-    return { fl, at, distance: Math.max(0, fix.at - at), ident: fix.ident, published: true, min: fix.min, max: fix.max, exact: fix.exact, unit: fix.unit };
+    const fl = data.sceneStar ? Math.max(fix.max ?? fix.min,...data.restrictions.filter(p=>p.at>=at-.5&&p.min!=null).map(p=>p.min)) : (fix.max ?? fix.min);
+    if (fl * 100 >= ceiling - 99 || fix.max!=null&&fl>fix.max) return null;
+    return { fl, at, distance: Math.max(0, fix.at - at), ident: fix.ident, published: true, min: fix.min, max: fix.max, exact: fix.exact, unit: fix.unit, ...(fix.source?{basis:fix.source}:{}) };
   }
 
   // Les paliers sous WEDGE sont gérés par le raccord ILS Z, pas par le navlog.
@@ -159,7 +166,7 @@ function nextClearance(data, user, currentClearance, runwayMatches, elevation) {
 function enrouteFallback(data, user, currentClearance, airport, options = {}) {
   if (!data || !valid(airport) || !Number.isFinite(airport.alt) ||
       !Number.isFinite(user?.ialt) || user.onGround) return null;
-  const at = progress(data.points, user);
+  const at = progress(data.points, user, data.sceneStar && options.runwayMatches!==false ? 4 : 20);
   if (at == null) return null; // pas de descente estimée hors de la route connue
   // Lorsqu'une STAR compatible a encore une contrainte à venir, cette couche
   // ne la remplace pas, y compris si l'altitude en question est déjà autorisée.

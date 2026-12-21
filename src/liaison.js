@@ -9,16 +9,51 @@ const http = require('http');
 const PORT = 47820;
 
 class Liaison {
-  constructor({ ctl, version, log, clearanceAudio = null }) {
+  constructor({ ctl, version, log, clearanceAudio = null, isLive = null, now = Date.now }) {
     this.ctl = ctl;
     this.clearanceAudio = clearanceAudio;
     this.version = version;
     this.log = log || (() => {});
     this.lastSeen = 0;
+    this.now = now;
+    // Facultatif uniquement pour les anciens tests/consommateurs internes. Le vrai
+    // processus Electron fournit l'état SimConnect et exige une trame récente.
+    this.isLive = isLive;
+    this.lastPoll = null;
+    this.liveUnavailable = false;
+    this.messageNotBefore = -Infinity;
     this.server = null;
   }
 
-  get connected() { return Date.now() - this.lastSeen < 5000; }
+  get connected() { return this.lastPoll != null && this.now() - this.lastSeen >= 0 && this.now() - this.lastSeen < 5000; }
+
+  identity() {
+    const p = this.ctl.plan;
+    return p ? { callsign:p.callsign, origin:p.origin?.icao, dest:p.dest?.icao,
+      generatedAt:p.generatedAt || null } : null;
+  }
+
+  rotationKey() {
+    // Une demande issue d'une piste ou d'une approche remplacée doit être relue.
+    const a=this.trackerDeparture();
+    return JSON.stringify([this.ctl.flightRevision ?? null, this.identity(),
+      a.departure?.rwy, a.departure?.sid, a.departureUnavailable?.rwy,
+      a.arrival?.rwy, a.arrival?.status, a.arrival?.star, a.arrivalUnavailable?.rwy]);
+  }
+
+  invalidateLive() {
+    if (this.liveUnavailable) return;
+    this.liveUnavailable=true;
+    this.lastPoll=null;
+    this.messageNotBefore=this.now();
+    this._arrKey=null;
+  }
+
+  freshTelemetry() {
+    if (!this.isLive) return true;
+    const at = this.ctl.lastUser?.at, age = this.now() - at;
+    return !!this.isLive() && Number.isFinite(at) && age >= 0 && age <= 4000;
+  }
 
   start() {
     this.server = http.createServer((req, res) => this.handle(req, res));
@@ -29,7 +64,7 @@ class Liaison {
   stop() { if (this.server) this.server.close(); }
 
   reply(res, code, obj) {
-    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control':'no-store' });
     res.end(JSON.stringify(obj));
   }
 
@@ -39,51 +74,69 @@ class Liaison {
     if (!ctl.plan) return null;
     const rwy = arrival?.rwy || null;
     const key = JSON.stringify([ctl.plan.callsign, ctl.plan.origin?.icao, ctl.plan.dest?.icao,
-      ctl.plan.generatedAt, rwy]);
-    if (this._arrKey === key && this._arrAt && Date.now() - this._arrAt < 10000) return this._arr;
+      ctl.plan.generatedAt, ctl.flightRevision, rwy]);
+    if (this._arrKey === key && this._arrAt && this.now() - this._arrAt >= 0 && this.now() - this._arrAt < 10000) return this._arr;
     let out = null;
     try {
       const a = ctl.atis('arr'), w = ctl.weather('arr');
       if (a && w) out = { letter: a.letter, rwy, qnh: w.qnh || null, temp: w.temp != null ? Math.round(w.temp) : null,
         wind: w.wind && w.wind.dir != null ? { dir: Math.round(w.wind.dir), kt: Math.round(w.wind.kt || 0) } : null };
     } catch (e) { out = null; }
-    this._arr = out; this._arrAt = Date.now(); this._arrKey = key;
+    this._arr = out; this._arrAt = this.now(); this._arrKey = key;
     return out;
   }
 
   etat() {
     const ctl = this.ctl;
     const v = ctl.view();
-    const last = ctl.lastToUser;
+    const live = this.freshTelemetry();
+    if (live) this.liveUnavailable=false; else this.invalidateLive();
+    const identity = this.identity();
     const trafficPlan = this.trackerDeparture();
+    const depUnavailable = !!trafficPlan.departureUnavailable &&
+      ['gate','cleared','push','taxi','holding','takeoff'].includes(v.phase);
+    const invalidated = depUnavailable || !!trafficPlan.arrivalUnavailable;
+    const last = live && !invalidated && ctl.lastToUser?.at>=this.messageNotBefore ? ctl.lastToUser : null;
+    const audio = this.clearanceAudio?.view() ?? null;
     return {
       app: 'ATC', version: this.version,
-      plan: v.plan ? { callsign: v.plan.callsign, origin: v.plan.origin && v.plan.origin.icao, dest: v.plan.dest && v.plan.dest.icao } : null,
+      plan: v.plan ? identity : null,
+      // Champs supplémentaires compatibles avec les lecteurs schema=1 historiques.
+      snapshot: { observedAt:this.now(), rotation:ctl.flightRevision ?? null, telemetryFresh:live },
       phase: v.phase, station: v.station ? { name: v.station.name, freq: v.station.freq } : null,
       // le code transpondeur n'est donné qu'avec la clearance (avant, l'équipage ne le connaît pas)
-      squawk: v.phase === 'noplan' || v.phase === 'gate' ? null : v.squawk, clearedFt: v.clearedFt, clearedLevel: v.clearedLevel, expect: v.expect,
-      stepOffer: v.stepOffer, depRwy: trafficPlan.departure?.rwy || null, arrRwy: trafficPlan.arrival?.rwy || null,
+      squawk: live && v.phase !== 'noplan' && v.phase !== 'gate' && trafficPlan.departure ? v.squawk : null,
+      clearedFt: live && !depUnavailable ? v.clearedFt : null,
+      clearedLevel: live && !depUnavailable ? v.clearedLevel : null,
+      expect: live ? v.expect : null,
+      stepOffer: live ? v.stepOffer : null, depRwy: trafficPlan.departure?.rwy || null, arrRwy: trafficPlan.arrival?.rwy || null,
       runwayAssignment: { dep: trafficPlan.departure, arr: trafficPlan.arrival,
+        ...(trafficPlan.departureUnavailable ? { departureUnavailable:trafficPlan.departureUnavailable } : {}),
         ...(trafficPlan.arrivalUnavailable ? { arrivalUnavailable: trafficPlan.arrivalUnavailable } : {}) },
-      depQnh: (ctl.weather('dep') || {}).qnh || null, arrQnh: (ctl.weather('arr') || {}).qnh || null,
+      depQnh: live ? (ctl.weather('dep') || {}).qnh || null : null, arrQnh: live ? (ctl.weather('arr') || {}).qnh || null : null,
       lastAtc: last ? { at: last.at, station: last.station, text: last.text } : null,
-      arrAtis: this.arrAtis(trafficPlan.arrival),
-      initialClearanceAudio: this.clearanceAudio?.view() ?? null,
+      arrAtis: live ? this.arrAtis(trafficPlan.arrival) : null,
+      initialClearanceAudio: live && trafficPlan.departure && audio?.at>=this.messageNotBefore ? audio : null,
     };
   }
 
   trackerDeparture() {
+    if(this.ctl.plan) this.ctl.runways?.();
     const { plan, clearanceDeparture: c, clearancePlan: p, flags } = this.ctl;
     // Never use an estimated runway or a clearance recorded for an earlier OFP.
     const sameOfp = x => !!plan && !!x && (plan.generatedAt || null) === x.generatedAt &&
       plan.callsign === x.callsign && plan.origin?.icao === x.origin && plan.dest?.icao === x.dest;
     const a = flags?.trackerArrival;
     const usable = (role, rwy) => !this.ctl.usableRunway || this.ctl.usableRunway(role, rwy);
+    const departureOk = sameOfp(p) && c?.rwy && usable('dep', c.rwy);
+    const arrivalOk = sameOfp(a) && usable('arr', a.rwy) &&
+      (!this.ctl.arrivalRunway || this.ctl.arrivalRunway() === a.rwy);
     return { app: 'ATC', schema: 1,
-      departure: sameOfp(p) && c?.rwy && usable('dep', c.rwy)
+      departure: departureOk
         ? { ...p, rwy: c.rwy, sid: c.sid || '', ...(c.source ? { source: c.source } : {}) } : null,
-      arrival: sameOfp(a) && usable('arr', a.rwy) ? a : null,
-      ...(sameOfp(a) && !usable('arr', a.rwy) ? { arrivalUnavailable: {
+      ...(sameOfp(p) && c?.rwy && !departureOk ? { departureUnavailable:{ ...p, rwy:c.rwy } } : {}),
+      arrival: arrivalOk ? a : null,
+      ...(sameOfp(a) && !arrivalOk ? { arrivalUnavailable: {
         callsign: a.callsign, origin: a.origin, dest: a.dest, generatedAt: a.generatedAt, rwy: a.rwy } } : {}),
     };
   }
@@ -91,8 +144,8 @@ class Liaison {
   trackerTaxiDeparture() {
     const {plan, phase, lastUser, taxiRoute:route, taxiRunway:rwy, depRwy, dep} = this.ctl;
     if (!plan || !['taxi','holding','takeoff'].includes(phase) || lastUser?.onGround !== true ||
-        !Number.isFinite(lastUser.at) || Math.abs(Date.now()-lastUser.at)>4000 ||
-        route?.source !== 'msfs' || !rwy || depRwy?.name !== rwy || dep?.icao !== plan.origin?.icao ||
+        !Number.isFinite(lastUser.at) || Math.abs(this.now()-lastUser.at)>4000 ||
+        !this.freshTelemetry() || route?.source !== 'msfs' || !rwy || depRwy?.name !== rwy || dep?.icao !== plan.origin?.icao ||
         (this.ctl.usableRunway && !this.ctl.usableRunway('dep',rwy)) || !Array.isArray(route.scenePoints) ||
         route.scenePoints.length<2 || route.scenePoints.length>500 || !Array.isArray(route.sceneNames) ||
         route.sceneNames.length!==route.scenePoints.length-1 || !Array.isArray(route.via) ||
@@ -126,15 +179,18 @@ class Liaison {
 
   trackerTaxiArrival() {
     const { plan, phase, lastUser, taxiRoute: route } = this.ctl;
-    if (!plan || phase !== 'parking' || !lastUser?.onGround || route?.source !== 'msfs' ||
-        (lastUser.at != null && Math.abs(Date.now() - lastUser.at) > 4000) ||
+    if (!plan || phase !== 'parking' || lastUser?.onGround !== true || route?.source !== 'msfs' ||
+        !this.freshTelemetry() || !Number.isFinite(lastUser.at) || Math.abs(this.now() - lastUser.at) > 4000 ||
+        this.ctl.arr?.icao !== plan.dest?.icao || !Array.isArray(route.names) ||
         !route.standPos || !Array.isArray(route.points) || !route.points.length ||
         route.points.length > 500 || route.names.length !== route.points.length - 1) return null;
+    const valid = p => Number.isFinite(p?.lat) && Number.isFinite(p?.lon) && Math.abs(p.lat)<=90 && Math.abs(p.lon)<=180;
+    if (!valid(route.standPos) || !route.points.every(valid)) return null;
     const point = p => ({ lat: +p.lat.toFixed(7), lon: +p.lon.toFixed(7) });
     const pos = point(route.standPos);
     const nearby = this.ctl.taxiNet('arr')?.mapGeometry()?.paths || [];
     // Le plan de fond est issu de la scène, pas du parking OSM. Réponse bornée pour IPC.
-    const ways = nearby.filter(w => Math.abs(w.a.lat - pos.lat) < .035 && Math.abs(w.a.lon - pos.lon) < .055).slice(0, 180).map(w => {
+    const ways = nearby.filter(w => valid(w.a) && valid(w.b) && Math.abs(w.a.lat - pos.lat) < .035 && Math.abs(w.a.lon - pos.lon) < .055).slice(0, 180).map(w => {
       const a = point(w.a), b = point(w.b);
       return { k: w.parking ? 'lane' : 'twy', ref: w.name, g: [[a.lat, a.lon], [b.lat, b.lon]] };
     });
@@ -153,8 +209,10 @@ class Liaison {
     if (req.method === 'GET' && url === '/tracker/taxi-arrival') return this.reply(res, 200, this.trackerTaxiArrival());
     if (req.method === 'GET' && url === '/copilote/etat') {
       if (!this.connected) this.log('Copilote relié');
-      this.lastSeen = Date.now();
-      return this.reply(res, 200, this.etat());
+      const state = this.etat();
+      this.lastSeen = this.now();
+      this.lastPoll = { key:this.rotationKey(), at:this.lastSeen, live:state.snapshot.telemetryFresh };
+      return this.reply(res, 200, state);
     }
     if (req.method === 'POST' && url === '/copilote/demande') {
       let body = '';
@@ -162,6 +220,17 @@ class Liaison {
       req.on('end', () => {
         let d = {};
         try { d = JSON.parse(body || '{}'); } catch (e) { return this.reply(res, 400, { error: 'JSON invalide' }); }
+        // Les versions actuelles envoient kind/fl uniquement. Elles doivent avoir
+        // lu l'état de cette même rotation depuis moins de cinq secondes.
+        const p = this.lastPoll, age = p ? this.now() - p.at : Infinity;
+        const identity = this.identity();
+        if (!d || typeof d !== 'object' || Array.isArray(d))
+          return this.reply(res,400,{error:'Demande invalide'});
+        if (!identity || !p?.live || !this.freshTelemetry() || p.key !== this.rotationKey() || age < 0 || age >= 5000 ||
+            (d.flight != null && (!d.flight || ['callsign','origin','dest','generatedAt'].some(k=>d.flight[k] !== identity[k]))) ||
+            (d.rotation != null && d.rotation !== this.ctl.flightRevision)) {
+          return this.reply(res,409,{ok:false,error:'État ATC expiré ou autre vol ; actualisez la liaison'});
+        }
         const fl = Number(d.fl);
         const r = this.ctl.copiloteDemande(String(d.kind || ''), Number.isFinite(fl) && fl >= 10 && fl <= 600 ? Math.round(fl) : null);
         this.log('Copilote : demande ' + d.kind + (d.fl ? ' FL' + d.fl : ''));

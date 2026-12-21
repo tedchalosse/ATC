@@ -164,11 +164,23 @@ function crossingRunway(e,p) {
   return at>=-75&&at<=e.lengthM+75;
 }
 // en courte finale (moins de 'nmMax' NM du seuil, aligné, en descente basse)
-function onFinal(e, p, nmMax) {
+function onFinal(e, p, nmMax, axes = []) {
   if (!p || p.onGround) return false;
   const q = project(e, p);
   const back = -q.along / geo.M_PER_NM; // distance avant le seuil
-  return back > 0 && back < (nmMax || 5) && Math.abs(q.cross) < 900 && (p.agl == null || p.agl < 2500);
+  if (!(back > 0 && back < (nmMax || 5) && Math.abs(q.cross) < 900 && (p.agl == null || p.agl < 2500))) return false;
+  const track=p.track??p.hdg;
+  if (Number.isFinite(track) && geo.angle(track,e.hdg)>35) return false;
+  if (p.nativeRunway && p.nativeRunway!==e.name) return false;
+  // La finale d'une parallèle rapprochée n'occupe pas les deux pistes.
+  // Une position ambiguë reste bloquante : pas de libération sur une
+  // différence inférieure à la marge latérale de mesure.
+  for (const other of axes) {
+    if (other.name===e.name || geo.angle(other.hdg,e.hdg)>35) continue;
+    const pos=project(other,p);
+    if (pos.along<0 && Math.abs(pos.cross)+120<Math.abs(q.cross)) return false;
+  }
+  return true;
 }
 
 // La piste est-elle libre ? (avions IA sur la piste ou en finale)
@@ -179,7 +191,7 @@ function traffic(e, aircraft, opts) {
     if (onRunway(e, a)) on.push(a);
     else if (overRunway(e,a)) on.push({...a, lowPass:true});
     else if (crossingRunway(e,a)) on.push({...a,predictedCrossing:true});
-    else if (onFinal(e, a, o.finalNm || 5)) final.push(Object.assign({ distNm: Math.round(-project(e, a).along / geo.M_PER_NM * 10) / 10 }, a));
+    else if (onFinal(e, a, o.finalNm || 5, o.axes)) final.push(Object.assign({ distNm: Math.round(-project(e, a).along / geo.M_PER_NM * 10) / 10 }, a));
   }
   final.sort((a, b) => a.distNm - b.distNm);
   return { on, final, free: !on.length };

@@ -5,6 +5,7 @@
 
 const geo = require('./geo');
 const P = require('./phrases');
+const { crossings } = require('./taxi-crossing');
 
 // types de chemins (BGL) : 1 taxiway, 2 piste, 3 vers un parking, 4 chemin ; 5 fermé, 6 véhicules… : ignorés
 const PATH_TAXI = 1, PATH_RUNWAY = 2, PATH_PARKING = 3, PATH_PATH = 4;
@@ -35,6 +36,7 @@ class TaxiNet {
   // runways : pistes de l'aéroport (pour vérifier le sens des axes X / Z)
   constructor(raw, runways) {
     this.raw = raw;
+    this.runways = runways || [];
     this.names = raw.names || [];
     const toLL = (swap) => (o) => {
       const east = swap ? o.z : o.x, north = swap ? o.x : o.z;
@@ -190,7 +192,7 @@ class TaxiNet {
   }
 
   // itinéraire jusqu'à une porte libre (occupied(n) : vrai si un avion y est déjà)
-  toStand(pos, occupied, minRadius, preferredAirlines=[]) {
+  toStand(pos, occupied, minRadius, preferredAirlines=[], requireRadius=false) {
     const start = this.startOnScene(pos);
     if (!start) return null;
     const sp = this.routeFromScene(start);
@@ -202,7 +204,7 @@ class TaxiNet {
     }
     const fits = (k) => /^[A-Z]?\d+$/.test(standName(k)) && counts.get(standName(k)) === 1 &&
       Number.isFinite(k.lat) && Number.isFinite(k.lon) &&
-      ((k.radius || 0) >= (minRadius || 16) || !k.radius) && !occupied(k);
+      (Number.isFinite(k.radius) && k.radius >= (minRadius || 16) || !requireRadius && !k.radius) && !occupied(k);
     // Sans chemin « parking », le dernier point connu reste une voie, et non le poste.
     const cost = (k) => {
       if (sp.dist.has(k.id)) return { via: k.id, d: sp.dist.get(k.id) };
@@ -244,7 +246,8 @@ class TaxiNet {
     }
     // Départ historique : six éléments. À l'arrivée, l'itinéraire reste complet.
     const names = path.edges.map(e => e.type === PATH_RUNWAY ? (e.rwy ? 'piste ' + e.rwy : '') : e.type === PATH_PARKING ? '' : e.name);
-    return { via: via.slice(0, maxVia), names, points: path.nodes.map((n) => ({ lat: n.lat, lon: n.lon })), end: path.nodes[path.nodes.length - 1] };
+    const points=path.nodes.map(n=>({lat:n.lat,lon:n.lon}));
+    return { via: via.slice(0, maxVia), names, points, crossings: crossings(points,this.runways), end: path.nodes[path.nodes.length - 1] };
   }
 }
 
@@ -263,15 +266,26 @@ function project(e, p) {
 }
 
 // texte de la clearance : { text, say } pour « via T, S4, traversez piste 14L »
-function viaPhrase(via, lang) {
+function viaPhrase(via, lang, separateCrossings=false) {
   if (!via || !via.length) return null;
   const fr = lang === 'fr';
   const text = [], say = [];
   for (const v of via) {
     if (v.twy) { text.push(v.twy); say.push(sayName(v.twy, lang)); }
-    else if (v.rwy) { const r = P.runway(v.rwy, lang); text.push((fr ? 'traversez piste ' : 'cross runway ') + r.text); say.push((fr ? 'traversez piste ' : 'cross runway ') + r.say); }
+    else if (v.rwy) {
+      const r=P.runway(v.rwy,lang);
+      const phrase=separateCrossings?(fr?'attendez l’autorisation de traversée piste ':'await crossing clearance runway '):(fr?'traversez piste ':'cross runway ');
+      text.push(phrase+r.text);say.push(phrase+r.say);
+    }
   }
   return { text: 'via ' + text.join(', '), say: 'via ' + say.join(', ') };
 }
 
-module.exports = { TaxiNet, viaPhrase, sayName, standName };
+function parkingRadius(type) {
+  const t=String(type||'').trim().toUpperCase();
+  if(/^(?:A388|B748)$/.test(t))return 42;
+  if(/^(?:A35[9K]|A33[2389]|A34[2356]|B77[23LWFX]|B78[89X]|B744)$/.test(t))return 36;
+  if(/^(?:A31[89]|A32[01]|A20N|A21N|B73[3-9]|B38M|B39M|B37M|B3XM|B753|B752|E19[05]|E29[05]|BCS[13])$/.test(t))return 18;
+  return null;
+}
+module.exports = { TaxiNet, viaPhrase, sayName, standName, parkingRadius };

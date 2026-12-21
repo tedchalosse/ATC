@@ -1,0 +1,82 @@
+'use strict';
+const assert=require('node:assert/strict');
+const http=require('node:http');
+const {Controller}=require('../src/controller');
+const {Liaison}=require('../src/liaison');
+const {ClearanceAudio}=require('../src/clearance-audio');
+
+(async()=>{
+  let now=Date.now(), online=true, calls=0;
+  const ctl=new Controller({now:()=>now,delay:0,settings:{lang:'fr'}});
+  const p={callsign:'LAT5813',origin:{icao:'EDDB',runway:'06R'},dest:{icao:'LFPG',runway:'26L'},sid:'KISU1Q',star:'VEDU9W',generatedAt:now-60000,initialFl:330,steps:[],fixes:[]};
+  const departure={icao:'EDDB',lat:52.36,lon:13.50,runways:[
+    {lat:52.35,lon:13.51,hdg:60,lengthM:4000,widthM:60,primary:'06R',secondary:'24L'}]};
+  const arrival={icao:'LFPG',lat:49.01,lon:2.55,runways:[
+    {lat:49.00,lon:2.55,hdg:80,lengthM:3000,widthM:60,primary:'08R',secondary:'26L'}]};
+  const frame=()=>({at:now,lat:departure.lat,lon:departure.lon,onGround:true,ialt:200,gs:0,agl:0});
+  const load=(plan)=>{ctl.setPlan(plan);ctl.setAirports(departure,arrival);ctl.lastUser=frame();};
+  load(p);
+  const a=new ClearanceAudio(ctl,{now:()=>now});
+  ctl.on('tx',m=>{if(m.purpose==='initial-clearance')a.begin()});
+  const l=new Liaison({ctl,clearanceAudio:a,version:'test',now:()=>now,isLive:()=>online});
+  ctl.copiloteDemande=()=>{calls++;return {ok:true}};
+  const server=http.createServer((req,res)=>l.handle(req,res));
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const call=async(method,path,body)=>{
+    const r=await fetch('http://127.0.0.1:'+server.address().port+path,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+    assert.equal(r.headers.get('Cache-Control'),'no-store');
+    return {code:r.status,json:await r.json()};
+  };
+  const get=path=>call('GET',path);
+  const post=body=>call('POST','/copilote/demande',body);
+  try {
+    assert.equal((await post({kind:'level',fl:350})).code,409,'pas de lecture fraîche');
+    assert.equal((await get('/tracker/departure')).json.departure,null,'aucune prévision présentée comme clairance');
+    ctl.giveClearance();ctl.recordTrackerArrival('26L','expected');
+    const t=(await get('/tracker/departure')).json;
+    assert.equal(t.schema,1);assert.equal(t.departure.rwy,'06R');assert.equal(t.arrival.rwy,'26L');
+    assert.equal(l.connected,false,'lecture charts/Tracker ne simule pas le copilote');
+    const c=(await get('/copilote/etat')).json;
+    assert.deepEqual(t.departure,c.runwayAssignment.dep);assert.deepEqual(t.arrival,c.runwayAssignment.arr);
+    assert.equal(c.plan.generatedAt,p.generatedAt);assert.equal(c.snapshot.telemetryFresh,true);assert(c.initialClearanceAudio);
+    assert.equal((await post({kind:'level',fl:350})).code,200,'version Test.22 compatible sans identité explicite');
+    ctl.setSettings({closed:'26L'});assert.equal((await post({kind:'descent'})).code,409,'changement de piste invalide la lecture');
+    const u=(await get('/copilote/etat')).json;
+    assert.equal(u.arrRwy,null);assert.equal(u.runwayAssignment.arrivalUnavailable.rwy,'26L');assert.equal(u.lastAtc,null);
+    ctl.setSettings({closed:'06R'});const d=(await get('/copilote/etat')).json;
+    assert.equal(d.depRwy,null);assert.equal(d.initialClearanceAudio,null);assert.equal(d.clearedFt,null);
+    ctl.setSettings({closed:''});
+    await get('/copilote/etat');
+    const oldRev=ctl.flightRevision;
+    const p2={...p, generatedAt:p.generatedAt+1000};
+    ctl.setPlan(p2);
+    assert.equal(ctl.flightRevision,oldRev+1);assert.equal(ctl.phase,'gate');assert.equal(ctl.lastUser,null);assert.equal(ctl.lastToUser,null);
+    assert.equal(ctl.expect,null);assert.equal(ctl.clearedFt,null);assert.equal(ctl.taxiRoute,null);
+    assert.equal((await post({kind:'descent'})).code,409,'ancien dossier invalide même indicatif et même route');
+    load(p2);const fresh=(await get('/copilote/etat')).json;
+    assert.equal(fresh.plan.generatedAt,p2.generatedAt);assert.equal(fresh.arrRwy,null);
+    assert.equal((await post({kind:'level',fl:350,flight:c.plan,rotation:c.snapshot.rotation})).code,409);
+    assert.equal((await post({kind:'level',fl:350,flight:fresh.plan,rotation:fresh.snapshot.rotation})).code,200);
+    ctl.giveClearance();
+    await get('/copilote/etat');
+    now+=4500;
+    assert.equal((await post({kind:'level',fl:350})).code,409,'trame SimConnect périmée');
+    const stale=(await get('/copilote/etat')).json;
+    assert.equal(stale.snapshot.telemetryFresh,false);assert.equal(stale.clearedFt,null);assert.equal(stale.squawk,null);assert.equal(stale.lastAtc,null);assert.equal(stale.initialClearanceAudio,null);
+    assert.equal((await get('/tracker/departure')).json.departure.rwy,'06R','clairance déjà émise consultable en planification');
+    online=false;
+    ctl.lastUser=frame();
+    assert.equal((await get('/copilote/etat')).json.snapshot.telemetryFresh,false);
+    online=true;const back=(await get('/copilote/etat')).json;
+    assert.equal(back.snapshot.telemetryFresh,true);assert.equal(back.lastAtc,null,'ancienne radio pas relue après reconnexion');
+    assert.equal(back.initialClearanceAudio,null,'ancien audio pas rejoué comme nouveau');
+    assert.equal(calls,2,'seules demandes fraîchement corrélées transmises');
+    ctl.cancel();
+    assert.equal((await post({kind:'level',fl:350})).code,409);
+    ctl.setPlan(p);
+    ctl.recordTrackerArrival('26L','expected');
+    ctl.setSettings({closed:'26L'});
+    assert.equal((await get('/tracker/departure')).json.arrivalUnavailable.rwy,'26L','fermeture explicite sans scène chargée');
+    console.log('Liaison HTTP : compatibilité schema 1, même OFP, rotation régénérée, piste fermée, fraîcheur et demandes copilote vérifiées.');
+  }finally{ctl.reset();server.closeAllConnections?.();await new Promise(r=>server.close(r))}
+})().catch(err=>{console.error(err);process.exitCode=1});

@@ -17,7 +17,7 @@ for (const [phrase,intent,key,value] of [
   ['on ne peut pas maintenir cent quatre-vingt-dix nœuds','unablespeed'],
   ['unable one nine zero knots','unablespeed'],
   ["we can't maintain 190",'unablespeed'],
-  ['impossible niveau 190','readback'],
+  ['impossible niveau 190','unableclearance'],
   ['maintenons 190 nœuds','readback'],
   ['on préfère la 34L','requestrunway','runway','34L'],
   ["we'd prefer three four left",'requestrunway','runway','34L'],
