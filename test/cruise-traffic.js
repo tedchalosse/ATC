@@ -14,6 +14,9 @@ const {Engine}=require('../src/engine');
     gs:460,track:105,alt_baro:35000,seen_pos:1,baro_rate:0,t:'A359'});
   const valid=sample('AFR92A'), blocked=sample('JAL041',30);
   assert(admitted(valid,t,user(),t,60));
+  const climb={...user(),alt:13000,gs:200};
+  const low={...valid,alt_baro:19000,gs:285};
+  assert(admitted(low,t,climb,t,60),'contact haut compatible pendant la montée');
   for (const bad of [sample('AFR92A',4),sample('N123AB'),{...valid,seen_pos:15},{...valid,baro_rate:901},
     {...valid,alt_baro:'ground'},{...valid,gs:999}]) assert(!admitted(bad,t,user(),t,60));
   assert(!admitted(valid,t-29000,user(),t,60));
@@ -29,6 +32,11 @@ const {Engine}=require('../src/engine');
   }}},model:()=>({title:'airliner'}),log:s=>logs.push(s),announce:(...x)=>{calls.push(x);return 'same-sector';},readback:(...x)=>readbacks.push(x)});
   const turn=(extra={})=>c.tick({user:user(),now:t,maxAi:15,radiusNm:120,density:100,enabled:true,
     blocked:new Set(['JAL041','BAW834']),allowRadio:true,...extra});
+  await turn({user:{...user(),alt:8500,gs:200}});
+  let earlySamples=0;
+  const early=new CruiseTraffic({sim,source:{sampleCruise:async()=>{earlySamples++;return {status:'ok',aircraft:[],observedAt:t};}},model:()=>null});
+  await early.tick({user:climb,now:t,maxAi:15,radiusNm:60,density:100,enabled:true,allowRadio:false});
+  assert.equal(earlySamples,1,'la source est consultée avant la croisière');
   await turn({enabled:false});
   await turn({user:{...user(),onGround:true}});
   await turn({user:{...user(),simTime:t-86400000}});

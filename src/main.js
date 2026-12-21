@@ -311,14 +311,9 @@ async function trafficLoop() {
     const nearbyAirport = () => [ctl.arr,ctl.dep].filter(a => supportsTerminalTraffic(a) && sim.user && geo.nm(sim.user,a)<=32)
       .sort((a,b)=>geo.nm(sim.user,a)-geo.nm(sim.user,b))[0] || null;
     const airport=nearbyAirport();
-    const chooseEnd=()=>!airport ? null : airport===ctl.arr && ctl.arrRwy ? ctl.arrRwy :
-      airport.icao==='LFBO' && airport===ctl.dep && ctl.depRwy ? ctl.depRwy :
-      RW.chooseFor('arr',airport,ctl.weather(airport===ctl.arr?'arr':'dep')?.wind,{closed:settings.closed,pos:sim.user,time:sim.user?.simTime});
-    const generic=airport && !['LFPG','LFBO'].includes(airport.icao);
     const chooseEnds=()=>{
       if(!airport)return [];
-      if(!generic){const end=chooseEnd();return end?[end]:[];}
-      // Hors CDG/Toulouse : on laisse l'alignement ADS-B déterminer la piste parmi les pistes de la scène.
+      // Les arrivées observées peuvent utiliser une piste différente de celle du joueur.
       const all=RW.ends(airport.runways),closed=RW.closedSet(settings.closed,all);
       return all.filter(e=>!closed.has(e.name));
     };

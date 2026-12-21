@@ -29,7 +29,7 @@ async function run(){
  assert.equal(terminal.aircraft(now).length,0,'pas visible avant télémétrie');
  objects.set(1,{...row,alt:row.alt_geom,at:now,onGround:false});
  assert.equal(terminal.aircraft(now).length,1);assert.equal(terminal.units.get(row.flight).end.name,'24L');
- assert(waypoints.every(w=>geo.nm(w,end.threshold)>=5.99));
+ assert(waypoints.every(w=>geo.nm(w,end.threshold)>=4.99));
  // Un changement de contexte retire l'ancien objet puis réacquiert uniquement un écho du nouvel aéroport.
  now+=91000;raw=[highRow];await terminal.tick(input(high,RW.ends(high.runways)));assert.equal(creates,2);
  assert(waypoints.every(w=>w.alt>=high.alt+2300));objects.set(1,{...highRow,alt:highRow.alt_geom,at:now,onGround:false});assert.equal(terminal.aircraft(now).length,1);

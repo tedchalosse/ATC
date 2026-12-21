@@ -17,6 +17,7 @@ const contact={...at(end,17),hex:'393abc',flight:'AFR124',t:'A320',alt_geom:airp
 assert(candidate(contact,now,now,airport,end));
 assert(!candidate({...contact,...at(parallel,17)},now,now,airport,end));
 assert(!candidate({...contact,...at(end,4)},now,now,airport,end));
+assert(candidate({...contact,...at(end,11.4),alt_geom:airport.alt+11.4*320,alt_baro:airport.alt+11.4*320},now,now,airport,end),'approche encore récupérable après 13 NM');
 assert(!candidate({...contact,alt_geom:undefined},now,now,airport,end));
 assert(!candidate(contact,now-30000,now,airport,end));
 assert(!candidate({...contact,geom_rate:300},now,now,airport,end));
@@ -40,7 +41,7 @@ assert(!candidate({...contact,geom_rate:300},now,now,airport,end));
     spawnCount++; events.push('create');return 5;
   },setTerminalWaypoints:async(id,r)=>{
     assert.equal(id,5);assert(r.every(p=>p.alt>=2300&&p.kt>=150));
-    assert(r.every(p=>geo.nm(p,end.threshold)>=5.99));events.push('route');
+    assert(r.every(p=>geo.nm(p,end.threshold)>=4.99));events.push('route');
   },remove:async id=>{events.push('remove');objects.delete(id);}};
   const terminal=new TerminalTraffic({sim,source:{sampleTerminal:async()=>{sampleCount++;return {status:'ok',aircraft:[contact],observedAt:now};}},
     model:()=>({title:'FSLTL'}),clock:()=>now});
@@ -56,6 +57,8 @@ assert(!candidate({...contact,geom_rate:300},now,now,airport,end));
   assert.equal(terminal.aircraft(now)[0]?.source,'adsb-terminal');
   assert.equal(terminal.rows(now)[0]?.to,'LFPG');
   objects.set(5,{...objects.get(5),...at(end,6)});
+  await terminal.tick(input());assert.equal(terminal.aircraft(now).length,1,'suivi extérieur conservé à 6 NM');
+  objects.set(5,{...objects.get(5),...at(end,5.4)});
   await terminal.tick(input());assert.deepEqual(events,['create','route','remove']);
   assert.equal(terminal.aircraft(now).length,0);
   // Arrivée extérieure Toulouse : même validation ADS-B, jamais de plan natif CDG.

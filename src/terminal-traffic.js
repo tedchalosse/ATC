@@ -7,7 +7,7 @@ const {supportsNativeRunway}=require('./native-arrival-runway');
 const {separated}=require('./cruise-traffic');
 const supportsTerminalTraffic = airport => /^[A-Z0-9]{4}$/.test(airport?.icao||'') && position(airport) &&
   finite(airport?.alt,-500,15000) && Array.isArray(airport.runways) && RW.ends(airport.runways).some(validEnd);
-const CAP=2, MIN_NM=13, MAX_NM=25, RELEASE_NM=7, LIVE_MS=8500;
+const CAP=2, MIN_NM=10.5, MAX_NM=25, RELEASE_NM=7, GUIDED_RELEASE_NM=5.5, LIVE_MS=8500;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const position=p=>finite(p?.lat,-90,90)&&finite(p?.lon,-180,180);
 const validEnd=e=>position(e?.threshold)&&position(e?.end)&&/^\d{2}[LRC]?$/.test(e?.name||'')&&finite(e.hdg,0,360)&&finite(e.lengthM,1000,7000);
@@ -28,7 +28,8 @@ function candidate(a,observedAt,now,airport,end) {
   return {...p,hex:a.hex,alt,track:a.track,gs:a.gs,callsign:a.flight,airline:a.flight.slice(0,3),type:a.t,to:airport.icao,n};
 }
 function route(c,airport,end){
-  return [c.n-2,c.n-5,RELEASE_NM-1].map(n=>({...geo.dest(end.threshold,(end.hdg+180)%360,n),
+  const last=GUIDED_RELEASE_NM-.5, span=c.n-last;
+  return [c.n-span*.22,c.n-span*.56,last].map(n=>({...geo.dest(end.threshold,(end.hdg+180)%360,n),
     alt:Math.min(c.alt,airport.alt+Math.max(2300,n*320)),kt:Math.round(Math.max(150,Math.min(210,c.gs)))}));
 }
 function near(user,p){
@@ -132,7 +133,7 @@ class TerminalTraffic {
   }
   aircraft(now=Date.now()){return [...this.units.values()].flatMap(u=>{
     const a=this.check(u,now);
-    const outer=a&&!a.onGround&&distance(u.end,a)>RELEASE_NM&&aligned(u.end,a,800,24);
+    const outer=a&&!a.onGround&&distance(u.end,a)>(u.native?RELEASE_NM:GUIDED_RELEASE_NM)&&aligned(u.end,a,800,24);
     const inner=a&&u.native&&u.committed&&(a.onGround?u.touched:true);
     return u.ready&&!u.bad&&(outer||inner) ? [{...a,objectId:u.id,callsign:u.c.callsign,type:u.c.type,to:u.c.to,source:'adsb-terminal',
       isLat:false,seenAt:a.at,nativeRunway:u.native?u.end.name:null,nativeStrip:u.native?u.end.pair:null,nativeStage:u.vacated?'vacated':u.touched?'rollout':u.committed?'final':u.native?'native':'outer'}]:[];
@@ -159,7 +160,7 @@ class TerminalTraffic {
       const a=this.check(u,now);
       const timeLimit=u.native?600000:260000;
       const out=a&&(geo.nm(user,a)>radiusNm*1.35||
-        (!u.native&&distance(u.end,a)<=RELEASE_NM)||(u.native?nativeConflict(user,a,u.end,u.elev):near(user,a)));
+        (!u.native&&distance(u.end,a)<=GUIDED_RELEASE_NM)||(u.native?nativeConflict(user,a,u.end,u.elev):near(user,a)));
       const why=u.bad||(!ready||u.key!==key||this.units.size>cap||blocked.has(u.c.callsign)||u.native&&!nativeEnabled?'hors secteur ou option arrêtée':
         now-u.created>timeLimit?'fin de suivi':!a&&now-(u.lastSeen||u.created)>22000?'contact simulateur perdu':out?'hors marge de suivi':null);
       if(why){await this.remove(u,why,now);continue;}

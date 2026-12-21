@@ -155,8 +155,8 @@ function renderTrafficDiagnostic() {
   if (d?.connected && d?.enabled) {
     const hint=[];
     const modes=[
-      [tInfo?.cruise,'ADS-B croisière','attend la croisière et l’heure réelle'],
-      [tInfo?.terminal,'ADS-B approche','attend un vol à CDG ou Toulouse et l’heure réelle'],
+      [tInfo?.cruise,'ADS-B en vol','attend le vol au-dessus de 9 000 ft et l’heure réelle'],
+      [tInfo?.terminal,'ADS-B approche','attend un aéroport du plan et l’heure réelle'],
       [tInfo?.ground,'ADS-B sol'+(tInfo?.ground?.icao?' '+tInfo.ground.icao:''),'attend le sol à l’aéroport et l’heure réelle']
     ];
     for(const [mode,label,waiting] of modes)if(mode?.enabled) {

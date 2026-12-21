@@ -183,7 +183,7 @@ class CruiseTraffic {
     for (const u of this.units.values()) await this.remove(u,'option arrêtée');
   }
   async tick({user,now,maxAi,scheduled=0,blocked=new Set(),enabled,radiusNm,density,allowRadio,isCurrent=()=>true}) {
-    const ready=enabled && user?.onGround===false && finite(user.alt,18000,50000) && user.gs>=220 &&
+    const ready=enabled && user?.onGround===false && finite(user.alt,9000,50000) && user.gs>=170 &&
       finite(user.at,now-9000,now+1000) && finite(user.simTime,now-900000,now+900000);
     const cap=Math.max(0,Math.min(MAX_AI,Math.ceil(MAX_AI*density/100),maxAi-scheduled));
     const radius=Math.min(60,radiusNm);
@@ -209,7 +209,7 @@ class CruiseTraffic {
       }
       u.lastSeen=o.at;
       const hdg=o.track ?? o.hdg;
-      if(now-u.created<25000 || !allowRadio || !finite(hdg,0,360) || shortest(hdg,u.c.track)>35 ||
+      if(user.alt<18000 || now-u.created<25000 || !allowRadio || !finite(hdg,0,360) || shortest(hdg,u.c.track)>35 ||
         geo.nm(user,o)<20 || Math.abs(o.alt-u.c.alt)>900)continue;
       const baro=pressureAlt(o.pressureAlt);
       const reported=baro!=null && Math.abs(baro-o.alt)<=2500 && baro>=18000 ? baro : null;
