@@ -64,6 +64,12 @@ function fixture(events){
  await r.step({...stand,alt:157,gs:0,onGround:true},'shutdown');assert.equal(r.h.unit.stage,'parked');
  let adopted;await r.step({...stand,alt:157,gs:0,onGround:true},'shutdown',{adoptParked:(u,p)=>{adopted=u.id;return true;}});assert.equal(adopted,1);assert.equal(r.h.count(),0);assert(!r.commands.includes('remove'),'arrived aircraft handed to parking pool without removal');
 
+ now=base;r=fixture([dep]);
+ r.positions.set(1,{...stand,at:now,alt:157,gs:0,onGround:true});
+ await r.tick({reuseParked:()=>({id:1}),releaseParked:()=>{throw Error('réutiliser plutôt que supprimer');}});
+ assert.equal(r.h.unit.id,1);assert.equal(r.h.unit.stage,'parking');assert.deepEqual(r.commands,[]);
+ await r.step(null,'sleep');
+ assert.deepEqual(r.commands,['plan']);assert.equal(r.h.unit.id,1);
  now=base;r=fixture([{...dep,eventAt:reference+20*60000}]);await r.tick();assert.deepEqual(r.commands,['create-dep']);await r.step(null,'sleep');assert.equal(r.h.unit.stage,'parking');assert(!r.h.reservation());assert(!r.commands.includes('plan'));await r.h.clear();
  now=base;r=fixture([dep]);await r.tick({canAdmit:false});assert.equal(r.commands.length,0);
  await r.tick({user:{...own,onGround:false,alt:3000},currentUser:()=>({...own,onGround:false,alt:3000})});assert.equal(r.commands.length,0);

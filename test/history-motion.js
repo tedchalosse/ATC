@@ -69,4 +69,19 @@ async function run(){
  await tick({blockedHex:new Set([row.icao])});assert.equal(h.count(),0,'live always preempts historical');
  console.log('Mouvements historiques : connecteur + taxi, confirmation SimConnect, protection pistes et priorité live.');
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+async function rotation(){
+ now=Date.parse('2026-12-21T18:00:00Z');
+ const ref=Date.parse('2026-12-14T18:00:00Z');
+ const arrival={icao:'4d0099',callsign:'AFR101',t:'A320',to:{airport:'LFPG',time:(ref-5*60000)/1000,seen:'low'}};
+ let dep=null,created=0,removed=0;
+ const objects=new Map(),commands=[];
+ const sim={objects:()=>objects,async createGroundObserved(_,f){created++;objects.set(9,{...f,hdg:f.track,gs:0,onGround:true,at:now});return 9},async remove(){removed++;objects.clear();},async setGroundObservedWaypoint(id,to,kt,reverse){commands.push({id,reverse});}};
+ const h=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:dep?[dep]:[]}),arrivals:async()=>({status:'ok',flights:[arrival]})},model:f=>({title:'AFR A320',type:f.type,livery:true}),clock:()=>now});
+ const tick=async()=>{user.at=now;user.simTime=now;for(const p of objects.values())p.at=now;await h.tick({enabled:true,airport,user,geometry:()=>scene,maxAi:8,motionEnabled:true,mode:'real',now});};
+ await tick();assert(h.claimed().has('AFR101'));
+ now+=6*60000;dep={icao:arrival.icao,callsign:'AFR208',t:'A320',from:{airport:'LFPG',time:(ref+16*60000)/1000,seen:'low'}};
+ await tick();
+ assert.deepEqual(commands,[{id:9,reverse:true}]);assert(h.claimed().has('AFR208'));assert(!h.claimed().has('AFR101'));
+ assert.equal(created,1);assert.equal(removed,0);assert.equal(h.units.get('AFR208').id,9);
+}
+run().then(rotation).catch(e=>{console.error(e);process.exitCode=1;});

@@ -63,17 +63,17 @@ function plausibleParkingRows(rows,icao,date,time,existing=new Set()){
   // Conflicting event identities at the same time are ambiguous.
   if(events.some((e,i)=>i&&e.eventAt===events[i-1].eventAt&&e.role!==events[i-1].role))continue;
   const previous=events.filter(e=>e.eventAt<=at).at(-1),next=events.find(e=>e.eventAt>at);
-  let base=null,estimate=null,arrivalAt=null,departureAt=null;
+  let base=null,estimate=null,arrivalAt=null,departureAt=null,rotationDeparture=null;
   if(previous?.role==='dep')continue; // a departure is evidence of leaving
   if(previous?.role==='arr'&&next?.role==='dep'&&previous.type===next.type&&next.eventAt-previous.eventAt<=18*60*MIN){
    base=existing.has(previous.hex+'|'+previous.callsign)?previous:next;
-   estimate='rotation observée';arrivalAt=previous.eventAt;departureAt=next.eventAt;
+   estimate='rotation observée';arrivalAt=previous.eventAt;departureAt=next.eventAt;rotationDeparture=next;
   }else if(previous?.role==='arr'&&at-previous.eventAt<=120*MIN&&(!next||next.role==='dep')){
    base=previous;estimate='arrivée récente';arrivalAt=previous.eventAt;
   }else if(!previous&&next?.role==='dep'&&next.eventAt-at<=90*MIN){
    base=next;estimate='départ proche';departureAt=next.eventAt;
   }
-  if(base)out.push({...base,minutes:(base.eventAt-at)/MIN,tier:0,estimate,arrivalAt,departureAt,departureCallsign:departureAt?next.callsign:null});
+  if(base)out.push({...base,minutes:(base.eventAt-at)/MIN,tier:0,estimate,arrivalAt,departureAt,departureCallsign:departureAt?next.callsign:null,rotationDeparture});
  }
  const calls=new Set();
  return out.sort((a,b)=>Number(b.estimate==='rotation observée')-Number(a.estimate==='rotation observée')||
@@ -148,12 +148,24 @@ class HistoryTraffic{
   const safe=(p,f,existing=false)=>!this.native.claimed().has(f.callsign)&&f.hex!==this.native.unit?.f.hex&&!blocked.has(f.callsign)&&!blockedHex.has(f.hex)&&(!own.onGround||meters(own,p)>(existing?Math.max(52,parkingRadius(f.type)+30):Math.max(70,parkingRadius(f.type)+45)))&&
    ![...contacts,...this.native.aircraft(this.clock())].some(a=>a.callsign===f.callsign||goodPos(a)&&a.onGround===true&&meters(a,p)<(a.gs<=2&&parkingRadius(a.type)?Math.max(55,parkingRadius(a.type)+parkingRadius(f.type)+12):110));
   const scene=geometry();
+  const standsForReuse=s=>standPool(scene,airport).some(q=>q.name===s.name&&meters(q,s)<2);
   // One slot is reserved for native movements; duplicate historical aircraft
   // are removed only before a real native creation, never duplicated.
   const nativeActive=nativeEnabled===true&&nativeCurrent()&&mode!=='density';
   const nativeTraffic=()=>[...contacts,...nativeContacts,...this.staticAircraft(this.clock())];
   await this.native.tick({enabled:nativeActive,airport,user:currentUser(),reference:refTime(date,referenceTime),events:historyEvents(this.raw,airport.icao,date),airports:airportDb,ends:nativeEnds,closed,stands:standPool(scene,airport),traffic:nativeTraffic(),blocked,blockedHex,cap,canAdmit:nativeAdmit&&this.units.size<cap+1,canAdmitNow:nativeAdmitNow,
-   currentUser,isCurrent:()=>isCurrent()&&nativeCurrent(),now:this.clock(),releaseParked:async f=>{
+   currentUser,isCurrent:()=>isCurrent()&&nativeCurrent(),now:this.clock(),reuseParked:f=>{
+    // Reuse only a tracked ATS aircraft with the same bound callsign, an
+    // observed rotation, and a fresh stationary position at its verified stand.
+    const u=this.units.get(f.callsign),t=this.clock(),p=u&&this.live(u,t),next=u&&byIdentity.get(f.callsign+'|'+f.hex);
+    const step=next?.rotationDeparture;
+    if(!u?.nativeParked||u.bad||u.f.hex!==f.hex||u.f.type!==f.type||u.f.date!==f.date||
+       !step||step.eventAt!==f.eventAt||step.callsign!==f.callsign||step.to!==f.to||
+       !p||p.onGround!==true||p.gs>2||t-p.at>4000||meters(u.stand,p)>25||
+       !standsForReuse(u.stand)||!safe(p,f,true)||!isCurrent()||!nativeCurrent())return null;
+    this.units.delete(f.callsign);this.d.forget(f.callsign);
+    return {id:u.id};
+   },releaseParked:async f=>{
     const duplicates=[...this.units.values()].filter(u=>u.f.hex===f.hex||u.f.callsign===f.callsign);
     if(duplicates.length&&(f.role!=='dep'||duplicates.some(u=>u.motion||u.held||u.bad||u.nativeParked||meters(currentUser(),u.stand)<2200)))return false;
     for(const u of duplicates){await this.remove(u,'Remplacé par un départ ATS historique');if(this.units.get(u.f.callsign)===u)return false;}
@@ -230,10 +242,25 @@ class HistoryTraffic{
    }
    if(u.held){if(canMove&&!busy&&p&&next&&await continueTaxi(u,p))busy=true;continue;}
    const until=(next.departureAt-refTime(date,referenceTime))/MIN;
-   if(canMove&&!busy&&next.departureCallsign===u.f.callsign&&Number.isFinite(next.departureAt)&&until>=5&&until<=15&&p&&
+   if(canMove&&!busy&&Number.isFinite(next.departureAt)&&until>=5&&until<=15&&p&&
       Number.isFinite(p.hdg)&&clock-p.at<=4000&&clock-u.created>=5000){
+    const same=next.departureCallsign===u.f.callsign;
+    const d=next.rotationDeparture;
+    const handoff=!same&&d&&d.hex===u.f.hex&&d.type===u.f.type&&d.airline===u.f.airline&&
+      d.callsign===next.departureCallsign&&!this.units.has(d.callsign)&&!this.native.claimed().has(d.callsign)&&
+      !blocked.has(d.callsign)&&!blockedHex.has(d.hex)&&!contacts.some(a=>a.callsign===d.callsign);
+    if(!same&&!handoff)continue;
     const m=Motion.exitMove(u.stand,p,scene,airport);
-    if(m&&await command(u,m))busy=true;
+    if(m&&await command(u,m)){
+      busy=true;
+      if(handoff){
+        const prior=u.f.callsign;
+        this.units.delete(prior);this.d.forget(prior);
+        u.f={...next,...d};
+        this.units.set(d.callsign,u);this.d.forget(d.callsign);
+        this.log('Rotation historique '+prior+' → '+d.callsign+' : même avion MSFS au départ');
+      }
+    }
    }
   }
   const stands=standPool(scene,airport);this.stats.stands=stands.length;this.stats.moving=[...this.units.values()].filter(u=>u.motion?.verified).length;this.stats.held=[...this.units.values()].filter(u=>u.held).length;

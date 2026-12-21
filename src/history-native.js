@@ -82,7 +82,7 @@ class HistoryNativeTraffic {
   return this.d.view(u?[{id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',
     ...positionState(u.confirmed?p:null,user,now,u.created,u.lastSeen),reason:u.bad?'Retrait ATS à confirmer':(statusText[u.stage]||u.stage)+' · historique simulé · '+u.f.end.name}]:[],now);
  }
- async tick({enabled,airport,user,reference,events,airports,ends,closed=[],stands=[],traffic=[],blocked=new Set(),blockedHex=new Set(),cap=0,releaseParked=async()=>true,adoptParked=()=>false,isCurrent=()=>true,currentUser=()=>user,now=this.clock(),canAdmit=true,canAdmitNow=()=>canAdmit}){
+ async tick({enabled,airport,user,reference,events,airports,ends,closed=[],stands=[],traffic=[],blocked=new Set(),blockedHex=new Set(),cap=0,releaseParked=async()=>true,reuseParked=()=>null,adoptParked=()=>false,isCurrent=()=>true,currentUser=()=>user,now=this.clock(),canAdmit=true,canAdmitNow=()=>canAdmit}){
   const u=this.unit;
   if(enabled&&apt(airport)&&isCurrent()&&cap>0&&u&&valid(user)&&Number.isFinite(user.at)&&now-user.at<=20000&&now-user.at>4000){this.status='context';return;}
   if(!enabled||!apt(airport)||!fresh(user,now,4000)||!isCurrent()||cap<=0){if(u)await this.clear();this.status=enabled?'context':'off';return;}
@@ -115,7 +115,7 @@ class HistoryNativeTraffic {
      if(!canAdmit||!canAdmitNow()||!safeStrip(airport,e,currentUser(),targets,now,{admit:true}))return;
      u.reserve=true;
      try{await this.sim.setPlan(u.id,u.plan.path);if(this.unit!==u||!isCurrent())throw Error('Contexte changé');u.stage='requested';u.planAt=this.clock();}
-     catch{await this.remove('Plan ATS départ refusé');}
+     catch{if(u.reusedParked&&this.unit===u&&adoptParked(u,p)){u.reserve=false;this.unit=null;this.status='parked';}else await this.remove('Plan ATS départ refusé');}
      return;
     }
     if(!u.planAt)return;
@@ -183,6 +183,14 @@ class HistoryNativeTraffic {
    if(initial&&traffic.some(p=>valid(p)&&geo.nm(p,initial)<6))continue;
    let plan;try{plan=this.plan(f,initial)}catch{this.remember(f,now);this.d.record({id:f.callsign,callsign:f.callsign,airport:f.airport,source:'adsb-history',status:'refused',reason:'Plan ATS historique indisponible',at:now});continue;}
    if(!plan?.path||f.role==='arr'&&plan.fraction!==1.5)continue;
+   // A previous arrival can remain the same MSFS object and get its next
+   // departure plan. It remains at the stand until the normal admission checks.
+   const reuse=f.role==='dep'&&isCurrent()&&canAdmitNow()?reuseParked(f):null;
+   if(reuse&&Number.isInteger(reuse.id)&&reuse.id>0){
+    const created=this.clock();
+    this.unit={f,initial:null,plan,stage:'parking',created,confirmed:true,reserve:false,released:false,id:reuse.id,reusedParked:true};
+    this.status='active';this.remember(f,created);this.log('Historique '+f.callsign+' : même objet ATS repris au poste');return;
+   }
    if(!await releaseParked(f)||!isCurrent()||!canAdmitNow())continue;
    const epoch=this.epoch,stage='creating',created=this.clock();
    const v={f,initial,plan,stage,created,confirmed:false,reserve:f.role==='arr',released:false,id:null};this.unit=v;this.status='active';
