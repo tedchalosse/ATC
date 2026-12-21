@@ -1,0 +1,72 @@
+name: Publier ATC Test.76 validée
+on:
+  push:
+    branches: ['publish-traffic-history-0.1.0-test.76']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publish-traffic-history-0.1.0-test.76'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/ATC
+      TARGET: 1949cc396f3a7b7e86a173c7b87962155ec55750
+      V: 0.1.0-test.76
+      RUN: '50874278335'
+      ARTIFACT: '17468384525'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-traffic-history-0.1.0-test.76"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="ATC-Traffic-History-0.1.0-test.76" and .workflow_run.head_sha==$sha and .workflow_run.id==50874278335 and .expired==false and .digest=="sha256:aa2e35800b21fadda44c7a5917c8653f75ce75bf9cfb5d0ee0b3ef252ea6a856"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "aa2e35800b21fadda44c7a5917c8653f75ce75bf9cfb5d0ee0b3ef252ea6a856  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='ATC-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## ATC Test.76
+          - Nouvelle source FlyItalyADSB gratuite : clé personnelle chiffrée, complément des contacts live au sol.
+          - Parkings historiques expérimentaux : vols véritablement observés à J-7, postes compatibles simulés sur la scène MSFS, priorité au live et identification distincte.
+          - Réglages > Trafic : saisir la clé API personnelle. Aucun abonnement payant. Le roulage, décollage et atterrissage autonomes historiques ne sont pas inclus ; le rendu dépend de MSFS et des livrées FSLTL disponibles.
+          - Données : FlyItalyADSB, https://flyitalyadsb.com/, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+          Tests Windows et installateur vérifiés ; essai MSFS restant à réaliser. Pour simulation uniquement.
+          Canal Test exclusivement. Stable inchangée.
+          NOTES
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
