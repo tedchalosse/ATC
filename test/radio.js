@@ -194,7 +194,7 @@ assert(speak(sameChannel).length, 'nouvelle présentation après transfert');
 
 const groundCase=setup('ground',{source:'adsb-history',historical:true,airport:'LFPG',objectId:18,onGround:true,gs:3,motion:'pushback',seenAt:t});
 groundCase.arr.freqs.push({type:'ground',mhz:121.8});
-groundCase.arrRwy={name:'26L'};
+groundCase.arrRwy={name:'26L',threshold:{lat:49.01,lon:2},hdg:260,lengthM:2700,widthM:45};
 const g=speak(groundCase);
 assert.deepEqual(g.map(m=>m.purpose),['simulated-ai-ground-clearance','simulated-ai-ground-readback']);
 assert.equal(speak(groundCase).length,0);
