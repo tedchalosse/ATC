@@ -2,7 +2,7 @@
 // MSFS simulation only. This is a generated apron movement for an actual
 // historical identity, not an observed present-day position or ATC clearance.
 // Never use a runway edge. Only a single unique linked parking exit and a
-// named forward taxi edge selected by connected scene route may be used. No takeoff or arrival claim.
+// forward taxi edge selected by connected scene route may be used. No takeoff or arrival claim.
 const geo=require('./geo');
 const {runwayClear,distanceToSegment,withinMotion,motionProgress}=require('./ground-motion');
 const m=(a,b)=>geo.nm(a,b)*1852;
@@ -16,11 +16,11 @@ function uniqueEdge(start,geometry,filter){
  });
  return paths.length===1?paths[0]:null;
 }
-function makeMove(from,to,heading,airport,parking){
+function makeMove(from,to,heading,airport,parking,routed=false){
  if(!valid(from)||!valid(to)||!Number.isFinite(heading)||!runwayClear(from,to,airport))return null;
  const distance=m(from,to),offset=geo.angle(geo.bearing(from,to),heading);
  const reverse=parking&&offset>=145&&distance<=90;
- if(distance<18||distance>(reverse?90:240)||!reverse&&offset>(parking?45:100))return null;
+ if(distance<(routed?10:18)||distance>(reverse?90:240)||!reverse&&offset>(parking?45:100))return null;
  const kt=reverse?3:offset>45?4:6;
  return {kind:reverse?'pushback':'taxi',from,to,distance,kt,durationMs:Math.min(110000,Math.max(20000,distance/(kt*.514444)*1000+16000))};
 }
@@ -33,15 +33,16 @@ function taxiMove(position,previous,geometry,airport,route=null,stand=previous.f
  if(!valid(position)||m(position,previous.to)>8||position.gs>2||!Number.isFinite(position.hdg))return null;
  const routeMove=()=>{
   if(!route?.holdingConfirmed||!Array.isArray(route.points)||route.points.length<2)return null;
-  const points=route.points.filter(valid),start=points[0];
-  if(!start||m(position,start)>12)return null;
-  const next=points.find(q=>m(start,q)>4);if(!next)return null;
-  // Match a single actual named non-parking edge; the route itself can start
+  const points=route.points,start=points[0];
+  if(!valid(start)||m(position,start)>12)return null;
+  const next=points[1];if(!valid(next))return null;
+  // Match a single actual scene connector, including unnamed taxi/path
+  // edges. No unnamed fallback without a confirmed runway route. It may start
   // inside it. Split very long edges instead of drawing a chord.
-  const edges=(geometry?.paths||[]).filter(e=>!e.parking&&/^[A-Z][A-Z0-9]{0,5}$/i.test(e.name||'')&&valid(e.a)&&valid(e.b)&&distanceToSegment(start,e.a,e.b)<3&&distanceToSegment(next,e.a,e.b)<3);
+  const edges=(geometry?.paths||[]).filter(e=>!e.parking&&(e.type===1||e.type===4||e.type==null&&/^[A-Z][A-Z0-9]{0,5}$/i.test(e.name||''))&&valid(e.a)&&valid(e.b)&&distanceToSegment(start,e.a,e.b)<3&&distanceToSegment(next,e.a,e.b)<3);
   if(edges.length!==1||distanceToSegment(stand,start,next)<25)return null;
   const target=m(start,next)>170?geo.along(start,next,170/m(start,next)):next;
-  const move=makeMove(start,target,position.hdg,airport,false);return move?{...move,routed:true}:null;
+  const move=makeMove(start,target,position.hdg,airport,false,true);return move?{...move,routed:true}:null;
  };
  if(route?.holdingConfirmed)return routeMove();
  const e=uniqueEdge(previous.to,geometry,p=>!p.parking&&/^[A-Z][A-Z0-9]{0,5}$/i.test(p.name||'')&&
@@ -66,8 +67,9 @@ function update(move,p,now){
  // The previous endpoint was physically confirmed before the command. A
  // newer observed position well inside the commanded edge also confirms
  // displacement even when MSFS reports stopped by the next sampling tick.
- if(progress>15&&p.at>move.started&&now-move.started>=1000)move.verified=true;
- if(move.verified&&progress>=move.distance-8&&p.gs<=2)return 'done';
+ const shortRouted=move.routed&&move.distance<18;
+ if(progress>(shortRouted?Math.max(5,move.distance*.65):15)&&p.at>move.started&&now-move.started>=1000)move.verified=true;
+ if(move.verified&&progress>=move.distance-(shortRouted?3:8)&&p.gs<=2)return 'done';
  if(!move.verified&&now-move.started>20000)return 'lost';
  return move.verified?'moving':'pending';
 }

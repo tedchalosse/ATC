@@ -27,6 +27,17 @@ assert.equal(M.taxiMove({...exit,hdg:90,gs:0},reverse,scene,airport).kind,'taxi'
 assert.equal(M.taxiMove({...exit,hdg:90,gs:0},reverse,routedScene,airport),null,'junction without chosen route remains ambiguous');
 const via=M.taxiMove({...exit,hdg:90,gs:0},reverse,routedScene,airport,{holdingConfirmed:true,points:[exit,taxi,hold]},stand);assert(via?.routed&&geo.nm(via.to,taxi)<.001,'actual chosen route disambiguates junction');
 assert.equal(M.update({...reverse,started:now,deadline:now+60000},{...exit,onGround:true,gs:0,at:now+30000},now+30000),'done','fresh endpoint stopped still confirms displacement');
+const join=geo.dest(exit,0,13/1852);
+const connector={a:exit,b:join,type:4,name:'',parking:false};
+const caseScene={stands:[stand],paths:[scene.paths[0],connector,{a:join,b:taxi,type:1,name:'A',parking:false}]};
+const actualRoute={holdingConfirmed:true,points:[exit,join,taxi]};
+const joinMove=M.taxiMove({...exit,hdg:90,gs:0},reverse,caseScene,airport,actualRoute,stand);
+assert(joinMove?.routed && joinMove.distance>12 && joinMove.distance<14,'confirmed unnamed short MSFS apron link is accepted');
+assert.equal(M.taxiMove({...exit,hdg:90,gs:0},reverse,caseScene,airport,null,stand),null,'unnamed edge still needs a confirmed route');
+assert.equal(M.taxiMove({...exit,hdg:90,gs:0},reverse,{...caseScene,paths:[{...connector,type:2}]},airport,actualRoute,stand),null,'runway type never accepted');
+const j={...joinMove,started:now,deadline:now+60000};
+assert.equal(M.update(j,{...exit,onGround:true,gs:0,at:now+5000},now+5000),'pending');
+assert.equal(M.update(j,{...join,onGround:true,gs:0,at:now+15000},now+15000),'done');
 async function run(){
  const ref=Date.parse('2026-12-14T18:00:00Z');
  const row={icao:'4d0099',callsign:'AFR208',t:'A320',from:{airport:'LFPG',time:(ref+10*60000)/1000,seen:'low'}};
