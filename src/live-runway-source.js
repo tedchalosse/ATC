@@ -121,7 +121,7 @@ class LiveRunwaySource {
         seen.add(a.hex); aircraft.push(a);
         if(aircraft.length>=(mode.cruise || mode.terminal || mode.ground ? 300 : MAX_AIRCRAFT))break;
       }
-      return {status:'ok',aircraft,observedAt,...(mode.ground?{groundReceived:raw.ac.filter(a=>a?.alt_baro==='ground').length}:{})};
+      return {status:'ok',aircraft,observedAt,...(mode.ground?{groundReceived:raw.ac.filter(a=>a?.alt_baro==='ground').length, presentHex:raw.ac.filter(a=>/^[0-9a-f]{6}$/i.test(a?.hex||'')).map(a=>a.hex.toLowerCase())}:{})};
     } catch(e) {
       this.nextRequest=Math.max(this.nextRequest,this.now()+FAILURE_INTERVAL);
       return empty('unavailable');
