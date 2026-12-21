@@ -1,0 +1,73 @@
+# Version de test : fabrique l'installateur SANS rien publier (personne ne la reçoit en mise à jour).
+# Se lance quand on pousse une branche « test-… ». L'installateur est dans les fichiers du lancement (onglet Actions).
+name: Vérifier ATC Continuité trafic Test.83
+on:
+  push:
+    branches: ['preview-traffic-continuity-0.1.0-test.83']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-traffic-continuity-0.1.0-test.83'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Vérifier Radio et Radar dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Vérifier l’audio dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/volume.cjs
+      - name: Fabriquer l'installateur
+        timeout-minutes: 7
+        run: npm run dist
+      - name: Vérifier la copie du fond local par l’installateur
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          node -e "require('fs').writeFileSync('dist/Fond-Radio.jpg',Buffer.from(require('./test/fond-radio-fixture.cjs'),'base64'))"
+          $installer = @(Get-ChildItem 'dist/ATC-Setup-*.exe')
+          if ($installer.Count -ne 1) { throw 'Installateur absent ou non unique' }
+          $location = Join-Path $env:RUNNER_TEMP 'atc-radio-check'
+          $proc = Start-Process -FilePath $installer[0].FullName -ArgumentList @('/S', "/D=$location") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installation test : $($proc.ExitCode)" }
+          $installedPhoto = Join-Path $location 'resources/Fond-Radio.jpg'
+          if (!(Test-Path -LiteralPath $installedPhoto)) { throw 'Fond de radio non installé' }
+          if ((Get-FileHash $installedPhoto).Hash -ne (Get-FileHash 'dist/Fond-Radio.jpg').Hash) { throw 'Fond de radio différent de la source' }
+          Remove-Item -LiteralPath 'dist/Fond-Radio.jpg'
+      - name: Vérifier le manifeste de mise à jour Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const file='ATC-Setup-0.1.0-test.83.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=require('js-yaml').load(fs.readFileSync('dist/test.yml','utf8'));
+          assert.equal(manifest.version,'0.1.0-test.83'); assert.equal(manifest.path,file);
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          assert.equal(manifest.sha512,hash);
+          assert(manifest.files.some(f=>f.url===file && f.size===exe.length && f.sha512===hash));
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');
+          assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          NODE
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Traffic-Continuity-0.1.0-test.83
+          path: |
+            dist/ATC-Setup-*.exe
+            dist/ATC-Setup-*.exe.blockmap
+            dist/test.yml
+          retention-days: 30

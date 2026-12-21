@@ -48,7 +48,8 @@ async function run(){
   await engine.tick({user:{...closeUser,onGround:true,at:now,simTime:now},airport:apt,enabled:true,now,geometry:()=>geom,maxAi:10});
   assert.equal(creates.length,1);assert.equal(engine.aircraft().length,0);assert.deepEqual(removed,[1]);
   // Rejoue l’observation à distance avant le scénario de déplacement.
-  await tick();assert.equal(creates.length,2);
+  await tick();assert.equal(creates.length,1,'no immediate re-spawn after removal');
+  now+=120001;await tick();assert.equal(creates.length,2);
   removed.length=0;
   assert.equal(engine.diagnostics(apt,now).find(x=>x.callsign==='AFR123').status,'awaiting_telemetry');
   obj.set(2,{...p,at:now,onGround:true,gs:0,alt:392});
@@ -58,7 +59,8 @@ async function run(){
   now+=46000;
   rows=[{...contact,...moved,gs:18}];
   await tick();
-  assert.deepEqual(removed,[2]);assert.equal(creates.length,3);
+  assert.deepEqual(removed,[2]);assert.equal(creates.length,2,'no immediate teleport to moved observation');
+  now+=120001;await tick();assert.equal(creates.length,3);
   assert.equal(geo.nm(creates[2],moved),0);
   assert.equal(engine.aircraft().length,0,'nouvelle position non confirmée');
   obj.set(3,{...moved,at:now,onGround:true,gs:0,alt:392});
@@ -68,7 +70,7 @@ async function run(){
   assert.deepEqual(removed,[2,3]);assert.equal(engine.aircraft().length,0);
   now+=46000; rows=[contact];isCurrent=false;
   await tick();assert.equal(creates.length,3);
-  isCurrent=true;now+=46000;
+  isCurrent=true;now+=120001;
   rows=[contact];await tick();assert.equal(engine.airportIcao,'LFPG');
   const formerId=creates.length;obj.set(formerId,{...p,at:now,onGround:true,gs:0,alt:392});
   assert.equal(engine.aircraft()[0].airport,'LFPG');

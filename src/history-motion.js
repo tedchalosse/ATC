@@ -2,7 +2,7 @@
 // MSFS simulation only. This is a generated apron movement for an actual
 // historical identity, not an observed present-day position or ATC clearance.
 // Never use a runway edge. Only a single unique linked parking exit and a
-// unique named forward taxi edge may be used. No takeoff or arrival claim.
+// named forward taxi edge selected by connected scene route may be used. No takeoff or arrival claim.
 const geo=require('./geo');
 const {runwayClear,distanceToSegment,withinMotion,motionProgress}=require('./ground-motion');
 const m=(a,b)=>geo.nm(a,b)*1852;
@@ -29,12 +29,25 @@ function exitMove(stand,position,geometry,airport){
  const e=uniqueEdge(stand,geometry,p=>p.parking===true);
  return e?makeMove(e.from,e.to,position.hdg,airport,true):null;
 }
-function taxiMove(position,previous,geometry,airport){
+function taxiMove(position,previous,geometry,airport,route=null,stand=previous.from){
  if(!valid(position)||m(position,previous.to)>8||position.gs>2||!Number.isFinite(position.hdg))return null;
+ const routeMove=()=>{
+  if(!route?.holdingConfirmed||!Array.isArray(route.points)||route.points.length<2)return null;
+  const points=route.points.filter(valid),start=points[0];
+  if(!start||m(position,start)>12)return null;
+  const next=points.find(q=>m(start,q)>4);if(!next)return null;
+  // Match a single actual named non-parking edge; the route itself can start
+  // inside it. Split very long edges instead of drawing a chord.
+  const edges=(geometry?.paths||[]).filter(e=>!e.parking&&/^[A-Z][A-Z0-9]{0,5}$/i.test(e.name||'')&&valid(e.a)&&valid(e.b)&&distanceToSegment(start,e.a,e.b)<3&&distanceToSegment(next,e.a,e.b)<3);
+  if(edges.length!==1||distanceToSegment(stand,start,next)<25)return null;
+  const target=m(start,next)>170?geo.along(start,next,170/m(start,next)):next;
+  const move=makeMove(start,target,position.hdg,airport,false);return move?{...move,routed:true}:null;
+ };
+ if(route?.holdingConfirmed)return routeMove();
  const e=uniqueEdge(previous.to,geometry,p=>!p.parking&&/^[A-Z][A-Z0-9]{0,5}$/i.test(p.name||'')&&
  [p.a,p.b].some(q=>valid(q)&&m(q,previous.from)>15&&m(q,previous.to)>15));
  // Never roll back through the stand after a reverse manoeuvre.
- if(!e||distanceToSegment(previous.from,e.from,e.to)<25)return null;
+ if(!e||distanceToSegment(stand,e.from,e.to)<25)return null;
  return makeMove(e.from,e.to,position.hdg,airport,false);
 }
 function clear(move,own,traffic,now,radius){
@@ -50,7 +63,10 @@ function update(move,p,now){
  if(!p||!valid(p)||p.onGround!==true||!Number.isFinite(p.gs)||p.gs>15||!Number.isFinite(p.at)||now-p.at>10000||p.at>now+1000)return 'lost';
  if(now>move.deadline||!withinMotion(p,move))return 'lost';
  const progress=motionProgress(p,move);
- if(progress>8&&p.gs>.5)move.verified=true;
+ // The previous endpoint was physically confirmed before the command. A
+ // newer observed position well inside the commanded edge also confirms
+ // displacement even when MSFS reports stopped by the next sampling tick.
+ if(progress>15&&p.at>move.started&&now-move.started>=1000)move.verified=true;
  if(move.verified&&progress>=move.distance-8&&p.gs<=2)return 'done';
  if(!move.verified&&now-move.started>20000)return 'lost';
  return move.verified?'moving':'pending';

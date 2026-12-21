@@ -5,7 +5,9 @@ const {HistoryTraffic}=require('../src/history-traffic');
 const airport={icao:'LFPG',lat:49,lon:2.55,alt:400,runways:[{lat:49,lon:2.55,hdg:90,lengthM:3500,widthM:45,primary:'09L',secondary:'27R'}]};
 const stand={...geo.dest(airport,0,.7),name:'A1',radius:22,hdg:90,commercial:true,linked:true};
 const exit=geo.dest(stand,270,60/1852),taxi=geo.dest(exit,0,120/1852);
+const hold=geo.dest(taxi,0,80/1852),branch=geo.dest(exit,180,80/1852);
 const scene={stands:[stand],paths:[{a:stand,b:exit,parking:true},{a:exit,b:taxi,parking:false,name:'A'}]};
+const routedScene={stands:[stand],paths:[...scene.paths,{a:exit,b:branch,parking:false,name:'B'},{a:taxi,b:hold,parking:false,name:'A'}]};
 const ground={...stand,onGround:true,gs:0,hdg:90};
 const reverse=M.exitMove(stand,ground,scene,airport);
 assert.equal(reverse.kind,'pushback');assert.equal(reverse.kt,3);
@@ -22,19 +24,23 @@ assert.equal(M.update(motion,{...ground,at:now},now),'pending');assert.equal(mot
 assert.equal(M.update(motion,{...geo.dest(stand,270,20/1852),onGround:true,gs:3,at:now+5000},now+5000),'moving');
 assert.equal(M.update(motion,{...exit,onGround:true,gs:0,at:now+30000},now+30000),'done');
 assert.equal(M.taxiMove({...exit,hdg:90,gs:0},reverse,scene,airport).kind,'taxi');
+assert.equal(M.taxiMove({...exit,hdg:90,gs:0},reverse,routedScene,airport),null,'junction without chosen route remains ambiguous');
+const via=M.taxiMove({...exit,hdg:90,gs:0},reverse,routedScene,airport,{holdingConfirmed:true,points:[exit,taxi,hold]},stand);assert(via?.routed&&geo.nm(via.to,taxi)<.001,'actual chosen route disambiguates junction');
+assert.equal(M.update({...reverse,started:now,deadline:now+60000},{...exit,onGround:true,gs:0,at:now+30000},now+30000),'done','fresh endpoint stopped still confirms displacement');
 async function run(){
  const ref=Date.parse('2026-12-14T18:00:00Z');
  const row={icao:'4d0099',callsign:'AFR208',t:'A320',from:{airport:'LFPG',time:(ref+10*60000)/1000,seen:'low'}};
  const objects=new Map(),commands=[];
  const sim={objects:()=>objects,async createGroundObserved(title,f){objects.set(1,{...f,hdg:f.track,gs:0,onGround:true,at:now});return 1},async remove(id){objects.delete(id)},async setGroundObservedWaypoint(id,to,kt,reverse){commands.push({id,to,kt,reverse})}};
  const h=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:[row]}),arrivals:async()=>({status:'ok',flights:[]})},model:f=>({title:'AFR A320',type:f.type,livery:true}),clock:()=>now});
- const tick=async(extra={})=>{user.at=now;user.simTime=now;for(const p of objects.values())p.at=now;return h.tick({enabled:true,airport,user,geometry:()=>scene,maxAi:8,motionEnabled:true,mode:'real',now,...extra})};
+ const tick=async(extra={})=>{user.at=now;user.simTime=now;for(const p of objects.values())p.at=now;return h.tick({enabled:true,airport,user,geometry:()=>routedScene,taxiRoute:p=>geo.nm(p,exit)<.01?{holdingConfirmed:true,points:[exit,taxi,hold]}:geo.nm(p,taxi)<.01?{holdingConfirmed:true,points:[taxi,hold]}:{holdingConfirmed:true,points:[hold]},maxAi:8,motionEnabled:true,mode:'real',now,...extra})};
  await tick();assert.equal(h.count(),1);assert.equal(commands.length,0);
  now+=6000;await tick();assert.equal(commands.length,1);assert.equal(commands[0].reverse,true);assert.equal(h.aircraft().length,0,'command not proof of motion');
  now+=5000;objects.set(1,{...geo.dest(stand,270,20/1852),gs:3,hdg:90,onGround:true,at:now});await tick();assert(h.rows()[0].status.includes('repoussage simulé confirmé'));
  now+=24000;objects.set(1,{...exit,gs:0,hdg:90,onGround:true,at:now});await tick();assert.equal(commands.length,2);assert.equal(commands[1].reverse,false);
  now+=5000;objects.set(1,{...geo.dest(exit,0,20/1852),gs:4,hdg:0,onGround:true,at:now});await tick();assert(h.rows()[0].status.includes('roulage simulé confirmé'));
- now+=30000;objects.set(1,{...taxi,gs:0,hdg:90,onGround:true,at:now});await tick();assert(h.rows()[0].status.includes('arrêt simulé'));
+ now+=30000;objects.set(1,{...taxi,gs:0,hdg:0,onGround:true,at:now});await tick();assert.equal(commands.length,3,'next connected taxiway is commanded after first leg');
+ now+=25000;objects.set(1,{...hold,gs:0,hdg:0,onGround:true,at:now});await tick();assert(h.rows()[0].status.includes('arrêt simulé'));
  await tick({blockedHex:new Set([row.icao])});assert.equal(h.count(),0,'live always preempts historical');
  console.log('Mouvements historiques : connecteur + taxi, confirmation SimConnect, protection pistes et priorité live.');
 }

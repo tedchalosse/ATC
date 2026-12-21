@@ -43,8 +43,8 @@ function fixture(events){
  return {h,positions,commands,logs,tick,step,setState:s=>{nativeState=s}};
 }
 (async()=>{
- let r=fixture([dep]);await r.tick();assert.deepEqual(r.commands,['create-dep']);assert(r.h.reservation());assert.equal(r.h.aircraft().length,0);
- await r.step(null,'sleep');assert.deepEqual(r.commands,['create-dep','plan']);assert.equal(r.h.unit.stage,'requested');
+ let r=fixture([dep]);await r.tick();assert.deepEqual(r.commands,['create-dep']);assert(!r.h.reservation(),'parked aircraft does not reserve runway');assert.equal(r.h.aircraft().length,0);
+ await r.step(null,'sleep');assert.deepEqual(r.commands,['create-dep','plan']);assert.equal(r.h.unit.stage,'requested');assert(r.h.reservation());
  await r.step({...geo.dest(stand,90,.05),alt:157,gs:10,onGround:true,hdg:90},'taxi out');
  assert.equal(r.h.unit.stage,'taxi');assert.equal(r.h.rows()[0].status.includes('Roulage départ confirmé'),true);
  await r.step({...geo.dest(end.threshold,end.hdg,.2),alt:157,gs:65,onGround:true,track:end.hdg},'takeoff 1');
@@ -62,8 +62,9 @@ function fixture(events){
  const taxi={...geo.dest(geo.dest(end.threshold,end.hdg,.3),end.hdg+90,.075),alt:157,gs:18,onGround:true,track:end.hdg+90};
  await r.step(taxi,'taxi in');assert(r.h.reservation());await r.step(taxi,'taxi in');assert(!r.h.reservation());assert.equal(r.h.unit.stage,'vacated');
  await r.step({...stand,alt:157,gs:0,onGround:true},'shutdown');assert.equal(r.h.unit.stage,'parked');
- await r.tick({blockedHex:new Set([arr.hex])});assert.equal(r.h.count(),0);
+ let adopted;await r.step({...stand,alt:157,gs:0,onGround:true},'shutdown',{adoptParked:(u,p)=>{adopted=u.id;return true;}});assert.equal(adopted,1);assert.equal(r.h.count(),0);assert(!r.commands.includes('remove'),'arrived aircraft handed to parking pool without removal');
 
+ now=base;r=fixture([{...dep,eventAt:reference+20*60000}]);await r.tick();assert.deepEqual(r.commands,['create-dep']);await r.step(null,'sleep');assert.equal(r.h.unit.stage,'parking');assert(!r.h.reservation());assert(!r.commands.includes('plan'));await r.h.clear();
  now=base;r=fixture([dep]);await r.tick({canAdmit:false});assert.equal(r.commands.length,0);
  await r.tick({user:{...own,onGround:false,alt:3000},currentUser:()=>({...own,onGround:false,alt:3000})});assert.equal(r.commands.length,0);
  await r.tick({traffic:[{...end.threshold,onGround:true}]});assert.equal(r.commands.length,0);
@@ -78,7 +79,7 @@ function fixture(events){
  sim.createGroundObserved=async()=>{staticCreations++;throw Error('duplicate static creation')};
  const hist=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:[histRow]}),arrivals:async()=>({status:'ok',flights:[]})},model:f=>({title:'AFR',type:f.type,livery:true}),nativePlan:(f,c)=>writeHistoryNative(temp,f,c),clock:()=>now});
  own.at=now;own.simTime=now;await hist.tick({enabled:true,airport,user:own,geometry:()=>({stands:[stand],paths:[]}),maxAi:4,mode:'real',nativeEnabled:true,airportDb:airports,nativeEnds:ends,now});
- assert.equal(hist.count(),1);assert.equal(staticCreations,0);assert(hist.claimed().has(dep.callsign));assert(hist.reservation());
+ assert.equal(hist.count(),1);assert.equal(staticCreations,0);assert(hist.claimed().has(dep.callsign));assert(!hist.reservation());
  await hist.clear();assert.equal(hist.count(),0);
  fs.rmSync(temp,{recursive:true,force:true});
  console.log('ATS historique : départ, approche, toucher, dégagement, parking, réservations, contrôle contradictoire et priorité live validés par SimConnect simulé.');

@@ -73,6 +73,7 @@ async function run(){
  await tick({blockedHex:new Set([lost.f.hex])});
  assert.ok(!h.claimed().has(lost.f.callsign),'matching live contact preempts historical');
  const own=h.units.values().next().value;
+ const adjacent={...user,...geo.dest(own.stand,180,120/1852)};await tick({user:adjacent,currentUser:()=>adjacent});assert.equal(h.units.get(own.f.callsign),own,'confirmed parked plane survives normal proximity');
  const near={...user,...own.stand};await tick({user:near,currentUser:()=>near});
  assert.ok(!h.claimed().has(own.f.callsign),'nearby user stand remains clear');
  assert.equal(observedTraffic(true,[{source:'adsb-history',historical:false},...h.rows()]).length,h.rows().length);
@@ -91,8 +92,14 @@ async function run(){
  assert(kept);clock=sparse.next;arrState='cooldown';await sparseTick();assert.equal(sparse.units.get(arr.callsign),kept,'arrival retained across source cooldown');
  await sparseTick({enabled:false});assert.equal(objects.size,0);
 
+ // Time-window expiry preserves a nearby confirmed model for a bounded grace period, not as live traffic.
+ clock=now;const continuity=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:[rows[0]]}),arrivals:async()=>({status:'ok',flights:[]})},model:f=>({title:'Exact AFR A320',type:f.type,livery:true}),clock:()=>clock});
+ let continuityUser={...user};const ct=async()=>{continuityUser.at=clock;for(const o of objects.values())o.at=clock;return continuity.tick({enabled:true,airport,user:continuityUser,geometry,maxAi:8,mode:'real',now:clock});};
+ await ct();const original=continuity.units.get(rows[0].callsign);assert(original);continuityUser={...user,...geo.dest(original.stand,180,200/1852)};
+ clock+=21*60000;await ct();assert.equal(continuity.units.get(rows[0].callsign),original);assert(continuity.rows()[0].status.includes('prolongé'));
+ clock+=11*60000;await ct();assert.equal(continuity.count(),0);await continuity.clear();
  const noKey=new HistoryTraffic({sim,source:{history:async()=>({status:'key-required',flights:[]})},model:()=>{throw Error('must not invent')},clock:()=>clock});
- await noKey.tick({enabled:true,airport,user,geometry,maxAi:20,now:clock});assert.equal(noKey.count(),0);assert.equal(noKey.status,'key-required');
+ user.at=clock;await noKey.tick({enabled:true,airport,user,geometry,maxAi:20,now:clock});assert.equal(noKey.count(),0);assert.equal(noKey.status,'key-required');
  console.log('Historique FlyItalyADSB : source, identités, scènes, priorité live, positions confirmées et suppression vérifiés.');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});
