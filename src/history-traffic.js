@@ -187,11 +187,12 @@ class HistoryTraffic{
   const continueTaxi=async(u,p)=>{
    if(!u.previousMotion||u.motionBlocked||(u.taxiLegs||0)>=15||(u.taxiMeters||0)>=2000||clock-(u.lastTaxiTry||0)<7000)return false;
    u.lastTaxiTry=clock;
-   const route=taxiRoute(p),hasRoute=!!route?.holdingConfirmed;
+   const route=taxiRoute(p,u.previousMotion,u.stand),hasRoute=!!route?.holdingConfirmed;
+    if(route?.atHold){u.holdReason='Point d’arrêt de la piste atteint';return false;}
    if(!hasRoute&&u.taxiAttempted){u.holdReason='Point d’arrêt atteint ou voie suivante non confirmée';return false;}
    const m=Motion.taxiMove(p,u.previousMotion,scene,airport,hasRoute?route:null,u.stand);
    u.taxiAttempted=true;
-   if(!m){u.holdReason='Voie ou orientation suivante non confirmée';return false;}
+   if(!m){u.holdReason=hasRoute?'Premier segment confirmé mais inexécutable à ce cap':'Aucun trajet compatible avec le cap et le point d’arrêt';return false;}
    if(!corridor(u,m)){u.holdReason='Roulage en attente : voie occupée';return false;}
    if(await command(u,m)){u.taxiLegs=(u.taxiLegs||0)+1;u.taxiMeters=(u.taxiMeters||0)+m.distance;u.holdReason=null;return true;}
    return false;

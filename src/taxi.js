@@ -8,6 +8,7 @@ const P = require('./phrases');
 const { crossings } = require('./taxi-crossing');
 
 // types de chemins (BGL) : 1 taxiway, 2 piste, 3 vers un parking, 4 chemin ; 5 fermé, 6 véhicules… : ignorés
+const {distanceToSegment,runwayClear}=require('./ground-motion');
 const PATH_TAXI = 1, PATH_RUNWAY = 2, PATH_PARKING = 3, PATH_PATH = 4;
 const HOLD_TYPES = new Set([2, 4, 5, 6]); // 2 HOLD_SHORT, 4 ILS_HOLD_SHORT, 5 et 6 : les mêmes sans marquage
 // types de parkings « porte » (petite, moyenne, grande) et grandes aires
@@ -135,13 +136,14 @@ class TaxiNet {
   }
 
   // plus courts chemins depuis un nœud (Dijkstra)
-  dijkstra(fromId, projection) {
+  dijkstra(fromId, projection, allowed=()=>true) {
     const dist = new Map([[fromId, 0]]), prev = new Map(), done = new Set();
     const queue = [[0, fromId]];
     const origin=projection?{id:fromId,...projection.point}:null;
     if(projection) {
       done.add(fromId);queue.length=0;
       for(const [node,weight] of [[projection.a,projection.length*projection.f],[projection.b,projection.length*(1-projection.f)]]) {
+        if(!allowed(origin,node,projection.e,true))continue;
         dist.set(node.id,weight);prev.set(node.id,{from:fromId,e:projection.e});queue.push([weight,node.id]);
       }
     }
@@ -150,6 +152,7 @@ class TaxiNet {
       const [d, u] = queue.splice(bi, 1)[0];
       if (done.has(u)) continue; done.add(u);
       for (const { to, w, e } of this.adj.get(u) || []) {
+        if(!allowed(this.node.get(u),this.node.get(to),e,u===fromId))continue;
         const nd = d + w;
         if (nd < (dist.get(to) ?? Infinity)) { dist.set(to, nd); prev.set(to, { from: u, e }); queue.push([nd, to]); }
       }
@@ -189,6 +192,31 @@ class TaxiNet {
     const best = cands.reduce((b, c) => (c.along < b.along - 50 && sp.dist.get(c.p.id) < sp.dist.get(b.p.id) * 1.6 + 400 ? c : b), cands.sort((a, b) => sp.dist.get(a.p.id) - sp.dist.get(b.p.id))[0]);
     const path = this.pathTo(sp, best.p.id);
     return path ? { ...this.describe(path, Infinity), holdingConfirmed: best.hold === true } : null;
+  }
+
+  // Pour l'IA simulée après un déplacement confirmé, partir du raccord déjà
+  // commandé plutôt que d'une voie voisine. Filtrer la première branche AVANT
+  // le calcul : la branche la plus courte peut exiger un demi-tour.
+  historicalTaxiToRunway(pos, rwyEnd, previous, stand) {
+    const anchor=previous?.to, valid=p=>Number.isFinite(p?.lat)&&Number.isFinite(p?.lon);
+    const meters=(a,b)=>geo.nm(a,b)*geo.M_PER_NM;
+    if(!valid(pos)||!valid(anchor)||!valid(stand)||!rwyEnd||!Number.isFinite(pos.hdg)||meters(pos,anchor)>8)return null;
+    const matches=this.points.filter(n=>this.adj.has(n.id)&&meters(n,anchor)<=2);
+    if(matches.length>1)return null;
+    const start=matches.length===1?{node:matches[0]}:this.startOnScene(anchor);
+    if(!start)return null;
+    const holds=this.holdingPoints(rwyEnd).filter(h=>h.hold);
+    if(start.node&&holds.some(h=>h.p.id===start.node.id))return {holdingConfirmed:true,points:[start.node],atHold:true};
+    const allowed=(a,b,e,first)=>{
+      if(e.type!==PATH_TAXI&&e.type!==PATH_PATH)return false;
+      if(!first)return true;
+      return meters(a,b)>=10&&geo.angle(geo.bearing(a,b),pos.hdg)<=100&&distanceToSegment(stand,a,b)>=25&&runwayClear(a,b,{runways:this.runways});
+    };
+    const sp=start.node?this.dijkstra(start.node.id,null,allowed):this.dijkstra('@scene-start',start,allowed);
+    const cands=holds.filter(h=>sp.dist.has(h.p.id)).sort((a,b)=>sp.dist.get(a.p.id)-sp.dist.get(b.p.id));
+    if(!cands.length)return null;
+    const path=this.pathTo(sp,cands[0].p.id);
+    return path?{...this.describe(path,Infinity),holdingConfirmed:true}:null;
   }
 
   // itinéraire jusqu'à une porte libre (occupied(n) : vrai si un avion y est déjà)

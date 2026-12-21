@@ -38,6 +38,20 @@ assert.equal(M.taxiMove({...exit,hdg:90,gs:0},reverse,{...caseScene,paths:[{...c
 const j={...joinMove,started:now,deadline:now+60000};
 assert.equal(M.update(j,{...exit,onGround:true,gs:0,at:now+5000},now+5000),'pending');
 assert.equal(M.update(j,{...join,onGround:true,gs:0,at:now+15000},now+15000),'done');
+// The shortest path starts west, behind a plane facing east after pushback.
+const {TaxiNet}=require('../src/taxi');
+const raw={lat:49,lon:2.55,names:['','A'],parkings:[],points:[
+ {x:0,z:160,type:0},{x:-14,z:160,type:0},{x:70,z:225,type:0},{x:130,z:115,type:2}
+],paths:[[0,1],[1,3],[0,2],[2,3]].map(([start,end])=>({type:1,start,end,nameIndex:1}))};
+const net=new TaxiNet(raw,airport.runways);
+const start=net.points[0];
+const rw={...require('../src/runways').ends(airport.runways)[0],threshold:{lat:49,lon:2.55}};
+const old=net.toRunway(start,rw);
+assert(old?.holdingConfirmed&&old.points[1].lon<start.lon,'le chemin générique démarre en arrière');
+const planned=net.historicalTaxiToRunway({...start,hdg:90},rw,{to:start},geo.dest(start,180,80/1852));
+assert(planned?.holdingConfirmed&&planned.points[1].lon>start.lon,'après repoussage choisit la branche avant connectée');
+assert(!net.historicalTaxiToRunway({...start,hdg:90},rw,{to:geo.dest(start,0,50/1852)},geo.dest(start,180,80/1852)),'pas de trajet depuis un arrêt non confirmé');
+assert(net.historicalTaxiToRunway({...net.points[3],hdg:90},rw,{to:net.points[3]},geo.dest(start,180,80/1852)).atHold,'ne repart pas si le point d’arrêt est atteint');
 async function run(){
  const ref=Date.parse('2026-12-14T18:00:00Z');
  const row={icao:'4d0099',callsign:'AFR208',t:'A320',from:{airport:'LFPG',time:(ref+10*60000)/1000,seen:'low'}};
