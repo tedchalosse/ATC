@@ -1,0 +1,72 @@
+name: Publier ATC Test.78 validée
+on:
+  push:
+    branches: ['publish-lille-final-0.1.0-test.78']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publish-lille-final-0.1.0-test.78'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/ATC
+      TARGET: 44fdefdb7ca3cdb92bc5832511886e4756c6d60d
+      V: 0.1.0-test.78
+      RUN: '50879133778'
+      ARTIFACT: '17471349204'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-lille-final-0.1.0-test.78"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="ATC-Lille-Final-0.1.0-test.78" and .workflow_run.head_sha==$sha and .workflow_run.id==50879133778 and .expired==false and .digest=="sha256:325d5f498f2987e261bb543c1d1b702547a5dc837cc8caba78af69d0af4990ff"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "325d5f498f2987e261bb543c1d1b702547a5dc837cc8caba78af69d0af4990ff  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='ATC-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## ATC Test.78
+          - LFQQ ILS Y/Z 26 : finale publiée SIA 12/26 à 2000 ft, géométrie vérifiée et claire distinction des variantes.
+          - INA RNAV ILS Z ASBAR–OSLID–OLBUS : descente selon minima publiés et concordance des repères.
+          - Autorisation explicite à 2000 ft si géométrie finale confirmée, avant le FAF et sans contrainte supérieure. Aucun guidage inventé hors axe.
+          - Inclut les correctifs de descente et radio du Test.77.
+          Tests Windows et installateur vérifiés ; essai MSFS restant à réaliser. Pour simulation uniquement.
+          Canal Test exclusivement. Stable inchangée.
+          NOTES
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
