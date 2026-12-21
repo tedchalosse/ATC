@@ -1023,7 +1023,8 @@ class Controller extends EventEmitter {
     });
     const watched=crossingWatch(state.watch,blocked,contacts,now);
     const isClosed=ends.some(e=>RW.closedSet(this.settings.closed,ends).has(e.name));
-    if(blocked.length||watched.length||isClosed){
+    const reserved=ends.some(e=>this.runwayTraffic(e,side,contacts,5).reserved);
+    if(blocked.length||watched.length||isClosed||reserved){
       delete state.clearSince;delete state.clearSamples;
       const revoked=state.authorized;state.authorized=false;
       const lost=watched.length&&!blocked.length;
@@ -1150,11 +1151,13 @@ class Controller extends EventEmitter {
     // confirmé. Aucun effet sur une piste parallèle ou un autre aéroport.
     const apt=this.aptFor(aptKey)?.icao;
     for(const a of list) {
-      if(a.source!=='adsb-terminal'||a.to!==apt||!e.pair||a.nativeStrip!==e.pair||a.nativeStage!=='rollout'||st.on.includes(a)) continue;
+      if((a.source!=='adsb-terminal'&&!a.nativeHistory)||a.to!==apt||!e.pair||a.nativeStrip!==e.pair||a.nativeStage!=='rollout'||st.on.includes(a)) continue;
       if(st.on.some(o=>o.objectId!=null&&o.objectId===a.objectId))continue;
       st.on.push(a);
     }
-    st.free=!st.on.length;
+    const reservation=this.historyReservation;
+    st.reserved=!!(reservation&&reservation.airport===apt&&e.pair&&reservation.pair===e.pair);
+    st.free=!st.on.length&&!st.reserved;
     return st;
   }
 
@@ -1228,7 +1231,7 @@ class Controller extends EventEmitter {
       if (asked || !this.flags.toldHold) {
         this.flags.toldHold = true; this.flags.waitTakeoff = true;
         const who = st.on[0] || st.final[0] || st.uncertain[0];
-        const reason = st.on.length ? (st.on[0].lowPass
+        const reason = st.reserved&&!st.on.length&&!st.final.length ? (fr ? 'piste réservée au mouvement IA' : 'runway reserved for AI movement') : st.on.length ? (st.on[0].lowPass
           ? (fr ? 'trafic au-dessus de la piste' : 'traffic over the runway')
           : st.on[0].predictedCrossing ? (fr ? 'trafic convergeant vers la piste' : 'traffic approaching the runway')
           : (fr ? 'trafic sur la piste' : 'traffic on the runway')) : st.final.length
@@ -1908,7 +1911,7 @@ class Controller extends EventEmitter {
       this.flags.waitLanding = true;
       if (asked || !this.flags.toldContinue) {
         this.flags.toldContinue = true;
-        return this.say('tower', 'arr', [fr ? 'continuez l’approche' : 'continue approach', ahead.length ? (fr ? `, numéro ${ahead.length + 1}` : `, number ${ahead.length + 1}`) : st.uncertain.length && st.free ? (fr ? ', contact trafic perdu, piste non confirmée libre' : ', traffic contact lost, runway not confirmed clear') : (fr ? ', piste occupée' : ', runway occupied')]);
+        return this.say('tower', 'arr', [fr ? 'continuez l’approche' : 'continue approach', ahead.length ? (fr ? `, numéro ${ahead.length + 1}` : `, number ${ahead.length + 1}`) : st.uncertain.length && st.free ? (fr ? ', contact trafic perdu, piste non confirmée libre' : ', traffic contact lost, runway not confirmed clear') : (st.reserved&&!st.on.length?(fr?', piste réservée au trafic IA':', runway reserved for AI traffic'):(fr ? ', piste occupée' : ', runway occupied'))]);
       }
       return undefined;
     }

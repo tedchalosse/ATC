@@ -137,7 +137,7 @@ let trafficDiagKey='';
 function historyLabel(h){
   const labels={'key-required':'clé gratuite à configurer','key-refused':'clé refusée ou accès indisponible','rate-limited':'quota atteint',cooldown:'nouvelle lecture en attente',unavailable:'source indisponible',off:'en attente de l’aéroport',ok:'source reçue'};
   const st=h.stats,mode=h.mode==='sim'?'Heure MSFS':h.mode==='density'?'Densité renforcée':'Heure réelle';
-  return mode+' · '+(labels[h.status]||'en attente')+(h.date?' · référence '+h.date:'')+(st?' '+st.clockUTC:'')+' · '+h.eligible+' vol(s) éligible(s), '+h.confirmed+' position(s) historique(s) simulée(s)'+(st?' · '+st.departures+' départs / '+st.arrivals+' arrivées reçus · '+(st.mode==='density'?st.near+' proches de l’heure, '+(st.extended+st.day)+' en renfort':st.paired+' rotations arrivée/départ, '+(h.eligible-st.paired)+' estimations limitées')+' · '+st.stands+' postes scène / plafond '+st.cap+(Number.isInteger(st.moving)?' · '+st.moving+' mouvement(s) confirmé(s), '+st.held+' arrêt(s) hors piste':''):'');
+  return mode+' · '+(labels[h.status]||'en attente')+(h.date?' · référence '+h.date:'')+(st?' '+st.clockUTC:'')+' · '+h.eligible+' vol(s) éligible(s), '+h.confirmed+' position(s) historique(s) simulée(s)'+(st?' · '+st.departures+' départs / '+st.arrivals+' arrivées reçus · '+(st.mode==='density'?st.near+' proches de l’heure, '+(st.extended+st.day)+' en renfort':st.paired+' rotations arrivée/départ, '+(h.eligible-st.paired)+' estimations limitées')+' · '+st.stands+' postes scène / plafond '+st.cap+(Number.isInteger(st.moving)?' · '+st.moving+' mouvement(s) confirmé(s), '+st.held+' arrêt(s) hors piste':'')+(st.native?' · ATS historique en cours':st.nativeStatus&&st.nativeStatus!=='off'?' · ATS : '+({context:'contexte indisponible',player:'attend joueur arrêté hors piste',scene:'scène non prête',reference:'aucun vol compatible proche de l’heure',waiting:'attend disponibilité piste / modèle'}[st.nativeStatus]||'en attente'):''):'');
 }
 function renderTrafficDiagnostic() {
   const d=S?.traffic?.diagnostics, dialog=$('trafficDiag');
@@ -534,7 +534,7 @@ function fillForm(st) {
   $('sLiveToulouseNative').checked=st.liveToulouseNative === true;
   $('sLiveTerminalTraffic').checked=st.liveTerminalTraffic === true;
   $('sLiveCruiseTraffic').checked = st.liveCruiseTraffic === true;
-  $('sHistoryTraffic').checked=st.historyTraffic === true; $('sHistoryMotion').checked=st.historyMotion===true; $('sHistoryMode').value=st.historyMode||'real'; $('sFlyItalyKey').value=st.flyItalyKey||'';
+  $('sHistoryTraffic').checked=st.historyTraffic === true; $('sHistoryMotion').checked=st.historyMotion===true; $('sHistoryNative').checked=st.historyNative===true; $('sHistoryMode').value=st.historyMode||'real'; $('sFlyItalyKey').value=st.flyItalyKey||'';
   $('sTraffic').checked = st.traffic; $('sRadius').value = st.radiusNm; $('sMax').value = st.maxAi; $('sDensity').value = st.density;
   $('sCommunity').value = st.community || '';
 }
@@ -543,7 +543,7 @@ $('save').addEventListener('click', async () => {
     gsxPushback: $('sGsxPushback').checked, followRealRunways: $('sRealRunways').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
-    historyTraffic: $('sHistoryTraffic').checked, historyMotion:$('sHistoryMotion').checked, historyMode:$('sHistoryMode').value, flyItalyKey: $('sFlyItalyKey').value,
+    historyTraffic: $('sHistoryTraffic').checked, historyMotion:$('sHistoryMotion').checked, historyNative:$('sHistoryNative').checked, historyMode:$('sHistoryMode').value, flyItalyKey: $('sFlyItalyKey').value,
     liveGroundTraffic: $('sLiveGroundTraffic').checked, liveTerminalNative: $('sLiveTerminalNative').checked, liveToulouseNative: $('sLiveToulouseNative').checked, liveTerminalTraffic: $('sLiveTerminalTraffic').checked, liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value
   });
   formLoaded = false; render(s);

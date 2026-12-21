@@ -197,4 +197,4 @@ function traffic(e, aircraft, opts) {
   return { on, final, free: !on.length };
 }
 
-module.exports = { ilsIntercept, ends, choose, chooseFor, RULES, closedSet, headwind, project, onRunway, onFinal, traffic };
+module.exports = { crossingRunway, ilsIntercept, ends, choose, chooseFor, RULES, closedSet, headwind, project, onRunway, onFinal, traffic };

@@ -7,6 +7,7 @@ const {parkingRadius}=require('./taxi');
 const {referenceDay}=require('./flyitaly-source');
 const {Diagnostics,positionState}=require('./traffic-diagnostics');
 const Motion=require('./history-motion');
+const {HistoryNativeTraffic}=require('./history-native');
 const {withinMotion,distanceToSegment}=require('./ground-motion');
 const DAY=86400000,MIN=60000,CAP=20;
 const goodPos=p=>p&&Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180;
@@ -88,33 +89,35 @@ function standPool(geometry,airport){
   meters(s,airport)<7500&&r.length&&!r.some(e=>{const p=RW.project(e,s);return p.along>=-80&&p.along<=e.lengthM+80&&Math.abs(p.cross)<=e.widthM/2+70;}));
 }
 class HistoryTraffic{
- constructor({sim,source,model,clock=Date.now,log=()=>{}}){Object.assign(this,{sim,source,model,clock,log});this.units=new Map();this.d=new Diagnostics();this.epoch=0;this.next=0;this.airport=null;this.raw=[];this.depRaw=[];this.arrRaw=[];this.date=null;this.status='off';this.eligible=0;this.stats=null;this.failed=new Map();}
- count(){return this.units.size;}
- claimed(){return new Set(this.units.keys());}
- reset(){this.epoch++;this.units.clear();this.raw=[];this.depRaw=[];this.arrRaw=[];this.airport=null;this.date=null;this.next=0;this.status='off';this.eligible=0;this.stats=null;this.d.clear();this.failed.clear();}
+ constructor({sim,source,model,nativePlan,clock=Date.now,log=()=>{}}){Object.assign(this,{sim,source,model,clock,log});this.units=new Map();this.d=new Diagnostics();this.epoch=0;this.next=0;this.airport=null;this.raw=[];this.depRaw=[];this.arrRaw=[];this.date=null;this.status='off';this.eligible=0;this.stats=null;this.failed=new Map();this.native=new HistoryNativeTraffic({sim,model,plan:nativePlan,clock,log});}
+ count(){return this.units.size+this.native.count();}
+ claimed(){return new Set([...this.units.keys(),...this.native.claimed()]);}
+ reservation(){return this.native.reservation();}
+ reset(){this.native.reset();this.epoch++;this.units.clear();this.raw=[];this.depRaw=[];this.arrRaw=[];this.airport=null;this.date=null;this.next=0;this.status='off';this.eligible=0;this.stats=null;this.d.clear();this.failed.clear();}
  async remove(u,reason){u.bad=true;try{await this.sim.remove(u.id);if(this.units.get(u.f.callsign)===u)this.units.delete(u.f.callsign);}catch{this.log('Historique : retrait à réessayer');}
   if(reason)this.d.record({id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',status:'removed',reason,at:this.clock()});
  }
- async clear(){this.epoch++;for(const u of this.units.values())await this.remove(u);this.raw=[];this.depRaw=[];this.arrRaw=[];this.next=0;this.airport=null;this.date=null;this.status='off';this.eligible=0;this.stats=null;this.failed.clear();}
+ async clear(){await this.native.clear();this.epoch++;for(const u of this.units.values())await this.remove(u);this.raw=[];this.depRaw=[];this.arrRaw=[];this.next=0;this.airport=null;this.date=null;this.status='off';this.eligible=0;this.stats=null;this.failed.clear();}
  live(u,now=this.clock()){
   const a=this.sim.objects().get(u.id);
   if(u.bad||!goodPos(a)||a.onGround!==true||!Number.isFinite(a.gs)||!Number.isFinite(a.at)||a.at<now-10000||a.at>now+1000)return null;
   if(u.motion)return u.motion.verified&&a.gs<=15&&withinMotion(a,u.motion)?a:null;
   return a.gs<=2&&meters(a,u.held||u.stand)<=(u.held?12:30)?a:null;
  }
- aircraft(now=this.clock()){return [...this.units.values()].flatMap(u=>{const p=this.live(u,now);return p?[{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,to:u.f.airport,airport:u.f.airport,source:'adsb-history',historical:true,referenceDate:u.f.date,referenceAt:u.f.eventAt,historyTier:u.f.tier,parkingEstimate:u.f.estimate||null,motion:u.motion?.verified?u.motion.kind:u.held?'held':null,arrivalAt:u.f.arrivalAt||null,departureAt:u.f.departureAt||null,isLat:false,seenAt:p.at}]:[]});}
- rows(now=this.clock()){return this.aircraft(now).map(a=>({id:'history-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,source:a.source,historical:true,kind:'ai',status:'Historique '+a.referenceDate+' '+new Date(a.referenceAt).toISOString().slice(11,16)+'Z · '+(a.motion==='pushback'?'repoussage simulé confirmé':a.motion==='taxi'?'roulage simulé confirmé':a.motion==='held'?'arrêt simulé sur voie':'parking simulé')+(a.parkingEstimate?' · '+a.parkingEstimate:a.historyTier===2?' · horaire décalé':'')}));}
+ staticAircraft(now=this.clock()){return [...this.units.values()].flatMap(u=>{const p=this.live(u,now);return p?[{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,to:u.f.airport,airport:u.f.airport,source:'adsb-history',historical:true,referenceDate:u.f.date,referenceAt:u.f.eventAt,historyTier:u.f.tier,parkingEstimate:u.f.estimate||null,motion:u.motion?.verified?u.motion.kind:u.held?'held':null,arrivalAt:u.f.arrivalAt||null,departureAt:u.f.departureAt||null,isLat:false,seenAt:p.at}]:[]});}
+ aircraft(now=this.clock()){return [...this.staticAircraft(now),...this.native.aircraft(now)];}
+ rows(now=this.clock()){return this.staticAircraft(now).map(a=>({id:'history-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,source:a.source,historical:true,kind:'ai',status:'Historique '+a.referenceDate+' '+new Date(a.referenceAt).toISOString().slice(11,16)+'Z · '+(a.motion==='pushback'?'repoussage simulé confirmé':a.motion==='taxi'?'roulage simulé confirmé':a.motion==='held'?'arrêt simulé sur voie':'parking simulé')+(a.parkingEstimate?' · '+a.parkingEstimate:a.historyTier===2?' · horaire décalé':'')})).concat(this.native.rows(now));}
  diagnostics(user,now=this.clock()){
-  return this.d.view([...this.units.values()].filter(u=>!u.bad).map(u=>{const st=positionState(this.live(u,now),user,now,u.created,u.lastSeen);return {id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',...st,reason:u.motion&&!u.motion.verified?'Mouvement simulé demandé, confirmation MSFS attendue':st.status==='confirmed'?(u.motion?.verified?'Mouvement simulé confirmé':u.held?'Arrêt simulé sur voie':'Poste simulé')+' · '+u.f.date+' '+new Date(u.f.eventAt).toISOString().slice(11,16)+'Z'+(u.f.estimate?' · '+u.f.estimate:u.f.tier===2?' · horaire décalé':''):st.reason};}),now);
+  return this.d.view([...this.units.values()].filter(u=>!u.bad).map(u=>{const st=positionState(this.live(u,now),user,now,u.created,u.lastSeen);return {id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',...st,reason:u.motion&&!u.motion.verified?'Mouvement simulé demandé, confirmation MSFS attendue':st.status==='confirmed'?(u.motion?.verified?'Mouvement simulé confirmé':u.held?'Arrêt simulé sur voie':'Poste simulé')+' · '+u.f.date+' '+new Date(u.f.eventAt).toISOString().slice(11,16)+'Z'+(u.f.estimate?' · '+u.f.estimate:u.f.tier===2?' · horaire décalé':''):st.reason};}),now).concat(this.native.diagnostics(user,now));
  }
- async tick({enabled,airport,user,geometry=()=>null,maxAi,scheduled=0,density=100,blocked=new Set(),blockedHex=new Set(),contacts=[],mode='density',motionEnabled=false,movementCurrent=()=>motionEnabled,isCurrent=()=>true,currentUser=()=>user,now=this.clock()}){
+ async tick({enabled,airport,user,geometry=()=>null,maxAi,scheduled=0,density=100,blocked=new Set(),blockedHex=new Set(),contacts=[],mode='density',motionEnabled=false,movementCurrent=()=>motionEnabled,nativeEnabled=false,nativeCurrent=()=>nativeEnabled,nativeAdmit=true,nativeAdmitNow=()=>nativeAdmit,nativeContacts=[],airportDb={},nativeEnds={},closed=[],isCurrent=()=>true,currentUser=()=>user,now=this.clock()}){
   for(const [cs,until] of this.failed)if(until<=now)this.failed.delete(cs);
-  const cap=Math.max(0,Math.min(CAP,Math.ceil(CAP*density/100),maxAi-scheduled));
+  let cap=Math.max(0,Math.min(CAP,Math.ceil(CAP*density/100),maxAi-scheduled));
   const ready=enabled&&airport&&goodPos(airport)&&goodPos(user)&&Number.isFinite(user.at)&&now-user.at>=-1000&&now-user.at<9000&&
    Number.isFinite(user.simTime)&&geo.nm(user,airport)<=10&&(user.onGround||user.alt-airport.alt<4500)&&isCurrent()&&cap>0;
-  if(!ready){if(this.units.size||this.airport)await this.clear();this.status=enabled?(cap?'off':'cap'):'off';return;}
+  if(!ready){if(this.count()||this.airport)await this.clear();this.status=enabled?(cap?'off':'cap'):'off';return;}
   if(this.airport!==airport.icao||this.revision!==this.source.revision){await this.clear();this.airport=airport.icao;this.revision=this.source.revision;}
-  if(this.source.hasKey&&!this.source.hasKey()){if(this.units.size)await this.clear();this.airport=airport.icao;this.status='key-required';return;}
+  if(this.source.hasKey&&!this.source.hasKey()){if(this.count())await this.clear();this.airport=airport.icao;this.status='key-required';return;}
   const epoch=this.epoch, date=referenceDay(now);
   if(this.date!==date){this.raw=[];this.depRaw=[];this.arrRaw=[];this.next=0;this.date=date;}
   // Keep the last valid arrivals and departures independently. A polling
@@ -142,9 +145,25 @@ class HistoryTraffic{
   const byIdentity=new Map(eligible.map(f=>[f.callsign+'|'+f.hex,f]));
   this.eligible=eligible.length;
   this.stats={mode,clockUTC:new Date(referenceTime).toISOString().slice(11,16)+'Z',paired:eligible.filter(f=>f.estimate==='rotation observée').length,departures:this.depRaw.length,arrivals:this.arrRaw.length,near:eligible.filter(f=>f.tier===0).length,extended:eligible.filter(f=>f.tier===1).length,day:eligible.filter(f=>f.tier===2).length,stands:0,cap};
-  const safe=(p,f)=>!blocked.has(f.callsign)&&!blockedHex.has(f.hex)&&meters(own,p)>Math.max(70,parkingRadius(f.type)+45)&&
-   !contacts.some(a=>a.callsign===f.callsign||goodPos(a)&&a.onGround===true&&meters(a,p)<(a.gs<=2&&parkingRadius(a.type)?Math.max(55,parkingRadius(a.type)+parkingRadius(f.type)+12):110));
+  const safe=(p,f)=>!this.native.claimed().has(f.callsign)&&f.hex!==this.native.unit?.f.hex&&!blocked.has(f.callsign)&&!blockedHex.has(f.hex)&&meters(own,p)>Math.max(70,parkingRadius(f.type)+45)&&
+   ![...contacts,...this.native.aircraft(this.clock())].some(a=>a.callsign===f.callsign||goodPos(a)&&a.onGround===true&&meters(a,p)<(a.gs<=2&&parkingRadius(a.type)?Math.max(55,parkingRadius(a.type)+parkingRadius(f.type)+12):110));
   const scene=geometry();
+  // One slot is reserved for native movements; duplicate historical aircraft
+  // are removed only before a real native creation, never duplicated.
+  const nativeActive=nativeEnabled===true&&nativeCurrent()&&mode!=='density';
+  const nativeTraffic=()=>[...contacts,...nativeContacts,...this.staticAircraft(this.clock())];
+  await this.native.tick({enabled:nativeActive,airport,user:currentUser(),reference:refTime(date,referenceTime),events:historyEvents(this.raw,airport.icao,date),airports:airportDb,ends:nativeEnds,closed,stands:standPool(scene,airport),traffic:nativeTraffic(),blocked,blockedHex,cap,canAdmit:nativeAdmit&&this.units.size<cap+1,canAdmitNow:nativeAdmitNow,
+   currentUser,isCurrent:()=>isCurrent()&&nativeCurrent(),now:this.clock(),releaseParked:async f=>{
+    const duplicates=[...this.units.values()].filter(u=>u.f.hex===f.hex||u.f.callsign===f.callsign);
+    if(duplicates.length&&(f.role!=='dep'||duplicates.some(u=>u.motion||u.held||u.bad)))return false;
+    for(const u of duplicates){await this.remove(u,'Remplacé par un départ ATS historique');if(this.units.get(u.f.callsign)===u)return false;}
+    return this.units.size<cap;
+   }});
+  if(epoch!==this.epoch||!isCurrent())return;
+  const nativeHex=this.native.unit?.f.hex;
+  if(nativeActive||this.native.count())cap=Math.max(0,cap-1);
+  this.stats.native=this.native.count();this.stats.nativeStage=this.native.unit?.stage||null;this.stats.nativeStatus=this.native.status;
+  this.stats.cap=cap+this.native.count();
   const canMove=motionEnabled===true&&mode!=='density'&&movementCurrent()&&typeof this.sim.setGroundObservedWaypoint==='function';
   const traffic=u=>[...contacts,...[...this.sim.objects()].filter(([id])=>id!==u.id).map(([,p])=>p),...[...this.units.values()].filter(v=>v!==u).map(v=>({...(v.held||v.stand),onGround:true}))];
   const corridor=(u,m)=>Motion.clear(m,currentUser(),traffic(u),this.clock(),parkingRadius(u.f.type));
@@ -192,7 +211,7 @@ class HistoryTraffic{
    }
   }
   const stands=standPool(scene,airport);this.stats.stands=stands.length;this.stats.moving=[...this.units.values()].filter(u=>u.motion?.verified).length;this.stats.held=[...this.units.values()].filter(u=>u.held).length;
-  const candidates=eligible.filter(f=>!this.units.has(f.callsign)&&!blocked.has(f.callsign)&&!blockedHex.has(f.hex));
+  const candidates=eligible.filter(f=>f.hex!==nativeHex&&!this.native.claimed().has(f.callsign)&&!this.units.has(f.callsign)&&!blocked.has(f.callsign)&&!blockedHex.has(f.hex));
   let admits=0;
   for(const f of candidates){
    if(!isCurrent()||this.revision!==this.source.revision||this.units.size>=cap||admits>=3)break;

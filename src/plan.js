@@ -133,4 +133,17 @@ function writeTerminal(dir, name, dep, arr, end, c) {
   fs.writeFileSync(base+'.pln',p.xml,'utf8');
   return {...p,path:base};
 }
-module.exports = { build, write, cruiseFeet, lla, waypoints, buildTerminal, writeTerminal };
+// Historical native arrival: simulated position derived from a scene ILS
+// runway, not the ADS-B position or a published aircraft flight plan.
+function writeHistoryNative(dir,f,c){
+ const valid=p=>Number.isFinite(p?.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p?.lon)&&Math.abs(p.lon)<=180;
+ const dep=f.fromA,arr=f.toA,end=f.end;
+ if(!valid(dep)||!valid(arr)||!end||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(f.callsign)||dep.icao===arr.icao)return null;
+ if(f.role==='dep')return write(dir,'history-dep-'+f.callsign,dep,arr,{dep:end.name});
+ if(f.role!=='arr'||!valid(c)||!arr.ilsRunways?.includes(end.name)||c.n!==18)return null;
+ const wps=[geo.dest(c,(end.hdg+180)%360,2),geo.dest(c,end.hdg,2)];
+ const p=build(dep,arr,{arr:end.name},{alt:Math.round(c.alt),wps});
+ fs.mkdirSync(dir,{recursive:true});const base=path.join(dir,'history-arr-'+f.callsign);
+ fs.writeFileSync(base+'.pln',p.xml,'utf8');return {...p,path:base,fraction:1.5};
+}
+module.exports = { build, write, cruiseFeet, lla, waypoints, buildTerminal, writeTerminal, writeHistoryNative };

@@ -297,6 +297,14 @@ class Sim extends EventEmitter {
     const req = newReq();
     return this.wait(req, this.handle.aICreateEnrouteATCAircraft(title, tail, flightNumber, planPath, fraction, false, req), 20000, 'Création en vol');
   }
+  createHistoryParkedNative(title, tail, icao) {
+    const h=this.handle;
+    if(!h||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(tail)||!/^[A-Z0-9]{4}$/.test(icao))
+      return Promise.reject(new Error('Création ATS historique invalide'));
+    const req=newReq();
+    return this.wait(req,h.aICreateParkedATCAircraft(title,tail,icao,req),8500,'Création ATS historique',true)
+      .catch(e=>{if(this.handle===h&&/pas de réponse/.test(e.message)){this.expiredCruise.add(req);setTimeout(()=>this.expiredCruise.delete(req),60000).unref?.();}throw e});
+  }
   createTerminalNative(title, tail, flightNumber, planPath, fraction) {
     const h=this.handle;
     if(!h || !/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(tail) || fraction!==1.5 || !planPath)

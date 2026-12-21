@@ -1,0 +1,188 @@
+'use strict';
+// MSFS entertainment simulation. Historical flight identities are observed;
+// scheduled movements, routes and positions are simulated. The native ATS
+// engine executes the flight plan; LAT controls admission, strip reservation,
+// priority and verification. It cannot force MSFS to accept a runway hint.
+const geo=require('./geo'),RW=require('./runways');
+const {parkingRadius}=require('./taxi');
+const {Diagnostics,positionState}=require('./traffic-diagnostics');
+const MIN=60000,valid=p=>Number.isFinite(p?.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p?.lon)&&Math.abs(p.lon)<=180;
+const m=(a,b)=>geo.nm(a,b)*1852, fresh=(p,now,max=8000)=>valid(p)&&Number.isFinite(p.at)&&now-p.at>=-1000&&now-p.at<=max;
+const apt=a=>valid(a)&&/^[A-Z0-9]{4}$/.test(a.icao||'')&&Number.isFinite(a.alt);
+const aligned=(end,p,offset=600)=>Math.abs(RW.project(end,p).cross)<=offset&&Number.isFinite(p.track??p.hdg)&&geo.angle(end.hdg,p.track??p.hdg)<25;
+const before=(end,p)=>-RW.project(end,p).along/1852;
+function verifiedEnd(airport,end,role,type,closed=[]){
+ if(!apt(airport)||!end||!parkingRadius(type))return null;
+ const matches=RW.ends(airport.runways).filter(r=>r.name===end.name&&r.pair===end.pair&&valid(end.threshold)&&m(r.threshold,end.threshold)<20);
+ const e=matches.length===1?matches[0]:null;
+ if(!e||RW.closedSet(closed,RW.ends(airport.runways)).has(e.name)||e.lengthM<(parkingRadius(type)>30?2600:1800)||e.widthM<30)return null;
+ if(role==='arr'&&!airport.ilsRunways?.includes(e.name))return null;
+ return e;
+}
+function candidates(events,reference,airport,airports,ends,closed){
+ const eligible=[];
+ for(const f of events||[]){
+  const delta=(f.eventAt-reference)/MIN,role=f.role;
+  if(role==='dep'?(delta<5||delta>14):role==='arr'?(delta<4||delta>9):true)continue;
+  if(role==='dep'&&f.from!==airport.icao||role==='arr'&&f.to!==airport.icao)continue;
+  const from=airports[f.from],to=airports[f.to],end=verifiedEnd(airport,ends[role],role,f.type,closed);
+  if(!end||!apt(from)||!apt(to)||from.icao===to.icao||geo.nm(from,to)<65)continue;
+  // Do not launch an arrival if that same aircraft has a later arrival
+  // with conflicting identity or a prior departure at the local airport
+  // inside the selected window; ambiguous records stay static.
+  if(events.some(q=>q!==f&&q.hex===f.hex&&q.eventAt===f.eventAt&&(q.role!==f.role||q.callsign!==f.callsign)))continue;
+  eligible.push({...f,fromA:from,toA:to,end,delta});
+ }
+ return eligible.sort((a,b)=>a.delta-b.delta||a.callsign.localeCompare(b.callsign));
+}
+function safeStrip(airport,end,own,traffic,now,{admit=false}={}){
+ if(!fresh(own,now,4000)||typeof own.onGround!=='boolean')return false;
+ // New movement is admitted only while the player is stopped on the ground,
+ // away from all runway strips; never introduce traffic into their approach.
+ if(admit&&(!own.onGround||!Number.isFinite(own.gs)||own.gs>3||geo.nm(own,airport)>5))return false;
+ const axes=RW.ends(airport.runways),near=(p,strict)=>{
+  const q=RW.project(end,p);
+  return RW.onRunway(end,p)||RW.crossingRunway(end,p)||
+   strict&&p.onGround&&q.along>=-100&&q.along<=end.lengthM+100&&Math.abs(q.cross)<end.widthM/2+110||
+   !p.onGround&&Math.abs(q.cross)<850&&(!Number.isFinite(p.track??p.hdg)||aligned(end,p,850))&&before(end,p)>0&&before(end,p)<22&&(!Number.isFinite(p.alt)||p.alt-airport.alt<9000);
+ };
+ if(near(own,admit)||admit&&axes.some(e=>RW.onRunway(e,own)||RW.crossingRunway(e,own)))return false;
+ return !traffic.some(p=>valid(p)&&typeof p.onGround==='boolean'&&near(p,admit));
+}
+const statusText={creating:'Création ATS',parking:'Poste ATS confirmé',requested:'Plan de vol transmis · attente mouvement',taxi:'Roulage départ confirmé',roll:'Course au décollage confirmée',airborne:'Décollage confirmé',approach:'Approche ATS confirmée',final:'Finale confirmée',touch:'Toucher confirmé',vacated:'Dégagement / roulage arrivée confirmé',parked:'Arrivée au parking confirmée'};
+class HistoryNativeTraffic {
+ constructor({sim,model,plan,clock=Date.now,log=()=>{}}){Object.assign(this,{sim,model,plan,clock,log});this.unit=null;this.d=new Diagnostics();this.used=new Map();this.epoch=0;this.status='off';}
+ count(){return this.unit?1:0}
+ claimed(){return new Set(this.unit?[this.unit.f.callsign]:[])}
+ reservation(){const u=this.unit;return u&&!u.released?{airport:u.f.airport,pair:u.f.end.pair,runway:u.f.end.name,callsign:u.f.callsign,role:u.f.role}:null}
+ reset(){this.epoch++;this.unit=null;this.d.clear();this.used.clear();this.status='off';}
+ remember(f,now){this.used.set(f.hex+'|'+f.callsign+'|'+f.role+'|'+f.eventAt,now);while(this.used.size>512)this.used.delete(this.used.keys().next().value)}
+ async remove(reason,now=this.clock()){
+  const u=this.unit;if(!u)return;
+  u.bad=true;if(u.id!=null){try{await this.sim.remove(u.id)}catch{return}}
+  if(this.unit===u){this.unit=null;this.remember(u.f,now);}
+  this.d.record({id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',status:'removed',reason,at:now});
+ }
+ async clear(){this.epoch++;if(this.unit)await this.remove('Contexte ATS historique terminé');}
+ current(now=this.clock()){
+  const u=this.unit,p=u&&this.sim.objects().get(u.id);
+  if(!u||u.bad||!fresh(p,now)||typeof p.onGround!=='boolean'||!Number.isFinite(p.gs)||!Number.isFinite(p.alt))return null;
+  return p;
+ }
+ aircraft(now=this.clock()){
+  const u=this.unit,p=this.current(now);
+  if(!p||!u.confirmed)return [];
+  return [{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,from:u.f.from,to:u.f.to,
+   airport:u.f.airport,source:'adsb-history',historical:true,nativeHistory:true,nativeRunway:u.f.end.name,nativeStrip:u.f.end.pair,
+   nativeStage:u.stage==='touch'?'rollout':u.stage==='vacated'||u.stage==='parked'?'vacated':u.stage,referenceDate:u.f.date,referenceAt:u.f.eventAt,isLat:false,seenAt:p.at}];
+ }
+ rows(now=this.clock()){return this.aircraft(now).map(a=>({id:'history-native-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,source:a.source,historical:true,kind:'ai',status:'Historique '+a.referenceDate+' · '+(statusText[this.unit.stage]||this.unit.stage)+' · piste prévue '+a.nativeRunway}));}
+ diagnostics(user,now=this.clock()){
+  const u=this.unit,p=this.current(now);
+  return this.d.view(u?[{id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',
+    ...positionState(u.confirmed?p:null,user,now,u.created,u.lastSeen),reason:u.bad?'Retrait ATS à confirmer':(statusText[u.stage]||u.stage)+' · historique simulé · '+u.f.end.name}]:[],now);
+ }
+ async tick({enabled,airport,user,reference,events,airports,ends,closed=[],stands=[],traffic=[],blocked=new Set(),blockedHex=new Set(),cap=0,releaseParked=async()=>true,isCurrent=()=>true,currentUser=()=>user,now=this.clock(),canAdmit=true,canAdmitNow=()=>canAdmit}){
+  const u=this.unit;
+  if(!enabled||!apt(airport)||!fresh(user,now,4000)||!isCurrent()||cap<=0){if(u)await this.clear();this.status=enabled?'context':'off';return;}
+  if(u){
+   this.status='active';
+   const f=u.f,e=f.end,p=this.current(now),state=this.sim.terminalNativeState?.(u.id),s=state&&now-state.at>=-1000&&now-state.at<=7000?state:null;
+   const targets=traffic.filter(p=>p.objectId!==u.id&&p.callsign!==f.callsign);
+   const own=currentUser();const nearby=p&&valid(own)&&m(own,p)<120&&p.onGround&&own.onGround;
+   if(u.bad||f.airport!==airport.icao||blocked.has(f.callsign)||blockedHex.has(f.hex)||!verifiedEnd(airport,ends[f.role],f.role,f.type,closed)||
+     ends[f.role]?.name!==e.name||nearby||now-u.created>25*MIN||!u.released&&!safeStrip(airport,e,currentUser(),targets,now)){
+    await this.remove('Priorité trafic réel, changement de piste ou conflit ATS historique',now);return;
+   }
+   if(!p){if(now-(u.lastSeen||u.created)>18000)await this.remove('Position ATS non confirmée',now);return;}
+   if(p.at<= (u.lastSeen??-Infinity))return;
+   const previous=u.lastPosition;u.lastSeen=p.at;u.lastPosition=p;
+   if(s?.runway&&s.runway!==e.name&&!u.released){await this.remove('MSFS a assigné une autre piste',now);return;}
+   if(f.role==='dep'){
+    if(u.stage==='creating'){
+     if(!p.onGround||p.gs>2||!stands.some(q=>q.radius>=parkingRadius(f.type)&&m(q,p)<25)||m(user,p)<150||
+       targets.some(t=>t.onGround&&valid(t)&&m(t,p)<110)){await this.remove('Poste natif non confirmé libre et compatible');return;}
+     u.stage='parking';u.confirmed=true;
+    }
+    if(u.stage==='parking'){
+     if(!canAdmit||!canAdmitNow()||!safeStrip(airport,e,currentUser(),targets,now,{admit:true}))return;
+     try{await this.sim.setPlan(u.id,u.plan.path);if(this.unit!==u||!isCurrent())throw Error('Contexte changé');u.stage='requested';u.planAt=this.clock();}
+     catch{await this.remove('Plan ATS départ refusé');}
+     return;
+    }
+    if(!u.planAt)return;
+    if(!p.onGround){
+     if(u.stage==='roll'&&(previous?.onGround||u.liftAt&&p.at-u.liftAt<=8000)&&aligned(e,p,400)&&s?.runway===e.name){
+      u.liftAt ||= p.at; if(p.alt-airport.alt>=20){u.stage='airborne';this.log('Historique '+f.callsign+' : décollage '+e.name+' confirmé');}else return;
+     }else if(u.stage!=='airborne'){await this.remove('Décollage historique non corroboré');return;}
+     if(u.stage==='airborne'&&p.alt-airport.alt>=500&&RW.project(e,p).along>e.lengthM+900)u.released=true;
+     if(geo.nm(p,airport)>8)await this.remove('Départ confirmé, avion sorti de la zone locale');
+     return;
+    }
+    if(u.stage==='airborne'){await this.remove('Retour au sol inattendu');return;}
+    if(RW.onRunway(e,p)){
+     if(s?.runway!==e.name||!['takeoff 1','takeoff 2','taxi out'].includes(s.value)||!aligned(e,p,80)){await this.remove('Entrée en piste native non concordante');return;}
+     if(u.stage!=='roll'&&p.gs>=30&&['takeoff 1','takeoff 2'].includes(s.value)){u.stage='roll';this.log('Historique '+f.callsign+' : course '+e.name+' confirmée');}
+    }else if(p.gs>2&&s&&['push back 1','push back 2','pre taxi out','taxi out'].includes(s.value)){u.stage='taxi';}
+    if(u.stage==='requested'&&now-u.planAt>120000)await this.remove('MSFS n’a pas confirmé le départ');
+   }else{
+    if(!u.confirmed){
+     if(p.onGround||geo.nm(p,u.initial)>3.5||Math.abs(p.alt-u.initial.alt)>2200||!aligned(e,p,1100)){
+      await this.remove('Position initiale approche non confirmée');return;
+     }
+     u.confirmed=true;u.stage='approach';
+    }
+    if(!p.onGround){
+     if(u.touched||s?.value==='go around'){await this.remove('Arrivée interrompue / remise de gaz');return;}
+     const n=before(e,p);
+     if(n< -0.5||n>25||!aligned(e,p,1100)){await this.remove('Approche historique hors axe');return;}
+     if(n<=13&&n>=2&&aligned(e,p)&&s?.runway===e.name&&['pattern','landing'].includes(s.value)&&Math.abs(p.alt-airport.alt-n*320)<950&&(!u.lastFinal||n<=u.lastFinal.n+.12)){
+      u.samples=(u.lastFinal&&p.at-u.lastFinal.at<=8000?u.samples:0)+1;u.lastFinal={n,at:p.at};
+     }
+     if(n<=7&&u.stage!=='final'){
+      if((u.samples||0)<2||!u.lastFinal||p.at-u.lastFinal.at>2500){await this.remove('Finale historique non confirmée avant 7 NM');return;}
+      u.stage='final';this.log('Historique '+f.callsign+' : finale '+e.name+' confirmée');
+     }
+    }else if(!u.touched){
+     const q=RW.project(e,p);
+     if(u.stage!=='final'||!previous||previous.onGround||p.at-previous.at>8000||q.along<0||q.along>e.lengthM||Math.abs(q.cross)>e.widthM/2+8||
+        s?.runway!==e.name||!['landing','rollout'].includes(s.value)||p.gs<35){await this.remove('Toucher historique non corroboré');return;}
+     u.stage='touch';u.touched=true;this.log('Historique '+f.callsign+' : toucher '+e.name+' confirmé');
+    }else if(!u.released){
+     if(s?.value==='taxi in'&&p.gs<=35&&!RW.onRunway(e,p)&&Math.abs(RW.project(e,p).cross)>e.widthM/2+45){
+      if(u.vacateAt&&p.at-u.vacateAt<=8000){u.stage='vacated';u.released=true;this.log('Historique '+f.callsign+' : piste dégagée confirmée');}
+      u.vacateAt=p.at;
+     }else u.vacateAt=null;
+    }else if(p.gs<=2&&stands.some(q=>q.radius>=parkingRadius(f.type)&&m(q,p)<25)){
+     if(!u.parkAt){u.parkAt=now;u.stage='parked';this.log('Historique '+f.callsign+' : arrivée au poste confirmée');}
+     if(now-u.parkAt>3*MIN)await this.remove('Arrivée au poste terminée');
+    }
+   }
+   return;
+  }
+  if(!canAdmit||!canAdmitNow()){this.status='player';return;}
+  if(!this.plan||!stands.length){this.status='scene';return;}
+  const list=candidates(events,reference,airport,airports,ends,closed);
+  this.status=list.length?'waiting':'reference';
+  for(const f of list){
+   if(blocked.has(f.callsign)||blockedHex.has(f.hex)||this.used.has(f.hex+'|'+f.callsign+'|'+f.role+'|'+f.eventAt)||!safeStrip(airport,f.end,currentUser(),traffic,now,{admit:true}))continue;
+   const model=this.model(f);if(!model||model.type!==f.type||!model.livery)continue;
+   if(f.role==='dep'&&typeof this.sim.createHistoryParkedNative!=='function'||f.role==='arr'&&typeof this.sim.createTerminalNative!=='function')continue;
+   const initial=f.role==='arr'?{...geo.dest(f.end.threshold,(f.end.hdg+180)%360,18),n:18,alt:airport.alt+5760,track:f.end.hdg}:null;
+   if(initial&&traffic.some(p=>valid(p)&&geo.nm(p,initial)<6))continue;
+   let plan;try{plan=this.plan(f,initial)}catch{this.remember(f,now);this.d.record({id:f.callsign,callsign:f.callsign,airport:f.airport,source:'adsb-history',status:'refused',reason:'Plan ATS historique indisponible',at:now});continue;}
+   if(!plan?.path||f.role==='arr'&&plan.fraction!==1.5)continue;
+   if(!await releaseParked(f)||!isCurrent()||!canAdmitNow())continue;
+   const epoch=this.epoch,stage='creating',created=this.clock();
+   const v={f,initial,plan,stage,created,confirmed:false,released:false,id:null};this.unit=v;this.status='active';
+   this.remember(f,created);
+   try{
+    v.id=f.role==='dep'?await this.sim.createHistoryParkedNative(model.title,f.callsign,airport.icao):await this.sim.createTerminalNative(model.title,f.callsign,Number(f.callsign.match(/[0-9]+/)?.[0])||0,plan.path,plan.fraction);
+    if(this.unit!==v){try{await this.sim.remove(v.id)}catch{}return;}
+    if(epoch!==this.epoch||!isCurrent()||!safeStrip(airport,f.end,currentUser(),traffic,this.clock())){await this.remove('Contexte ATS modifié après création');return;}
+   }catch{await this.remove('Création ATS historique refusée');}
+   return;
+  }
+ }
+}
+module.exports={HistoryNativeTraffic,candidates,verifiedEnd,safeStrip};
