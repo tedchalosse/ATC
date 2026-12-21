@@ -136,7 +136,7 @@ const DIAG_SOURCES={
 let trafficDiagKey='';
 function historyLabel(h){
   const labels={'key-required':'clé gratuite à configurer','key-refused':'clé refusée ou accès indisponible','rate-limited':'quota atteint',cooldown:'nouvelle lecture en attente',unavailable:'source indisponible',off:'en attente de l’aéroport',ok:'source reçue'};
-  return (labels[h.status]||'en attente')+(h.date?' · référence '+h.date:'')+' · '+h.eligible+' vol(s) éligible(s), '+h.confirmed+' poste(s) simulé(s)';
+  return (labels[h.status]||'en attente')+(h.date?' · référence '+h.date:'')+' · '+h.eligible+' vol(s) éligible(s), '+h.confirmed+' poste(s) simulé(s)'+(h.stats?' · '+h.stats.departures+' départs / '+h.stats.arrivals+' arrivées reçus · '+h.stats.near+' proches de l’heure, '+(h.stats.extended+h.stats.day)+' en renfort · '+h.stats.stands+' postes scène / plafond '+h.stats.cap:'');
 }
 function renderTrafficDiagnostic() {
   const d=S?.traffic?.diagnostics, dialog=$('trafficDiag');

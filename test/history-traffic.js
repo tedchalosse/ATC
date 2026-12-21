@@ -15,6 +15,16 @@ async function run(){
  assert.equal(localHistoryRows([...rows,rows[0],{...rows[0],icao:'bad'},{...rows[0],icao:'abcdef',callsign:'ZZZ710',dbFlags:1},{...rows[0],icao:'abcdef',callsign:'ZZZ711',from:{airport:'LFPG',time:now/1000,seen:'ground'}}],'LFPG',date,now).length,16);
  const arr={...rows[0],icao:'aaaaaa',callsign:'BAW78',from:null,to:{airport:'LFPG',seen:'ground',time:(base-25*60000)/1000}};
  assert.equal(localHistoryRows([arr],'LFPG',date,now)[0].role,'arr');
+ // Lille had one close historical observation and many other observed
+ // movements that day. Rank the close flight first, use the actual UTC
+ // event time for the rest and never create invented identities.
+ const dayRows=Array.from({length:12},(_,i)=>({...rows[i],from:{airport:'LFPG',seen:'low',time:(base-(8+i*.25)*60*60000)/1000}}));
+ const dayCandidates=localHistoryRows([rows[15],...dayRows],'LFPG',date,now);
+ assert.equal(dayCandidates.length,13);assert.equal(dayCandidates[0].callsign,rows[15].callsign);
+ assert.equal(dayCandidates[0].tier,0);assert(dayCandidates.slice(1).every(x=>x.tier===2&&x.date===date));
+ const alias={...dayRows[0],callsign:'AFR999',from:{airport:'LFPG',seen:'ground',time:(base+20*60000)/1000}};
+ assert.equal(localHistoryRows([dayRows[0],alias],'LFPG',date,now)[0].callsign,'AFR999');
+ assert.equal(localHistoryRows([dayRows[0],alias],'LFPG',date,now,new Set([dayRows[0].icao+'|'+dayRows[0].callsign]))[0].callsign,dayRows[0].callsign,'existing observable identity stays stable');
  assert.equal(standPool(geometry(),airport).length,22);
  let clock=now, key='',calls=[];
  const source=new FlyItalySource({now:()=>clock,key:()=>key,fetcher:async(url,opt)=>{
@@ -49,7 +59,21 @@ async function run(){
  const near={...user,...own.stand};await tick({user:near,currentUser:()=>near});
  assert.ok(!h.claimed().has(own.f.callsign),'nearby user stand remains clear');
  assert.equal(observedTraffic(true,[{source:'adsb-history',historical:false},...h.rows()]).length,h.rows().length);
+ // A densely packed but geometrically valid apron is not artificially
+ // made empty by an arbitrary 100 m gap. No overlapping gate radii.
  await tick({enabled:false});assert.equal(h.count(),0);assert.equal(objects.size,0);
+ const compactStands=Array.from({length:14},(_,i)=>({...geo.dest(geo.dest(airport,0,.65),90,i*.034),name:'B'+(i+1),radius:21,hdg:90,linked:true,commercial:true,airlines:['AFR']}));
+ let arrState='cooldown';
+ const sparse=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:[rows[15],...dayRows]}),arrivals:async()=>arrState==='ok'?{status:'ok',flights:[arr]}:{status:arrState,flights:[]}},model:f=>({title:'Exact AFR A320',type:f.type,livery:true}),clock:()=>clock});
+ const sparseTick=async(extra={})=>{user.at=clock;for(const o of objects.values())o.at=clock;return sparse.tick({enabled:true,airport,user,geometry:()=>({stands:compactStands}),maxAi:12,density:100,now:clock,...extra});};
+ await sparseTick();assert.equal(sparse.next,clock+5000);assert.equal(sparse.stats.near,1);assert.equal(sparse.stats.day,12);
+ arrState='ok';for(let i=0;i<5;i++){clock+=5000;await sparseTick();}
+ assert.equal(sparse.count(),12,'sparse time window still fills compact valid parking positions');
+ assert.ok(sparse.rows().some(x=>x.status.includes('horaire décalé')));
+ const kept=[...sparse.units.values()].find(x=>x.f.callsign===arr.callsign);
+ assert(kept);clock=sparse.next;arrState='cooldown';await sparseTick();assert.equal(sparse.units.get(arr.callsign),kept,'arrival retained across source cooldown');
+ await sparseTick({enabled:false});assert.equal(objects.size,0);
+
  const noKey=new HistoryTraffic({sim,source:{history:async()=>({status:'key-required',flights:[]})},model:()=>{throw Error('must not invent')},clock:()=>clock});
  await noKey.tick({enabled:true,airport,user,geometry,maxAi:20,now:clock});assert.equal(noKey.count(),0);assert.equal(noKey.status,'key-required');
  console.log('Historique FlyItalyADSB : source, identités, scènes, priorité live, positions confirmées et suppression vérifiés.');
