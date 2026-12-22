@@ -170,12 +170,13 @@ class Sim extends EventEmitter {
         const v = USER_VARS.map(() => f64(b));
         const [lat, lon, alt, ialt, agl, gs, ias, vs, hdg, ground, eng, pbrake, wdir, wspd, temp, slp, vis, zulu, day, month, year, magHdg, baro] = v;
         const simTime = Date.UTC(year, month - 1, day) + Math.round(zulu * 1000);
+        const simTimeValid=Number.isInteger(year)&&year>=2000&&year<=2200&&Number.isInteger(month)&&month>=1&&month<=12&&Number.isInteger(day)&&day>=1&&day<=31&&Number.isFinite(zulu)&&zulu>=0&&zulu<86400&&Number.isFinite(simTime)&&new Date(simTime).getUTCDate()===day;
         const at = Date.now();
         const track = groundTrack(this.user, {lat, lon, gs, at, onGround: ground > 0.5});
         const rawPressure=pressureAlt(baro);
         const validPressure=rawPressure!==null&&Number.isFinite(alt)&&Math.abs(rawPressure-alt)<=2500?rawPressure:null;
         this.user = { at, localClock:this.localClock, track, lat, lon, alt, ialt, pressureAlt:validPressure, agl, gs, ias, vs, hdg, magHdg, onGround: ground > 0.5, engines: eng > 0.5, parkingBrake: pbrake > 0.5,
-          wind: { dir: wdir, kt: wspd }, wx: { temp: Math.round(temp), qnh: Math.round(slp), visKm: Math.round(vis / 100) / 10 }, simTime: Number.isFinite(simTime) ? simTime : Date.now() };
+          wind: { dir: wdir, kt: wspd }, wx: { temp: Math.round(temp), qnh: Math.round(slp), visKm: Math.round(vis / 100) / 10 }, simTimeValid, simTime: simTimeValid ? simTime : Date.now() };
         this.emit('user', this.user);
         return;
       }

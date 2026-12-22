@@ -84,6 +84,7 @@ class Controller extends EventEmitter {
     this.expect = null; this.lastToUser = null; this.timers = []; this.flags = {};
     this.arrivalSpacing = null;
     this.spacingVector = null;
+    this.cdgArrival = null; this.cdgFinalClearance=null;
     this.departureTrafficWatch = { runway: null, blocked: new Map(), lost: new Set() };
     this.stepIdx = 0; this.aiState = new Map(); this.lastAi = 0; this.lastUserTx = 0; this.queue = [];
     this.holds = new Map(); this.log = []; this.taxiRoute = null; this.mapInstruction = null;
@@ -1392,9 +1393,14 @@ class Controller extends EventEmitter {
     return !!planned && rwy===planned;
   }
 
+  cdgFloor(user=this.lastUser,end=this.arrRwy) {
+    if(this.clearedFt===4000&&this.cdgFinalClearance&&this.cdgFinalClearance===cdgInitial.routeKey(this.plan,end))return null;
+    return cdgInitial.floor(this.plan,end,user,this.cdgArrival,this.now());
+  }
+
   descentHold() {
     if(Number.isFinite(this.lastUser?.at)&&(this.lastUser.at>this.now()+1000||this.now()-this.lastUser.at>6000))return {code:'telemetry'};
-    if(this.station==='approach'&&!this.flags.missed&&!this.flags.missedRejoin){const reason=cdgInitial.hold(this.plan,this.arrRwy,this.lastUser,this.clearedFt);if(reason)return reason;}
+    if(this.station==='approach'&&!this.flags.missed&&!this.flags.missedRejoin){const reason=cdgInitial.hold(this.plan,this.arrRwy,this.lastUser,this.clearedFt,this.cdgArrival,this.now());if(reason)return reason;}
     if(this.station==='approach'&&this.flags.ilsTooHigh&&this.arrRwy&&this.lastUser&&!this.flags.missed&&!this.flags.missedRejoin) {
       const rwy=this.arrRwy.name, profile=approach.ilsProfile(this.plan?.dest.icao,rwy,this.arr,this.matchesArrivalProcedure(rwy)?this.plan?.dest.approach:undefined);
       const offer=approach.extensionOffer(this.plan?.dest.icao,rwy,profile,approach.finalGeometry(this.arrRwy,this.lastUser),this.lastUser);
@@ -1407,6 +1413,9 @@ class Controller extends EventEmitter {
 
   descentHoldText(reason, fr) {
     if(reason.code==='extension')return [fr?'approche rallongée nécessaire, envisagez un retour sur l’axe à partir de':'extended approach required, plan to rejoin final no closer than',{text:reason.ident,say:P.digits(reason.ident,fr?'fr':'en')},fr?'nautiques du seuil, dernière clairance inchangée, annoncez vos intentions':'miles from threshold, last clearance unchanged, advise intentions'];
+    if(reason.code==='via-extension')return [fr?'VIA non confirmée ou descente à préparer, prévoyez si nécessaire un retour sur l’axe à partir de':'arrival VIA unconfirmed or descent to prepare, if needed plan to rejoin final no closer than',{text:reason.ident,say:P.digits(reason.ident,fr?'fr':'en')},fr?'nautiques du seuil, dernière clairance inchangée, annoncez votre VIA ou vos intentions':'miles from threshold, last clearance unchanged, advise your VIA or intentions'];
+    if(reason.code==='via-unconfirmed')return [fr?'VIA de l’arrivée non confirmée, dernière clairance inchangée, annoncez votre VIA ou attendez le guidage':'arrival VIA unconfirmed, last clearance unchanged, advise your VIA or expect vectors'];
+    if(reason.code==='night-plan')return [fr?'si vous suivez la LORNI trois Yankee prévue, maintenez le niveau sept zéro jusqu’à':'if following the planned LORNI three Yankee, maintain flight level seven zero until',reason.ident,',',fr?'confirmez votre VIA':'confirm your VIA'];
     if (reason.code === 'star') return [fr ? 'jusqu’au point' : 'until', reason.ident, ',',
       fr ? 'la contrainte de l’arrivée reste en vigueur' : 'arrival restriction remains in force'];
     const messages = {
@@ -1424,8 +1433,9 @@ class Controller extends EventEmitter {
     const changed = this.flags.descentHoldReason?.code !== reason.code ||
       this.flags.descentHoldReason?.ident !== reason.ident;
     this.flags.descentHoldReason = reason;
+    if(this.cdgArrival&&['via-extension','extension'].includes(reason.code)&&Number.isFinite(+reason.ident))this.cdgArrival.extensionMin=+reason.ident;
     if (changed) this.emit('descentDiagnostic', { airport:this.plan.dest.icao, runway:this.arrRwy?.name || '?',
-      ft:null, action:'hold', source:'maintien : ' + reason.code + (reason.ident ? ' ' + reason.ident : ''), distance });
+      ft:null, action:'hold', source:'maintien : ' + reason.code + (reason.ident ? ' ' + reason.ident : '') + (this.cdgArrival? ' · VIA prévue '+cdgInitial.intent(this.plan)+' · heure IAF '+(this.cdgArrival.nightAtIaf===true?'nuit':this.cdgArrival.nightAtIaf===false?'hors créneau':'non confirmée')+' · segment '+(this.cdgArrival.p?.leg??'hors corridor')+' · progression après PG562 '+(this.cdgArrival.afterSeen?'corroborée':'non corroborée') : ''), distance });
   }
 
   descentTarget() {
@@ -1434,13 +1444,14 @@ class Controller extends EventEmitter {
     const plannedRunway = runway(this.plan.dest.runway);
     const matches = this.matchesArrivalProcedure();
     if(this.station==='approach'&&this.phaseIs('descent','approach')&&matches&&(!this.flags.missed&&!this.flags.missedRejoin)) {
-      const bridge=cdgInitial.target(this.plan,this.arrRwy,this.lastUser,this.clearedFt);
+      const bridge=cdgInitial.target(this.plan,this.arrRwy,this.lastUser,this.clearedFt,this.cdgArrival,this.now());
       const lilleBridge=lilleInitial.target(this.plan,this.arrRwy,this.lastUser,this.clearedFt);
       if(lilleBridge&&(descent.minimumAhead(this.descentProfile,this.lastUser)||0)<=lilleBridge.fl*100)return lilleBridge;
       if(bridge&&(descent.minimumAhead(this.descentProfile,this.lastUser)||0)<=bridge.fl*100)return bridge;
     }
     const target = descent.nextClearance(this.descentProfile, this.lastUser, this.clearedFt, matches, this.arr?.alt || 0);
-    if (target) return target;
+    const cdgFloor=this.station==='approach'&&!this.flags.missed&&!this.flags.missedRejoin?this.cdgFloor():null;
+    if (target&&(!cdgFloor||target.fl*100>=cdgFloor)) return target;
     if (this.descentProfile.haneda && matches) return null;
     const profile = this.arrRwy && approach.ilsProfile(this.plan?.dest.icao, this.arrRwy.name, this.arr, matches?this.plan?.dest.approach:undefined);
     const enroute = this.station === 'center' && this.phaseIs('cruise', 'climb', 'descent');
@@ -1507,6 +1518,7 @@ class Controller extends EventEmitter {
     const asAltitude = target.unit === 'alt' || /^K/.test(this.plan.dest.icao) && ft < 18000;
     this.clearedLevel = asAltitude ? null : target.fl;
     this.clearedFt = ft;
+    if(target.cdgBridge&&ft===4000)this.cdgFinalClearance=cdgInitial.routeKey(this.plan,this.arrRwy);
     this.flags.descentAt = this.now();
     if (target.fallback) this.flags.estimatedDescent = true;
     const previousHold = this.flags.descentHoldReason;
@@ -1642,10 +1654,13 @@ class Controller extends EventEmitter {
   }
 
   continueDescent(user) {
-    if (this.expect || this.flags.needCheckin || this.flags.ilsReady || this.flags.ilsPending || this.flags.goAroundAt ||
-        this.now() - (this.flags.descentAt ?? -Infinity) < 45000) return false;
+    if (this.expect || this.flags.needCheckin || this.flags.ilsReady || this.flags.ilsPending || this.flags.goAroundAt) return false;
     const target = this.descentTarget();
     if (!target) return false;
+    // PG562 -> IG26L is short. Once the previous FL070 clearance is
+    // collationed and the confirmed after-segment has room, don't miss the
+    // available descent window simply because the usual 45 s timer remains.
+    if(this.now()-(this.flags.descentAt??-Infinity)<45000&&!(target.cdgBridge&&this.clearedFt===7000&&target.fl===40&&Math.abs(user.ialt-7000)<650))return false;
     if (this.phase === 'approach' && !target.published && !target.fallback) return false;
     if (target.fallback && user.ialt > (this.clearedFt ?? user.ialt) + 600) return false;
     const needed = Math.max(0, user.ialt - target.fl * 100) / 300 + 8;
@@ -1697,7 +1712,7 @@ class Controller extends EventEmitter {
   spacingVectorContext() {
     const user=this.lastUser, runway=this.arrRwy;
     const profile=approach.ilsProfile(this.plan?.dest.icao, runway?.name, this.arr, this.plan?.dest.approach);
-    const starMin=Math.max(this.descentProfile && user ? descent.minimumAhead(this.descentProfile,user)||0 : 0, cdgInitial.floor(this.plan,runway,user)||0)||null;
+    const starMin=Math.max(this.descentProfile && user ? descent.minimumAhead(this.descentProfile,user)||0 : 0, this.cdgFloor(user,runway)||0)||null;
     return {user,runway,profile,starMin,airport:this.arr,contacts:this.aircraft,now:this.now(),clearedFt:this.clearedFt};
   }
 
@@ -2017,7 +2032,7 @@ class Controller extends EventEmitter {
   // user : état de votre avion ; aircraft : avions IA [{ callsign, lat, lon, alt, gs, onGround }]
   tick(user, aircraft) {
     this.lastUser = user; this.aircraft = aircraft || [];
-    if (!this.plan || !user) return;
+    if (!this.plan || !user) { this.cdgArrival=null; return; }
     const fr = this.lang() === 'fr';
     const busy = this.now() - this.lastUserTx < this.delay + 1500;
     // calage au démarrage : en vol ou loin de l'aéroport de départ
@@ -2027,6 +2042,7 @@ class Controller extends EventEmitter {
       else if (dDep > 5 && this.arr && geo.nm(user, this.arr) < 5) { this.phase = 'parking'; this.station = 'ground'; this.stationAptKey = 'arr'; }
     }
     this.runways();
+    this.cdgArrival=!this.flags.missed&&!this.flags.missedRejoin?cdgInitial.observe(this.cdgArrival,this.plan,this.arrRwy,user,this.now()):null;
     if (this.detectGoAround(user)) return;
     if (this.phaseIs('holding') && this.flags.waitTakeoff) this.departureTraffic(this.depRwy);
     if (busy) return;
@@ -2122,9 +2138,10 @@ class Controller extends EventEmitter {
         if (ils && !this.flags.ilsReady) {
           const geometry = approach.finalGeometry(e, user);
           const altitude = approach.interceptAltitude(profile, geometry, user);
-          const starMinimum = !this.flags.missedRejoin ? (Math.max(this.plan.dest.runway === e.name && this.descentProfile ? descent.minimumAhead(this.descentProfile, user)||0 : 0, cdgInitial.floor(this.plan,e,user)||0)||null) : null;
+          const starMinimum = !this.flags.missedRejoin ? (Math.max(this.plan.dest.runway === e.name && this.descentProfile ? descent.minimumAhead(this.descentProfile, user)||0 : 0, this.cdgFloor(user,e)||0)||null) : null;
           const beforeIf = profile && geometry.ahead >= approach.referenceNm(profile) &&
             geometry.ahead <= 25 && geometry.cross < 5 && geometry.heading != null && geometry.heading <= 95;
+          const viaHold=cdgInitial.hold(this.plan,e,user,this.clearedFt,this.cdgArrival,this.now());
           const readyAltitude = !profile || (Number.isFinite(user.ialt) && user.ialt <= profile.ft + 200);
           const starBlocks = starMinimum != null && profile && starMinimum > profile.ft;
           const vector = profile?.ifNm != null && (!readyAltitude || starBlocks) ? null :
@@ -2132,6 +2149,7 @@ class Controller extends EventEmitter {
           if (altitude && (!starMinimum || altitude >= starMinimum) && user.ialt > altitude + 200 && (this.clearedFt || Infinity) > altitude) {
             const lang = this.lang();
             this.clearedFt = altitude;
+            if(altitude===4000&&cdgInitial.compatible(this.plan,e))this.cdgFinalClearance=cdgInitial.routeKey(this.plan,e);
             this.clearedLevel = null;
             if(profile?.source==='SIA-LFQQ-12/26'){
               this.flags.descentAssignment={ft:altitude,mode:'immediate',at:this.now(),startAltitude:user.ialt,started:false};
@@ -2174,6 +2192,10 @@ class Controller extends EventEmitter {
                 if (this.phase !== 'approach') return;
                 this.flags.ilsReady = true; this.flags.ilsPending = false; delete this.flags.missedRejoin; delete this.flags.missedTraffic;
               });
+          } else if (viaHold?.code==='via-extension'&&this.flags.spokenStarHold!==viaHold.code+':'+viaHold.ident&&!this.flags.missedRejoin) {
+            this.flags.spokenStarHold=viaHold.code+':'+viaHold.ident;
+            this.noteDescentHold(viaHold,dThr);
+            this.say('approach','arr',[fr?'dernière autorisation de descente inchangée':'last descent clearance unchanged',',',...this.descentHoldText(viaHold,fr)],null,null,{purpose:'approach-extension'});
           } else if (profile && !readyAltitude && !starBlocks && !this.flags.ilsTooHigh && !Number.isFinite(altitude) &&
                      (beforeIf || (this.plan.dest.icao==='LFPG' && ['27R','26L'].includes(e.name) &&
                        geometry.ahead>=8 && geometry.ahead<approach.referenceNm(profile) &&
@@ -2181,6 +2203,7 @@ class Controller extends EventEmitter {
                        ['MSFS-navdata','SIA-LFQQ-12/26'].includes(profile.source)&&geometry.ahead>=3&&geometry.ahead<=25&&geometry.cross<=1.25&&geometry.heading!=null&&geometry.heading<=40)) {
             this.flags.ilsTooHigh = true;
             const proposal=approach.extensionOffer(this.plan.dest.icao,e.name,profile,geometry,user);
+            if(proposal&&this.cdgArrival)this.cdgArrival.extensionMin=proposal.minRejoin;
             const lang=this.lang();
             const miles=proposal && {text:String(proposal.minRejoin),say:P.digits(String(proposal.minRejoin),lang)};
             this.say('approach', 'arr', [fr ? 'approche ILS non autorisée, trop haut pour l’interception' :
@@ -2193,8 +2216,9 @@ class Controller extends EventEmitter {
               null,null,{purpose:proposal?'approach-extension':'approach-too-high'});
           } else if (starBlocks && !readyAltitude) {
             const hold=this.descentHold();
-            if (hold.code==='star' && this.flags.spokenStarHold!==hold.ident) {
-              this.flags.spokenStarHold=hold.ident;
+            const key=hold.code+':'+(hold.ident||'');
+            if (['star','night-plan','via-unconfirmed','via-extension'].includes(hold.code) && this.flags.spokenStarHold!==key) {
+              this.flags.spokenStarHold=key;
               this.noteDescentHold(hold,dThr);
               this.say('approach','arr',[fr?'dernière autorisation de descente inchangée':'last descent clearance unchanged',
                 ',',...this.descentHoldText(hold,fr)]);

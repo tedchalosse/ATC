@@ -60,6 +60,8 @@ function parse(j) {
   })).filter((f) => f.ident && f.lat != null && f.lon != null);
   const starFix = fixes.find(f => f.sidstar && /^(DES|ARR)$/.test(f.stage) && procedure(f.via));
   const star = [g.star, g.star_ident, j.destination.star, j.destination.star_ident, starFix?.via].map(procedure).find(Boolean) || '';
+  const viaNames=[j.destination.plan_approach_transition,j.destination.approach_transition,j.destination.plan_via,g.approach_transition].map(v=>str(v).toUpperCase().replace(/[\s_-]/g,'')).filter(v=>/^(?:LORNI|LOR)(?:1W|3Y)$/.test(v)).map(v=>'LORNI'+v.slice(-2));
+  const via=viaNames.length&&new Set(viaNames).size===1?viaNames[0]:'';
   const airline = str(g.icao_airline);
   const fltnum = str(g.flight_number);
   const callsign = (str(j.atc && j.atc.callsign) || (airline + fltnum)).toUpperCase();
@@ -70,7 +72,7 @@ function parse(j) {
   return {
     callsign, airline, flightNumber: fltnum, generatedAt: (num(j.params?.time_generated) || 0) * 1000 || null,
     origin: { icao: str(j.origin.icao_code), runway: runway(j.origin.plan_rwy), name: str(j.origin.name), lat: num(j.origin.pos_lat), lon: num(j.origin.pos_long) },
-    dest: { icao: str(j.destination.icao_code), runway: runway(j.destination.plan_rwy),
+    dest: { icao: str(j.destination.icao_code), runway: runway(j.destination.plan_rwy), ...(via?{via}:new Set(viaNames).size>1?{viaConflict:true}:{}),
       ...(str(j.destination.plan_approach || j.destination.approach || g.approach) ?
         { approach: str(j.destination.plan_approach || j.destination.approach || g.approach) } : {}), name: str(j.destination.name), lat: num(j.destination.pos_lat), lon: num(j.destination.pos_long) },
     alternate: str(j.alternate && j.alternate.icao_code),
