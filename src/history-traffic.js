@@ -110,9 +110,9 @@ class HistoryTraffic{
  diagnostics(user,now=this.clock()){
   return this.d.view([...this.units.values()].filter(u=>!u.bad).map(u=>{const st=positionState(this.live(u,now),user,now,u.created,u.lastSeen);return {id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',...st,reason:u.motion?.pause?(u.motion.pause.confirmed?'Arrêt confirmé · priorité au trafic, reprise en attente':'Arrêt demandé · confirmation MSFS attendue'):u.motion&&!u.motion.verified?'Mouvement simulé demandé, confirmation MSFS attendue':st.status==='confirmed'?(u.motion?.verified?'Mouvement simulé confirmé':u.held?(u.holdReason||'Arrêt simulé sur voie'):u.retained?'Poste historique prolongé':'Poste simulé')+' · '+u.f.date+' '+new Date(u.f.eventAt).toISOString().slice(11,16)+'Z'+(u.f.estimate?' · '+u.f.estimate:u.f.tier===2?' · horaire décalé':''):st.reason};}),now).concat(this.native.diagnostics(user,now));
  }
- async tick({enabled,airport,user,geometry=()=>null,taxiRoute=()=>null,maxAi,scheduled=0,density=100,blocked=new Set(),blockedHex=new Set(),contacts=[],mode='density',motionEnabled=false,movementCurrent=()=>motionEnabled,nativeEnabled=false,nativeCurrent=()=>nativeEnabled,nativeAdmit=true,nativeAdmitNow=()=>nativeAdmit,nativeContacts=[],nativeHolds=()=>[],airportDb={},nativeEnds={},closed=[],isCurrent=()=>true,currentUser=()=>user,continuityCurrent=()=>isCurrent(),continuityKey=null,now=this.clock()}){
+ async tick({enabled,airport,user,geometry=()=>null,taxiRoute=()=>null,maxAi,scheduled=0,density=100,blocked=new Set(),blockedHex=new Set(),contacts=[],mode='density',motionEnabled=false,movementCurrent=()=>motionEnabled,nativeEnabled=false,nativeCurrent=()=>nativeEnabled,nativeAdmit=true,nativeAdmitNow=()=>nativeAdmit,nativeTaxiAdmit=()=>false,nativeContacts=[],nativeHolds=()=>[],airportDb={},nativeEnds={},closed=[],isCurrent=()=>true,currentUser=()=>user,continuityCurrent=()=>isCurrent(),continuityKey=null,now=this.clock()}){
   for(const [cs,until] of this.failed)if(until<=now)this.failed.delete(cs);
-  let cap=Math.max(0,Math.min(CAP,Math.ceil(CAP*density/100),maxAi-scheduled));
+  const cap=Math.max(0,Math.min(CAP,Math.ceil(CAP*density/100),maxAi-scheduled));
   if(this.continuityKey!==null&&this.continuityKey!==continuityKey)await this.clear();this.continuityKey=continuityKey;
   const keepOutbound=enabled&&nativeEnabled&&mode!=='density'&&continuityCurrent()&&cap>0&&(!this.source.hasKey||this.source.hasKey());
   await this.native.tickRetained({enabled:keepOutbound,user:currentUser(),blocked,blockedHex,cap,now});
@@ -154,11 +154,11 @@ class HistoryTraffic{
    ![...contacts,...this.native.aircraft(this.clock())].some(a=>a.callsign===f.callsign||goodPos(a)&&a.onGround===true&&meters(a,p)<(a.gs<=2&&parkingRadius(a.type)?Math.max(55,parkingRadius(a.type)+parkingRadius(f.type)+12):110));
   const scene=geometry();
   const standsForReuse=s=>standPool(scene,airport).some(q=>q.name===s.name&&meters(q,s)<2);
-  // One slot is reserved for native movements; duplicate historical aircraft
-  // are removed only before a real native creation, never duplicated.
+  // Reserve two prospective slots for a departure plus an arrival. Existing
+  // confirmed parking is not removed for this reservation alone.
   const nativeActive=nativeEnabled===true&&nativeCurrent()&&mode!=='density';
   const nativeTraffic=()=>[...contacts,...nativeContacts,...this.staticAircraft(this.clock())];
-  await this.native.tick({enabled:nativeActive,airport,user:currentUser(),reference:refTime(date,referenceTime),events:historyEvents(this.raw,airport.icao,date),airports:airportDb,ends:nativeEnds,closed,stands:standPool(scene,airport),holds:nativeHolds(),traffic:nativeTraffic(),blocked,blockedHex,cap:Math.max(0,cap-this.units.size),canAdmit:nativeAdmit,canAdmitNow:nativeAdmitNow,
+  await this.native.tick({enabled:nativeActive,airport,user:currentUser(),reference:refTime(date,referenceTime),events:historyEvents(this.raw,airport.icao,date),airports:airportDb,ends:nativeEnds,closed,stands:standPool(scene,airport),holds:nativeHolds(),traffic:nativeTraffic(),blocked,blockedHex,cap:Math.max(0,cap-this.units.size),canAdmit:nativeAdmit,canAdmitNow:nativeAdmitNow,canTaxiAdmit:nativeTaxiAdmit,
    currentUser,isCurrent:()=>isCurrent()&&nativeCurrent(),now:this.clock(),reuseParked:f=>{
     // Reuse only a tracked ATS aircraft with the same bound callsign, an
     // observed rotation, and a fresh stationary position at its verified stand.
@@ -177,15 +177,19 @@ class HistoryTraffic{
     return this.units.size<cap;
    },adoptParked:(u,p)=>{
     const matching=standPool(scene,airport).filter(q=>q.radius>=parkingRadius(u.f.type)&&meters(q,p)<25);
-    if(matching.length!==1||this.units.size>=Math.max(0,cap-1)||this.units.has(u.f.callsign)||[...this.units.values()].some(v=>v.f.hex===u.f.hex))return false;
+    if(matching.length!==1||this.units.size>=Math.max(0,cap-this.native.count()+1)||this.units.has(u.f.callsign)||[...this.units.values()].some(v=>v.f.hex===u.f.hex))return false;
     this.units.set(u.f.callsign,{id:u.id,f:{...u.f,estimate:'poste natif confirmé',arrivalAt:u.f.role==='arr'?u.f.eventAt:null},stand:matching[0],created:u.created,lastSeen:p.at,bad:false,nativeParked:true,retainedUntil:this.clock()+20*MIN});
     return true;
    }});
   if(epoch!==this.epoch||!isCurrent())return;
   const nativeHexes=this.native.claimedHex();
-  if(nativeActive||this.native.count())cap=Math.max(0,cap-Math.max(nativeActive?1:0,this.native.count()));
+  // A transfer from native arrival to static parking is occupancy-neutral.
+  // Reserve for future actors, not for abruptly deleting current ones.
+  const nativeCount=this.native.count(),reserve=nativeActive?Math.min(cap,2+this.native.outbound.size):0;
+  const staticRemovalCap=Math.max(0,cap-nativeCount);
+  const staticAdmissionCap=Math.max(0,cap-Math.max(reserve,nativeCount));
   this.stats.native=this.native.count();this.stats.nativeStage=this.native.unit?.stage||null;this.stats.nativeStatus=this.native.status;this.stats.nativeQueued=this.native.queued?.f.callsign||null;this.stats.nativeOutbound=this.native.outbound.size;
-  this.stats.cap=cap+this.native.count();
+  Object.assign(this.stats,{nativeReserve:reserve,staticAdmissionCap,staticRemovalCap,nativeSlots:Math.max(0,cap-this.units.size),nativeAvailable:Math.max(0,cap-this.units.size-nativeCount),nativeDemand:this.native.demand,staticCount:this.units.size});
   const confirmedStop=(u,p)=>p&&goodPos(p)&&p.onGround===true&&Number.isFinite(p.gs)&&p.gs<=2&&Number.isFinite(p.at)&&this.clock()-p.at<5000&&
     !RW.ends(airport.runways).some(e=>RW.onRunway(e,p))&&scene?.paths?.some(e=>goodPos(e.a)&&goodPos(e.b)&&distanceToSegment(p,e.a,e.b)<8);
   const canMove=motionEnabled===true&&mode!=='density'&&movementCurrent()&&typeof this.sim.setGroundObservedWaypoint==='function';
@@ -229,7 +233,7 @@ class HistoryTraffic{
    const finishMotion=!next&&u.motion&&clock-u.motionExpiredAt<=5*MIN;
    const keep=!next&&!u.motion&&(!u.held||confirmedStop(u,p))&&p&&p.gs<=2&&u.f.date===date&&clock<=u.retainedUntil&&meters(own,p)<2200;
    u.retained=!!keep;
-   if(u.bad||u.f.date!==date||!next&&!keep&&!finishMotion||!identitySafe(u.f)||(!u.motion&&!u.held&&!safe(u.stand,u.f,!!p&&p.gs<=2))||(u.held||u.motion)&&hardConflict(u,raw)||this.units.size>cap||
+   if(u.bad||u.f.date!==date||!next&&!keep&&!finishMotion||!identitySafe(u.f)||(!u.motion&&!u.held&&!safe(u.stand,u.f,!!p&&p.gs<=2))||(u.held||u.motion)&&hardConflict(u,raw)||this.units.size>staticRemovalCap||
      (!u.motion&&!p&&clock-(u.lastSeen||u.created)>18000)||(u.motion||u.held)&&!canMove){
     if(u.motion||u.held)cooldown(u);else this.failed.set(u.f.callsign,clock+90*1000);
     await this.remove(u,'Trafic historique terminé, priorité live ou position non confirmée');continue;
@@ -323,7 +327,7 @@ class HistoryTraffic{
   const candidates=eligible.filter(f=>f.hex!==reservedNext?.hex&&!nativeHexes.has(f.hex)&&!this.native.claimed().has(f.callsign)&&!this.units.has(f.callsign)&&!blocked.has(f.callsign)&&!blockedHex.has(f.hex));
   let admits=0;
   for(const f of candidates){
-   if(!isCurrent()||this.revision!==this.source.revision||this.units.size>=cap||admits>=3)break;
+   if(!isCurrent()||this.revision!==this.source.revision||this.units.size>=staticAdmissionCap||admits>=3)break;
    const freshOwn=currentUser();if(!goodPos(freshOwn)||!Number.isFinite(freshOwn.at)||this.clock()-freshOwn.at>9000)break;
    if(this.failed.get(f.callsign)>clock||[...this.units.values()].some(u=>u.f.hex===f.hex))continue;
    const model=this.model(f);
@@ -340,6 +344,7 @@ class HistoryTraffic{
     this.units.set(f.callsign,u);this.d.forget(f.callsign);
    }catch{this.failed.set(f.callsign,clock+90*1000);this.d.record({id:f.callsign,callsign:f.callsign,airport:f.airport,source:'adsb-history',status:'refused',reason:'Création historique refusée dans MSFS',at:clock});}
   }
+  Object.assign(this.stats,{staticCount:this.units.size,nativeSlots:Math.max(0,cap-this.units.size),nativeAvailable:Math.max(0,cap-this.units.size-this.native.count())});
  }
 }
 module.exports={HistoryTraffic,localHistoryRows,plausibleParkingRows,historyEvents,standPool};

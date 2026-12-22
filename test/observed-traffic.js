@@ -30,7 +30,7 @@ const end = RW.ends(airport.runways).find(e=>e.name==='27R');
 const ctx = {
   ticking:false, quitting:false, settings, sim:{user:{onGround:false},connected:true}, ctl:{plan:flight,arr:airport,arrRwy:end},
   airports:{LFPG:airport}, geo:{nm:()=>3}, initialSchedules:[contacts[1]], importedSchedules:[contacts[2]],
-  RW, mergeFlights:(a,b)=>a.concat(b), observedTraffic, supportsTerminalTraffic, supportsGroundAirport:a=>!!a?.icao, canUseCruiseRadio:()=>false,
+  RW, playerAdmission:require("../src/history-native").playerAdmission, mergeFlights:(a,b)=>a.concat(b), observedTraffic, supportsTerminalTraffic, supportsGroundAirport:a=>!!a?.icao, canUseCruiseRadio:()=>false,
   cruise:{async tick(x){seen.cruise=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>contacts},
   terminal:{async tick(x){seen.terminal=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>[]},
   ground:{async tick(x){seen.ground=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>[],contacts:new Map()},

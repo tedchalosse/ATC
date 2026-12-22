@@ -5,6 +5,7 @@
 // priority and verification. It cannot force MSFS to accept a runway hint.
 const geo=require('./geo'),RW=require('./runways');
 const {parkingRadius}=require('./taxi');
+const {distanceToSegment}=require('./ground-motion');
 const {Diagnostics,positionState}=require('./traffic-diagnostics');
 const MIN=60000,valid=p=>Number.isFinite(p?.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p?.lon)&&Math.abs(p.lon)<=180;
 const m=(a,b)=>geo.nm(a,b)*1852, fresh=(p,now,max=8000)=>valid(p)&&Number.isFinite(p.at)&&now-p.at>=-1000&&now-p.at<=max;
@@ -35,11 +36,28 @@ function candidates(events,reference,airport,airports,ends,closed,{departureHori
  }
  return eligible.sort((a,b)=>a.delta-b.delta||a.callsign.localeCompare(b.callsign));
 }
-function safeStrip(airport,end,own,traffic,now,{admit=false}={}){
+// Slow taxi admission is only allowed on a known scene taxiway, with fresh
+// telemetry, away from every runway strip and every explicit hold point.
+// No pending runway crossing, hold, takeoff/landing clearance or unknown scene.
+function playerAdmission({phase,flags={},own,airport,net,route,now=Date.now()}){
+ if(flags.landingCleared||flags.takeoffCleared||flags.taxiHold||flags.crossingWatch?.authorized)return false;
+ if(['gate','cleared','parking','landed'].includes(phase)&&own?.gs<=3)return true;
+ if(phase!=='taxi'||!fresh(own,now,4000)||own.onGround!==true||!Number.isFinite(own.gs)||own.gs<0||own.gs>12||!apt(airport)||!net?.ok||route?.source!=='msfs'||route.holdingConfirmed!==true||!Array.isArray(route.crossings))return false;
+ // Even a pending crossing well ahead is conservative grounds to wait; do
+ // not call the controller’s mutation-prone crossingState from traffic.
+ if(route.crossings.length&&(!(flags.crossingWatch?.route===route)||flags.crossingWatch.index<route.crossings.length))return false;
+ const axes=RW.ends(airport.runways);
+ if(!axes.length||axes.some(e=>{const p=RW.project(e,own);return p.along>-180&&p.along<e.lengthM+180&&Math.abs(p.cross)<e.widthM/2+150;}))return false;
+ const holds=(net.points||[]).filter(p=>[2,4,5,6].includes(p.type));
+ if(!holds.length||holds.some(p=>!valid(p)||m(p,own)<150))return false;
+ const paths=net.mapGeometry()?.paths||[];
+ return paths.some(p=>p.type===1&&!p.parking&&valid(p.a)&&valid(p.b)&&distanceToSegment(own,p.a,p.b)<15);
+}
+function safeStrip(airport,end,own,traffic,now,{admit=false,taxi=false}={}){
  if(!fresh(own,now,4000)||typeof own.onGround!=='boolean')return false;
- // New movement is admitted only while the player is stopped on the ground,
- // away from all runway strips; never introduce traffic into their approach.
- if(admit&&(!own.onGround||!Number.isFinite(own.gs)||own.gs>3||geo.nm(own,airport)>5))return false;
+ // New movement is admitted when stopped, or during independently verified
+ // slow taxi, away from runway strips and never into the player's approach.
+ if(admit&&(!own.onGround||!Number.isFinite(own.gs)||own.gs>(taxi?12:3)||geo.nm(own,airport)>5))return false;
  const axes=RW.ends(airport.runways),near=(p,strict)=>{
   const q=RW.project(end,p);
   return RW.onRunway(end,p)||RW.crossingRunway(end,p)||
@@ -51,13 +69,13 @@ function safeStrip(airport,end,own,traffic,now,{admit=false}={}){
 }
 const statusText={creating:'Création ATS',parking:'Poste ATS confirmé',requested:'Plan de vol transmis · attente mouvement',taxi:'Roulage départ confirmé',holding:'Point d’arrêt confirmé · attente décollage ATS',roll:'Course au décollage confirmée',airborne:'Décollage confirmé',approach:'Approche ATS confirmée',final:'Finale confirmée',touch:'Toucher confirmé',vacated:'Dégagement / roulage arrivée confirmé',parked:'Arrivée au parking confirmée'};
 class HistoryNativeTraffic {
- constructor({sim,model,plan,clock=Date.now,log=()=>{}}){Object.assign(this,{sim,model,plan,clock,log});this.unit=null;this.queued=null;this.outbound=new Map();this.d=new Diagnostics();this.used=new Map();this.epoch=0;this.status='off';}
+ constructor({sim,model,plan,clock=Date.now,log=()=>{}}){Object.assign(this,{sim,model,plan,clock,log});this.unit=null;this.queued=null;this.outbound=new Map();this.d=new Diagnostics();this.used=new Map();this.epoch=0;this.status='off';this.demand=null;}
  all(){return [this.unit,this.queued,...this.outbound.values()].filter(Boolean);}
  count(){return this.all().length;}
  claimed(){return new Set(this.all().map(u=>u.f.callsign));}
  claimedHex(){return new Set(this.all().map(u=>u.f.hex));}
  reservation(){const u=this.unit;return u&&u.reserve&&!u.released?{airport:u.f.airport,pair:u.f.end.pair,runway:u.f.end.name,callsign:u.f.callsign,role:u.f.role}:null}
- reset(){this.epoch++;this.unit=null;this.queued=null;this.outbound.clear();this.d.clear();this.used.clear();this.status='off';}
+ reset(){this.epoch++;this.unit=null;this.queued=null;this.outbound.clear();this.d.clear();this.used.clear();this.status='off';this.demand=null;}
  remember(f,now){this.used.set(f.hex+'|'+f.callsign+'|'+f.role+'|'+f.eventAt,now);while(this.used.size>512)this.used.delete(this.used.keys().next().value)}
  async removeUnit(u,reason,now=this.clock()){
   if(!u)return;
@@ -96,12 +114,15 @@ class HistoryNativeTraffic {
    if(p&&p.at>u.lastSeen)u.lastSeen=p.at;
   }
  }
- async tick({enabled,airport,user,reference,events,airports,ends,closed=[],stands=[],holds=[],traffic=[],blocked=new Set(),blockedHex=new Set(),cap=0,releaseParked=async()=>true,reuseParked=()=>null,adoptParked=()=>false,isCurrent=()=>true,currentUser=()=>user,now=this.clock(),canAdmit=true,canAdmitNow=()=>canAdmit}){
+ async tick({enabled,airport,user,reference,events,airports,ends,closed=[],stands=[],holds=[],traffic=[],blocked=new Set(),blockedHex=new Set(),cap=0,releaseParked=async()=>true,reuseParked=()=>null,adoptParked=()=>false,isCurrent=()=>true,currentUser=()=>user,now=this.clock(),canAdmit=true,canAdmitNow=()=>canAdmit,canTaxiAdmit=()=>false}){
+  const availableEvents=()=>candidates(events,reference,airport,airports,ends,closed).filter(f=>!blocked.has(f.callsign)&&!blockedHex.has(f.hex)&&!this.used.has(f.hex+'|'+f.callsign+'|'+f.role+'|'+f.eventAt)&&!this.claimed().has(f.callsign)&&!this.claimedHex().has(f.hex));
+  const pending=enabled&&apt(airport)?availableEvents():[];
+  this.demand={departures:pending.filter(f=>f.role==='dep').length,arrivals:pending.filter(f=>f.role==='arr').length,capacity:cap,policy:null};
   await this.tickRetained({enabled,user,blocked,blockedHex,cap,now});
   if(this.count()>cap){for(const v of [...this.outbound.values()].reverse()){if(this.count()<=cap)break;await this.removeUnit(v,'Capacité de trafic réduite',now);}if(this.count()>cap&&this.queued)await this.removeUnit(this.queued,'Capacité de trafic réduite',now);}
   const u=this.unit;
   if(enabled&&apt(airport)&&isCurrent()&&cap>0&&u&&valid(user)&&Number.isFinite(user.at)&&now-user.at<=20000&&now-user.at>4000){this.status='context';return;}
-  if(!enabled||!apt(airport)||!fresh(user,now,4000)||!isCurrent()||cap<=0){if(u||this.queued)await this.clear({keepOutbound:enabled});this.status=enabled?'context':'off';return;}
+  if(!enabled||!apt(airport)||!fresh(user,now,4000)||!isCurrent()||cap<=0){if(u||this.queued)await this.clear({keepOutbound:enabled});this.status=enabled?(cap<=0?'cap':'context'):'off';return;}
   // A queued departure must remain on its verified stand. Never keep it
   // if MSFS begins moving without clearance, or actual traffic supersedes it.
   if(this.queued){const q=this.queued,p=this.current(now,q);
@@ -112,8 +133,8 @@ class HistoryNativeTraffic {
   if(this.queued?.bad)return;
   const otherNative=this.aircraft(now).filter(p=>!u||p.objectId!==u.id);
   const allTraffic=[...traffic,...otherNative];
-  const eligibleList=()=>candidates(events,reference,airport,airports,ends,closed).filter(f=>!blocked.has(f.callsign)&&!blockedHex.has(f.hex)&&!this.used.has(f.hex+'|'+f.callsign+'|'+f.role+'|'+f.eventAt)&&!this.claimed().has(f.callsign)&&!this.claimedHex().has(f.hex));
-  const arrivalReady=()=>eligibleList().find(f=>{if(f.role!=='arr'||typeof this.sim.createTerminalNative!=='function')return false;const model=this.model(f),initial=geo.dest(f.end.threshold,(f.end.hdg+180)%360,18);return model?.type===f.type&&model.livery&&!allTraffic.some(p=>valid(p)&&geo.nm(p,initial)<6)&&safeStrip(airport,f.end,currentUser(),allTraffic,now,{admit:true});});
+  const eligibleList=availableEvents;
+  const arrivalReady=()=>eligibleList().find(f=>{if(f.role!=='arr'||typeof this.sim.createTerminalNative!=='function')return false;const model=this.model(f),initial=geo.dest(f.end.threshold,(f.end.hdg+180)%360,18);return model?.type===f.type&&model.livery&&!allTraffic.some(p=>valid(p)&&geo.nm(p,initial)<6)&&safeStrip(airport,f.end,currentUser(),allTraffic,now,{admit:true,taxi:canTaxiAdmit()});});
   if(u){
    this.status='active';
    const f=u.f,e=f.end,p=this.current(now),state=this.sim.terminalNativeState?.(u.id),s=state&&now-state.at>=-1000&&now-state.at<=7000?state:null;
@@ -141,10 +162,13 @@ class HistoryNativeTraffic {
      // A departure is held at the verified stand before any native plan is
      // submitted if a compatible observed historical arrival is due. Only one
      // queued object and one runway reservation; no fabricated arrivals.
-     if(!this.queued&&this.count()<cap&&canAdmit&&canAdmitNow()&&arrivalReady()?.end.pair===e.pair){this.queued=u;this.unit=null;this.status='arrival-priority';this.log('Historique '+f.callsign+' : départ en file au poste, priorité arrivée');return;}
+     const competingArrival=!this.queued&&canAdmit&&canAdmitNow()&&arrivalReady()?.end.pair===e.pair;
+     if(competingArrival&&this.count()>=cap)this.demand.policy='preserve-departure';
+     if(competingArrival&&this.count()<cap){this.queued=u;this.unit=null;this.status='arrival-priority';this.log('Historique '+f.callsign+' : départ en file au poste, priorité arrivée');return;}
      if(minutes>14)return;
      if(minutes< -5){if(adoptParked(u,p)){this.unit=null;return;}if(m(own,p)>2200)await this.remove('Départ historique expiré hors champ proche');return;}
-     if(!canAdmit||!canAdmitNow()||!safeStrip(airport,e,currentUser(),targets,now,{admit:true}))return;
+     if(!canAdmit||!canAdmitNow()){this.status='player';return;}
+     if(!safeStrip(airport,e,currentUser(),targets,now,{admit:true,taxi:canTaxiAdmit()})){this.status='waiting';return;}
      u.reserve=true;
      try{await this.sim.setPlan(u.id,u.plan.path);if(this.unit!==u||!isCurrent())throw Error('Contexte changé');u.stage='requested';u.planAt=this.clock();}
      catch{if(u.reusedParked&&this.unit===u&&adoptParked(u,p)){u.reserve=false;this.unit=null;this.status='parked';}else await this.remove('Plan ATS départ refusé');}
@@ -221,7 +245,7 @@ class HistoryNativeTraffic {
   const list=eligibleList().filter(f=>!this.queued||f.role==='arr').sort((a,b)=>Number(b.role==='arr')-Number(a.role==='arr')||a.delta-b.delta);
   this.status=list.length?'waiting':'reference';
   for(const f of list){
-   if(blocked.has(f.callsign)||blockedHex.has(f.hex)||this.used.has(f.hex+'|'+f.callsign+'|'+f.role+'|'+f.eventAt)||!safeStrip(airport,f.end,currentUser(),allTraffic,now,{admit:true}))continue;
+   if(blocked.has(f.callsign)||blockedHex.has(f.hex)||this.used.has(f.hex+'|'+f.callsign+'|'+f.role+'|'+f.eventAt)||!safeStrip(airport,f.end,currentUser(),allTraffic,now,{admit:true,taxi:canTaxiAdmit()}))continue;
    const model=this.model(f);if(!model||model.type!==f.type||!model.livery)continue;
    if(f.role==='dep'&&typeof this.sim.createHistoryParkedNative!=='function'||f.role==='arr'&&typeof this.sim.createTerminalNative!=='function')continue;
    const initial=f.role==='arr'?{...geo.dest(f.end.threshold,(f.end.hdg+180)%360,18),n:18,alt:airport.alt+5760,track:f.end.hdg}:null;
@@ -236,18 +260,18 @@ class HistoryNativeTraffic {
     this.unit={f,initial:null,plan,stage:'parking',created,confirmed:true,reserve:false,released:false,id:reuse.id,reusedParked:true};
     this.status='active';this.remember(f,created);this.log('Historique '+f.callsign+' : même objet ATS repris au poste');return;
    }
-   if(!await releaseParked(f)||!isCurrent()||!canAdmitNow())continue;
+   if(!await releaseParked(f)||!isCurrent()||!canAdmitNow()||!safeStrip(airport,f.end,currentUser(),allTraffic,this.clock(),{admit:true,taxi:canTaxiAdmit()}))continue;
    const epoch=this.epoch,stage='creating',created=this.clock();
    const v={f,initial,plan,stage,created,confirmed:false,reserve:f.role==='arr',released:false,id:null};this.unit=v;this.status='active';
    this.remember(f,created);
    try{
     v.id=f.role==='dep'?await this.sim.createHistoryParkedNative(model.title,f.callsign,airport.icao):await this.sim.createTerminalNative(model.title,f.callsign,Number(f.callsign.match(/[0-9]+/)?.[0])||0,plan.path,plan.fraction);
     if(this.unit!==v){try{await this.sim.remove(v.id)}catch{}return;}
-    if(epoch!==this.epoch||!isCurrent()||!safeStrip(airport,f.end,currentUser(),allTraffic,this.clock())){await this.remove('Contexte ATS modifié après création');return;}
+    if(epoch!==this.epoch||!isCurrent()||!canAdmitNow()||!safeStrip(airport,f.end,currentUser(),allTraffic,this.clock(),{admit:true,taxi:canTaxiAdmit()})){await this.remove('Contexte ATS modifié après création');return;}
    }catch{await this.remove('Création ATS historique refusée');}
    return;
   }
   if(this.queued){this.unit=this.queued;this.queued=null;this.status='departure-queue';}
  }
 }
-module.exports={HistoryNativeTraffic,candidates,verifiedEnd,safeStrip};
+module.exports={HistoryNativeTraffic,candidates,verifiedEnd,safeStrip,playerAdmission};

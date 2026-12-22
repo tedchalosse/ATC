@@ -16,6 +16,7 @@ const { TerminalTraffic, supportsTerminalTraffic } = require('./terminal-traffic
 const { GroundTraffic,supportsGroundAirport }=require('./ground-traffic');
 const {FlyItalySource}=require('./flyitaly-source');
 const {HistoryTraffic}=require('./history-traffic');
+const {playerAdmission}=require('./history-native');
 const parkingAirlines=require('./parking-airlines');
 const { observedTraffic } = require('./observed-traffic');
 const fsltl = require('./fsltl');
@@ -331,8 +332,9 @@ async function trafficLoop() {
     const historyEnd=ha===ctl.dep?ctl.depRwy:ha===ctl.arr?ctl.arrRwy:null;
     const realGround=[...ground.contacts.values()].filter(c=>Date.now()-c.seenAt<=65000);
     const realInbound=(terminal.diagnosticDetected||[]).filter(c=>Date.now()-c.at<=105000);
+    const nativeAdmitNow=()=>playerAdmission({phase:ctl.phase,flags:ctl.flags,own:sim.user,airport:ha,net:ctl.taxiNets?.get(ha?.icao),route:ctl.taxiRoute});
     await history.tick({enabled:!!(flight&&settings.historyTraffic&&settings.traffic&&sim.connected),
-      airport:ha,user:sim.user,mode:historyMode,motionEnabled:settings.historyMotion===true,movementCurrent:()=>settings.historyMotion===true&&settings.historyMode===historyMode,nativeEnabled:settings.historyNative===true,nativeCurrent:()=>settings.historyNative===true&&settings.historyMode===historyMode&&historyEnd?.name===(ha===ctl.dep?ctl.depRwy:ha===ctl.arr?ctl.arrRwy:null)?.name,nativeAdmit:['gate','cleared','parking','landed'].includes(ctl.phase)&&!ctl.flags?.landingCleared,nativeAdmitNow:()=>['gate','cleared','parking','landed'].includes(ctl.phase)&&!ctl.flags?.landingCleared,nativeContacts:realGround.map(c=>({...c,onGround:true})),airportDb:airports,nativeEnds:{dep:historyEnd,arr:historyEnd},nativeHolds:()=>{try{return historyEnd?(ctl.taxiNets?.get(ha?.icao)?.holdingPoints(historyEnd)||[]).filter(h=>h.hold).map(h=>h.p):[];}catch{return [];}},closed:settings.closed,geometry:()=>ctl.taxiNets?.get(ha?.icao)?.mapGeometry(),taxiRoute:(p,previous,stand)=>{try{return historyEnd&&ctl.taxiNets?.get(ha?.icao)?.historicalTaxiToRunway(p,historyEnd,previous,stand)}catch{return null}},
+      airport:ha,user:sim.user,mode:historyMode,motionEnabled:settings.historyMotion===true,movementCurrent:()=>settings.historyMotion===true&&settings.historyMode===historyMode,nativeEnabled:settings.historyNative===true,nativeCurrent:()=>settings.historyNative===true&&settings.historyMode===historyMode&&historyEnd?.name===(ha===ctl.dep?ctl.depRwy:ha===ctl.arr?ctl.arrRwy:null)?.name,nativeAdmit:nativeAdmitNow(),nativeAdmitNow,nativeTaxiAdmit:()=>ctl.phase==='taxi'&&nativeAdmitNow(),nativeContacts:realGround.map(c=>({...c,onGround:true})),airportDb:airports,nativeEnds:{dep:historyEnd,arr:historyEnd},nativeHolds:()=>{try{return historyEnd?(ctl.taxiNets?.get(ha?.icao)?.holdingPoints(historyEnd)||[]).filter(h=>h.hold).map(h=>h.p):[];}catch{return [];}},closed:settings.closed,geometry:()=>ctl.taxiNets?.get(ha?.icao)?.mapGeometry(),taxiRoute:(p,previous,stand)=>{try{return historyEnd&&ctl.taxiNets?.get(ha?.icao)?.historicalTaxiToRunway(p,historyEnd,previous,stand)}catch{return null}},
       maxAi:Math.max(0,settings.maxAi-Math.min(4,Math.floor(settings.maxAi/2))),scheduled:ground.count()+terminal.count()+cruise.count(),density:settings.density,
       blocked:new Set([...blocked,...ground.claimed(),...terminal.claimed(),...cruise.claimed(),...realGround.map(c=>c.callsign),...realInbound.map(c=>c.callsign)]),
       blockedHex:new Set([...realGround,...realInbound].map(c=>c.hex)),contacts:observedTraffic(settings.traffic,ground.aircraft(),terminal.aircraft(),cruise.aircraft()),
