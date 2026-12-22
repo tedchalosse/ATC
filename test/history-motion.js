@@ -105,4 +105,25 @@ async function concurrent(){
  now+=1000;await tick();assert.equal(commands.length,2,'pending commands reserve both slots');
  await h.clear();
 }
-run().then(rotation).then(concurrent).catch(e=>{console.error(e);process.exitCode=1;});
+async function stopResume(){
+ now=Date.parse('2026-12-21T18:00:00Z');
+ const ref=Date.parse('2026-12-14T18:00:00Z');
+ const row={icao:'4d0099',callsign:'AFR208',t:'A320',from:{airport:'LFPG',time:(ref+10*60000)/1000,seen:'low'}};
+ let own={...user};const originalOwn={...own},objects=new Map(),commands=[];let removed=0;
+ const sim={objects:()=>objects,async createGroundObserved(_,f){objects.set(11,{...f,hdg:f.track,gs:0,onGround:true,at:now});return 11},async remove(){removed++;objects.clear()},async setGroundObservedWaypoint(id,to,kt,reverse){commands.push({id,to,kt,reverse})},async stopGroundObserved(id,to){commands.push({id,to,stop:true})}};
+ const h=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:[row]}),arrivals:async()=>({status:'ok',flights:[]})},model:f=>({title:'AFR A320',type:f.type,livery:true}),clock:()=>now});
+ const tick=async()=>{own.at=now;own.simTime=now;for(const p of objects.values())p.at=now;await h.tick({enabled:true,airport,user:own,currentUser:()=>own,geometry:()=>routedScene,taxiRoute:p=>geo.nm(p,exit)<.01?{holdingConfirmed:true,points:[exit,taxi,hold]}:{holdingConfirmed:true,points:[taxi,hold]},maxAi:8,motionEnabled:true,mode:'real',now});};
+ const set=(pos,gs,hdg=0)=>objects.set(11,{...pos,gs,hdg,onGround:true,at:now});
+ await tick();now+=6000;await tick();assert(commands[0].reverse);
+ now+=30000;set(exit,0,90);await tick();assert.equal(commands.length,2);
+ now+=5000;set(geo.dest(exit,0,20/1852),4);await tick();
+ own={...originalOwn,...taxi};now+=1000;await tick();assert.equal(commands.length,3);assert(commands[2].stop);assert.equal(commands[2].id,11);assert.equal(removed,0);
+ now+=2000;set(geo.dest(exit,0,24/1852),0);await tick();assert(!h.units.get(row.callsign).motion.pause.confirmed);
+ now+=2000;await tick();assert(h.units.get(row.callsign).motion.pause.confirmed);assert(h.rows()[0].status.includes('arrêt simulé'));
+ now+=3000;await tick();assert.equal(commands.length,3,'no resumption while pilot blocks path');
+ own={...originalOwn};now+=1000;await tick();assert.equal(commands.length,3,'must confirm clear path');
+ now+=3000;await tick();assert.equal(commands.length,4);assert(!commands[3].stop);assert.equal(commands[3].id,11);assert(geo.nm(commands[3].to,taxi)<.001);assert.equal(removed,0);
+ now+=30000;set(taxi,0);await tick();assert.equal(commands.length,5,'continues next scene link');assert.equal(removed,0);
+ await h.clear();
+}
+run().then(rotation).then(concurrent).then(stopResume).catch(e=>{console.error(e);process.exitCode=1;});

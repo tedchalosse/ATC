@@ -72,6 +72,22 @@ function conflicts(move,others){
  }
  return false;
 }
+// Resume only the remainder of the same previously validated taxi segment.
+function remaining(move,p,airport,now){
+ if(move?.kind!=='taxi'||!valid(p)||p.onGround!==true||!Number.isFinite(p.at)||now-p.at>4000||p.at>now+1000||!Number.isFinite(p.gs)||p.gs<0||p.gs>12)return null;
+ const along=motionProgress(p,move);
+ if(!Number.isFinite(along)||distanceToSegment(p,move.from,move.to)>8)return null;
+ const start=geo.along(move.from,move.to,Math.max(0,Math.min(1,along/move.distance)));
+ if(!runwayClear(start,move.to,airport))return null;
+ const distance=m(start,move.to);
+ return {...move,from:start,distance,routed:true,durationMs:Math.min(110000,Math.max(20000,distance/(move.kt*.514444)*1000+16000))};
+}
+function stopPoint(move,p,airport,now){
+ const r=remaining(move,p,airport,now);
+ if(!r)return null;
+ const target=r.distance>6?geo.along(r.from,r.to,6/r.distance):r.to;
+ return m(p,target)<=15?target:null;
+}
 function update(move,p,now){
  if(!p||!valid(p)||p.onGround!==true||!Number.isFinite(p.gs)||p.gs>15||!Number.isFinite(p.at)||now-p.at>10000||p.at>now+1000)return 'lost';
  if(now>move.deadline||!withinMotion(p,move))return 'lost';
@@ -85,4 +101,4 @@ function update(move,p,now){
  if(!move.verified&&now-move.started>20000)return 'lost';
  return move.verified?'moving':'pending';
 }
-module.exports={exitMove,taxiMove,clear,conflicts,update};
+module.exports={exitMove,taxiMove,clear,conflicts,remaining,stopPoint,update};

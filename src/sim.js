@@ -342,11 +342,16 @@ class Sim extends EventEmitter {
   // MSFS SDK: ON_GROUND for taxi, REVERSE (first waypoint only) for
   // observed backing. A single observed endpoint, never a generated route.
   // https://docs.flightsimulator.com/msfs2024/retail/programming-apis/simconnect/api-reference/structures-and-enumerations/simconnect_waypoint_flags/
-  async setGroundObservedWaypoint(objectId, target, kt, reverse=false) {
+  async stopGroundObserved(objectId,target){
+    const p=this.live.get(objectId),now=Date.now();
+    if(!p||p.onGround!==true||!Number.isFinite(p.at)||now-p.at>4000||p.at>now+1000||!Number.isFinite(p.gs)||p.gs>12||p.gs<0||!Number.isFinite(target?.lat)||!Number.isFinite(target?.lon)||require('./geo').nm(p,target)*1852>20)throw new Error('Arrêt IA sans position fraîche');
+    return this.setGroundObservedWaypoint(objectId,target,0,false,true);
+  }
+  async setGroundObservedWaypoint(objectId, target, kt, reverse=false, stopping=false) {
     const h=this.handle;
     if(!h||!this.groundObservedIds.has(objectId)||!this.objReq.has(objectId)||
        ![target?.lat,target?.lon,kt].every(Number.isFinite)||Math.abs(target.lat)>90||Math.abs(target.lon)>180||
-       kt<2||kt>(reverse?4:12))throw new Error('Déplacement ADS-B sol invalide');
+       (stopping?kt!==0||reverse:kt<2||kt>(reverse?4:12)))throw new Error('Déplacement ADS-B sol invalide');
     if(this.cruiseRouteHandle!==h){
       h.addToDataDefinition(DEF_CRUISE_ROUTE,'AI WAYPOINT LIST','number',SimConnectDataType.WAYPOINT);
       this.cruiseRouteHandle=h;

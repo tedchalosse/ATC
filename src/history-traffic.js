@@ -104,11 +104,11 @@ class HistoryTraffic{
   if(u.motion)return u.motion.verified&&a.gs<=15&&withinMotion(a,u.motion)?a:null;
   return a.gs<=2&&meters(a,u.held||u.stand)<=(u.held?12:30)?a:null;
  }
- staticAircraft(now=this.clock()){return [...this.units.values()].flatMap(u=>{const p=this.live(u,now);return p?[{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,to:u.f.airport,airport:u.f.airport,source:'adsb-history',historical:true,referenceDate:u.f.date,referenceAt:u.f.eventAt,historyTier:u.f.tier,parkingEstimate:u.f.estimate||null,motion:u.motion?.verified?u.motion.kind:u.held?'held':null,retained:!!u.retained,arrivalAt:u.f.arrivalAt||null,departureAt:u.f.departureAt||null,isLat:false,seenAt:p.at}]:[]});}
+ staticAircraft(now=this.clock()){return [...this.units.values()].flatMap(u=>{const p=this.live(u,now);return p?[{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,to:u.f.airport,airport:u.f.airport,source:'adsb-history',historical:true,referenceDate:u.f.date,referenceAt:u.f.eventAt,historyTier:u.f.tier,parkingEstimate:u.f.estimate||null,motion:u.motion?.pause?.confirmed?'held':u.motion?.verified?u.motion.kind:u.held?'held':null,retained:!!u.retained,arrivalAt:u.f.arrivalAt||null,departureAt:u.f.departureAt||null,isLat:false,seenAt:p.at}]:[]});}
  aircraft(now=this.clock()){return [...this.staticAircraft(now),...this.native.aircraft(now)];}
  rows(now=this.clock()){return this.staticAircraft(now).map(a=>({id:'history-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,source:a.source,historical:true,kind:'ai',status:'Historique '+a.referenceDate+' '+new Date(a.referenceAt).toISOString().slice(11,16)+'Z · '+(a.motion==='pushback'?'repoussage simulé confirmé':a.motion==='taxi'?'roulage simulé confirmé':a.motion==='held'?'arrêt simulé sur voie':a.retained?'parking historique prolongé':'parking simulé')+(a.parkingEstimate?' · '+a.parkingEstimate:a.historyTier===2?' · horaire décalé':'')})).concat(this.native.rows(now));}
  diagnostics(user,now=this.clock()){
-  return this.d.view([...this.units.values()].filter(u=>!u.bad).map(u=>{const st=positionState(this.live(u,now),user,now,u.created,u.lastSeen);return {id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',...st,reason:u.motion&&!u.motion.verified?'Mouvement simulé demandé, confirmation MSFS attendue':st.status==='confirmed'?(u.motion?.verified?'Mouvement simulé confirmé':u.held?(u.holdReason||'Arrêt simulé sur voie'):u.retained?'Poste historique prolongé':'Poste simulé')+' · '+u.f.date+' '+new Date(u.f.eventAt).toISOString().slice(11,16)+'Z'+(u.f.estimate?' · '+u.f.estimate:u.f.tier===2?' · horaire décalé':''):st.reason};}),now).concat(this.native.diagnostics(user,now));
+  return this.d.view([...this.units.values()].filter(u=>!u.bad).map(u=>{const st=positionState(this.live(u,now),user,now,u.created,u.lastSeen);return {id:u.f.callsign,callsign:u.f.callsign,airport:u.f.airport,source:'adsb-history',...st,reason:u.motion?.pause?(u.motion.pause.confirmed?'Arrêt confirmé · priorité au trafic, reprise en attente':'Arrêt demandé · confirmation MSFS attendue'):u.motion&&!u.motion.verified?'Mouvement simulé demandé, confirmation MSFS attendue':st.status==='confirmed'?(u.motion?.verified?'Mouvement simulé confirmé':u.held?(u.holdReason||'Arrêt simulé sur voie'):u.retained?'Poste historique prolongé':'Poste simulé')+' · '+u.f.date+' '+new Date(u.f.eventAt).toISOString().slice(11,16)+'Z'+(u.f.estimate?' · '+u.f.estimate:u.f.tier===2?' · horaire décalé':''):st.reason};}),now).concat(this.native.diagnostics(user,now));
  }
  async tick({enabled,airport,user,geometry=()=>null,taxiRoute=()=>null,maxAi,scheduled=0,density=100,blocked=new Set(),blockedHex=new Set(),contacts=[],mode='density',motionEnabled=false,movementCurrent=()=>motionEnabled,nativeEnabled=false,nativeCurrent=()=>nativeEnabled,nativeAdmit=true,nativeAdmitNow=()=>nativeAdmit,nativeContacts=[],airportDb={},nativeEnds={},closed=[],isCurrent=()=>true,currentUser=()=>user,now=this.clock()}){
   for(const [cs,until] of this.failed)if(until<=now)this.failed.delete(cs);
@@ -228,16 +228,58 @@ class HistoryTraffic{
    if(keep||u.nativeParked)continue;
    if(u.motion){
     const previous=u.motion;
+    const remaining=Motion.remaining(previous,raw,airport,clock);
+    if(previous.pause){
+     const pause=previous.pause;
+     if(!remaining||clock-pause.started>5*MIN){await this.remove(u,'Arrêt IA non confirmé ou délai dépassé');cooldown(u);continue;}
+     if(raw.at>pause.sampleAt){
+      pause.sampleAt=raw.at;
+      if(pause.confirmed&&pause.stopped&&meters(raw,pause.stopped)>8){await this.remove(u,'Arrêt IA quitté sans autorisation');cooldown(u);continue;}
+      if(raw.gs<=2&&(!pause.stopped||meters(raw,pause.stopped)<=4)){pause.samples++;pause.stopped={lat:raw.lat,lon:raw.lon};}
+      else {pause.samples=0;pause.stopped=null;}
+      if(pause.samples>=2)pause.confirmed=true;
+     }
+     if(!pause.confirmed&&clock-pause.started>12000||pause.confirmed&&raw.gs>2){await this.remove(u,'MSFS n’a pas tenu l’arrêt IA');cooldown(u);continue;}
+     if(!pause.confirmed)continue;
+     if(remaining.distance<=5&&meters(raw,previous.to)<=8){u.motion=null;u.held=previous.to;u.previousMotion=previous;await continueTaxi(u,raw);continue;}
+     if(!corridor(u,remaining)){pause.clearAt=null;pause.clearFrame=null;continue;}
+     const frame=currentUser().at;
+     if(pause.clearAt==null){pause.clearAt=clock;pause.clearFrame=frame;continue;}
+     if(frame<=pause.clearFrame||clock-pause.clearAt<2500)continue;
+     // Keep the same object and corridor; never reposition or recreate.
+     if(!movementCurrent()||!isCurrent())continue;
+     try{
+      await this.sim.setGroundObservedWaypoint(u.id,remaining.to,remaining.kt,false);
+      if(!isCurrent()||!movementCurrent()||!corridor(u,remaining))throw Error('Contexte changé');
+      const started=this.clock();delete remaining.pause;
+      u.motion={...remaining,started,deadline:started+remaining.durationMs,verified:false};
+      u.holdReason=null;
+      this.log('Historique '+u.f.callsign+' : reprise du roulage');
+     }catch{await this.remove(u,'Reprise IA non confirmée');cooldown(u);}
+     continue;
+    }
     const state=Motion.update(previous,raw,clock);
-    if(state==='lost'||!corridor(u,previous)){
+    if(state!=='lost'&&state!=='done'&&remaining&&!corridor(u,remaining)&&typeof this.sim.stopGroundObserved==='function'){
+     const target=Motion.stopPoint(previous,raw,airport,clock);
+     if(target&&isCurrent()&&movementCurrent()&&raw.gs<=12&&goodPos(currentUser())&&meters(raw,currentUser())>Math.max(85,parkingRadius(u.f.type)+50)){
+      try{
+       await this.sim.stopGroundObserved(u.id,target);
+       if(!isCurrent()||!movementCurrent())throw Error('Contexte changé');
+       previous.pause={started:this.clock(),sampleAt:raw.at,samples:0,confirmed:false};
+       this.log('Historique '+u.f.callsign+' : arrêt demandé, priorité au trafic');
+       continue;
+      }catch{await this.remove(u,'Arrêt IA refusé');cooldown(u);continue;}
+     }
+    }
+    if(state==='done'){
+     u.motion=null;u.held=previous.to;u.previousMotion=previous;
+     await continueTaxi(u,raw);continue;
+    }
+    if(state==='lost'||!corridor(u,remaining||previous)){
      // A model that has stopped on a verified apron link can stay visible.
      // Never preserve a moving or off-scene object after a conflict.
      if(confirmedStop(u,raw)&&corridor(u,previous)){u.motion=null;u.held={lat:raw.lat,lon:raw.lon};u.motionBlocked=true;u.holdReason='Arrêt sur voie confirmé, mouvement interrompu';continue;}
      await this.remove(u,'Mouvement historique hors couloir ou non confirmé');cooldown(u);continue;
-    }
-    if(state==='done'){
-     u.motion=null;u.held=previous.to;u.previousMotion=previous;
-     await continueTaxi(u,raw);
     }
     continue;
    }
