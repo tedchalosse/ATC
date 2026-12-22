@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('api', {
   browse: () => ipcRenderer.invoke('browse'),
   openLog: () => ipcRenderer.invoke('open-log'),
   save: (s) => ipcRenderer.invoke('save', s),
+  aeroDataBoxTest: icao => ipcRenderer.invoke('aerodatabox-test', icao),
   voiceTest: () => ipcRenderer.invoke('voice-test'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   onState: (cb) => ipcRenderer.on('state', (_e, s) => cb(s)),

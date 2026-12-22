@@ -139,6 +139,20 @@ app.whenReady().then(async () => {
     return active;
   })()`);
   assert.ok(onlyObserved,'Seuls les modes ADS-B et les vols observés figurent dans les réglages et la liste');
+  const adbDiagnostic=await win.webContents.executeJavaScript(`(async ()=>{
+    const e=id=>document.getElementById(id);
+    document.querySelector('[data-tab="reglages"]').click();
+    document.querySelectorAll('.settings-tab')[2].click();
+    if(e('sAeroDataBoxEnabled').checked||e('sAeroDataBoxKey').type!=='password'||!e('adbTest').disabled)return false;
+    e('sAeroDataBoxEnabled').click();e('sAeroDataBoxKey').value='fixture-only-key';e('adbAirport').value='LFQQ';
+    e('save').click();await new Promise(r=>requestAnimationFrame(r));
+    if(e('sAeroDataBoxKey').value!=='••••••••'||e('adbTest').disabled)return false;
+    e('adbTest').click();await new Promise(r=>requestAnimationFrame(r));
+    const ok=e('adbStatus').textContent.includes('2 départs / 1 arrivées')&&e('adbStatus').textContent.includes('Aucune injection')&&e('adbPreview').textContent.includes('Indicatif absent')&&!e('adbPreview').hidden;
+    document.querySelector('[data-tab="trafic"]').click();
+    return ok&&!e('tTraffic').textContent.includes('XX123');
+  })()`);
+  assert.ok(adbDiagnostic,'AeroDataBox manuel : clé masquée, résultat horaire séparé du trafic injecté.');
   await win.webContents.executeJavaScript("document.querySelector('[data-tab=radio]').click()");
   // Nouveau cahier des charges : les trois pages utilisent le même fond et
   // aucun document ne défile, même lorsque la fenêtre devient plus compacte.

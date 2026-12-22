@@ -15,6 +15,7 @@ const { summary: summarizeTraffic } = require('./traffic-overview');
 const { TerminalTraffic, supportsTerminalTraffic } = require('./terminal-traffic');
 const { GroundTraffic,supportsGroundAirport }=require('./ground-traffic');
 const {FlyItalySource}=require('./flyitaly-source');
+const {AeroDataBox,keyValid:adbKeyValid,DAILY:adbDaily}=require('./aerodatabox');
 const {HistoryTraffic}=require('./history-traffic');
 const {playerAdmission}=require('./history-native');
 const parkingAirlines=require('./parking-airlines');
@@ -63,7 +64,7 @@ async function loadRadioBackground() {
 }
 const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
-  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true, historyTraffic: true, historyMotion: true, historyNative: true, historyMode: 'real', flyItalyCipher: '',
+  followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true, historyTraffic: true, historyMotion: true, historyNative: true, historyMode: 'real', flyItalyCipher: '', aeroDataBoxEnabled:false,aeroDataBoxCipher:'',aeroDataBoxBudget:null,
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
   traffic: true, radiusNm: 80, maxAi: 25, density: 70,
   community: ''
@@ -81,6 +82,8 @@ function loadSettings() {
   try { settings = Object.assign(JSON.parse(JSON.stringify(DEFAULTS)), JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))); } catch (e) { /* valeurs par défaut */ }
   for (const key of ['openskyId','openskySecret','liveSky','maxLive','extraAirports','airportTraffic','others','skipBooked','stuckMin','latTitles']) delete settings[key];
   if(!['real','sim','density'].includes(settings.historyMode)) settings.historyMode='real';
+  settings.aeroDataBoxEnabled=settings.aeroDataBoxEnabled===true;
+  delete settings.aeroDataBoxKey; // never persist plaintext from a legacy/manual edit
   settings.ptt = Object.assign({}, DEFAULTS.ptt, settings.ptt || {});
 }
 function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); }
@@ -90,6 +93,15 @@ let pushStatus = '';
 let sim, cruise, terminal, ground, history, ctl, voice, liaison, gsx, clearanceAudio;
 const metar = new Metar();
 const liveRunwaySource = new LiveRunwaySource();
+let aeroDataBoxKey='';
+const aeroDataBox=new AeroDataBox({enabled:()=>settings.aeroDataBoxEnabled===true,key:()=>aeroDataBoxKey,
+ reserve:at=>{
+  const day=new Date(at).toISOString().slice(0,10),b=settings.aeroDataBoxBudget;
+  const used=b?.day===day&&Number.isInteger(b.used)&&b.used>=0?b.used:0;
+  if(used>=adbDaily)return false;
+  settings.aeroDataBoxBudget={day,used:used+1};
+  try{saveSettings();return true;}catch{return false;}
+ },model:r=>{const m=models.pick(r.airline,r.type,r.cs,null,{allowForeign:false});return m?.type===r.type&&m.livery===true;}});
 let flyItalyKey='';
 const flyItaly=new FlyItalySource({key:()=>flyItalyKey});
 const liveGroundSource={async sampleGround(airport){
@@ -420,7 +432,7 @@ function state() {
       fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows,historyRows)
     },
     aircraft: visible,
-    settings: Object.assign({}, settings, { azureKey: settings.azureKey ? '••••••••' : '', flyItalyCipher:undefined,flyItalyKey:flyItalyKey?'••••••••':'' }),
+    settings: Object.assign({}, settings, { azureKey: settings.azureKey ? '••••••••' : '', flyItalyCipher:undefined,flyItalyKey:flyItalyKey?'••••••••':'',aeroDataBoxCipher:undefined,aeroDataBoxBudget:undefined,aeroDataBoxKey:aeroDataBoxKey?'••••••••':'' }),
     log: logLines.slice(-40)
   };
 }
@@ -458,6 +470,7 @@ app.whenReady().then(async () => {
   if (!(await waitForLock())) { app.quit(); return; } // le même ATC tourne déjà : il est remis devant
   loadSettings();
   try{if(settings.flyItalyCipher&&safeStorage.isEncryptionAvailable())flyItalyKey=safeStorage.decryptString(Buffer.from(settings.flyItalyCipher,'base64'));}catch{flyItalyKey='';}
+  try{if(settings.aeroDataBoxCipher&&safeStorage.isEncryptionAvailable()){const k=safeStorage.decryptString(Buffer.from(settings.aeroDataBoxCipher,'base64'));if(adbKeyValid(k))aeroDataBoxKey=k;}}catch{aeroDataBoxKey='';}
   // micro autorisé pour le bouton « Parler »
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   voice = new Voice(dataDir()); voice.setKey(settings.azureKey, settings.azureRegion);
@@ -598,6 +611,10 @@ app.whenReady().then(async () => {
     } catch (e) { return {error:e.message}; }
     finally { scheduleLoading = false; }
   });
+  ipcMain.handle('aerodatabox-test',async(event,icao)=>{
+    if(!win||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)return {status:'disabled'};
+    return aeroDataBox.test(typeof icao==='string'?icao.trim().toUpperCase():'');
+  });
   ipcMain.handle('voice-test', async () => {
     if (!voice.ready) return { error: 'Ajoutez d’abord votre clé Azure.' };
     try {
@@ -624,6 +641,15 @@ app.whenReady().then(async () => {
         catch{log('Clé FlyItalyADSB : chiffrement Windows indisponible, clé non enregistrée');}
       }
     }
+    if(typeof n.aeroDataBoxKey==='string'&&!/^•+$/.test(n.aeroDataBoxKey)){
+      const k=n.aeroDataBoxKey.trim();
+      if(!k){aeroDataBoxKey='';settings.aeroDataBoxCipher='';aeroDataBox.reset();}
+      else if(k!==aeroDataBoxKey&&adbKeyValid(k)){
+        try{if(!safeStorage.isEncryptionAvailable())throw Error('Chiffrement indisponible');settings.aeroDataBoxCipher=safeStorage.encryptString(k).toString('base64');aeroDataBoxKey=k;aeroDataBox.reset();}
+        catch{/* no plaintext fallback and no key in logs */}
+      }
+    }
+    if(typeof n.aeroDataBoxEnabled==='boolean'&&settings.aeroDataBoxEnabled!==n.aeroDataBoxEnabled){settings.aeroDataBoxEnabled=n.aeroDataBoxEnabled;aeroDataBox.reset();}
     for (const k of ['historyTraffic', 'historyMotion', 'historyNative', 'liveGroundTraffic', 'liveTerminalNative', 'liveToulouseNative', 'liveTerminalTraffic', 'liveCruiseTraffic', 'followRealRunways', 'hearOthers', 'myVoice', 'radioEffect', 'traffic', 'copilotMode', 'lowMemory', 'gsxStand', 'gsxPushback', 'testChannel']) if (k in n) settings[k] = !!n[k];
     if (n.ptt && typeof n.ptt === 'object') settings.ptt = { kind: n.ptt.kind === 'pad' ? 'pad' : 'key', code: txt(n.ptt.code || 'Space', 30), pad: num(n.ptt.pad, -1, 16, -1), button: num(n.ptt.button, -1, 64, -1) };
     if ('radiusNm' in n) settings.radiusNm = num(n.radiusNm, 10, 150, settings.radiusNm);

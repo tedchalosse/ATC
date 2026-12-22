@@ -44,9 +44,11 @@ contextBridge.exposeInMainWorld('api',{
     Object.assign(s.settings,settings);
     s.traffic.cruise={enabled:settings.liveCruiseTraffic,confirmed:settings.liveCruiseTraffic ? 1 : 0,status:'ok'};
     if (settings.liveCruiseTraffic) s.traffic.flights=[{callsign:'CCA161',source:'adsb',status:'Issu d’ADS-B',kind:'ai'}];
+    s.settings.aeroDataBoxKey=settings.aeroDataBoxKey?'••••••••':'';
     if(settings.historyTraffic){s.settings.flyItalyKey=settings.flyItalyKey?'••••••••':'';s.traffic.history={enabled:true,status:'ok',eligible:1,confirmed:1,date:'2026-12-14',icao:'LFBD'};s.traffic.flights.push({callsign:'AFR327',source:'adsb-history',historical:true,kind:'ai',to:'LFBD',status:'Historique 2026-12-14 · parking simulé'});}
     return s;
   },
+  aeroDataBoxTest:async icao=>({status:'ok',airport:icao,cached:false,expiresAt:Date.now()+60000,counts:{departures:2,arrivals:1,operators:2,codeshared:0,unknownCodeshare:1,cancelled:0,unknownStatus:0,duplicates:0,modelReported:3,knownType:2,callsign:1,liveQuality:0,eligible:1,near:1,installed:0},rows:[{role:'dep',number:'XX123',other:'ZZZZ',time:Date.now(),revised:null,cs:null,type:'A320',status:'Expected'}]}),
   testTrafficDiagnostic:connected=>{
     const s=state(connected), at=Date.now();
     s.traffic.diagnostics={enabled:true,connected,models:false,nearestNm:17.5,totals:{confirmed:1,problem:1,pending:1},rows:[

@@ -299,6 +299,14 @@
       <label class="col">Clé API FlyItalyADSB (gratuite) <input type="password" id="sFlyItalyKey" autocomplete="off"></label>
       <p class="small"><a href="https://flyitalyadsb.com/data/api/" target="_blank" rel="noopener noreferrer">Obtenir une clé gratuite ↗</a>. La clé est conservée chiffrée sur ce PC. Heure réelle : les stationnements sont estimés à l’heure actuelle de l’aéroport, grâce aux arrivées/départs de son historique. Densité renforcée : les autres vols observés du jour peuvent compléter les parkings même hors heure. Les heures de référence sont indiquées ; les postes sont simulés à partir de la scène MSFS, et non observés en direct. Les contacts réels restent prioritaires. Simulation uniquement.</p>
       <p class="small">Flight data: <a href="https://flyitalyadsb.com/" target="_blank" rel="noopener noreferrer">FlyItalyADSB</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>. Positions historiques adaptées à la simulation.</p>
+      <h3>AeroDataBox / RapidAPI · horaires (diagnostic expérimental)</h3>
+      <label class="check"><input type="checkbox" id="sAeroDataBoxEnabled">Autoriser les tests manuels AeroDataBox sur ce PC</label>
+      <label class="col">Clé RapidAPI personnelle <input type="password" id="sAeroDataBoxKey" autocomplete="off"></label>
+      <p class="small">Enregistre les réglages, puis teste un aéroport. 1 appel FIDS TIER 2 par test hors cache de 15 min ; maximum 4 appels/jour UTC dans ATC. Le quota et les éventuels frais RapidAPI restent ceux de ton abonnement. Aucun appel automatique, aucun abonnement acheté, aucun avion injecté par ce diagnostic. Les horaires ne sont pas des positions live. Usage privé de simulation uniquement ; <a href="https://aerodatabox.com/terms" target="_blank" rel="noopener noreferrer">conditions AeroDataBox</a>.</p>
+      <label class="row">Aéroport ICAO <input id="adbAirport" maxlength="4" placeholder="LFQQ" autocomplete="off"></label>
+      <button id="adbTest" type="button" disabled>Tester AeroDataBox (1 requête)</button>
+      <p class="small" id="adbStatus" role="status">Enregistre l’activation et la clé pour tester.</p>
+      <div id="adbPreview" hidden></div>
       <label class="check"><input type="checkbox" id="sLiveTerminalTraffic">Approches réelles ADS-B aux aéroports du plan · expérimental</label>
       <p class="small">Jusqu’à deux avions IA repris d’adsb.lol, alignés en approche extérieure sur une piste identifiée de la scène MSFS (13–25 NM). Le suivi extérieur s’arrête avant la finale rapprochée (7 NM). Modèles FSLTL requis, injecteur fermé.</p>
       <label class="check"><input type="checkbox" id="sLiveTerminalNative">Essai de roulage IA après atterrissage · CDG 27R</label>

@@ -538,6 +538,10 @@ function fillForm(st) {
   $('sLiveTerminalTraffic').checked=st.liveTerminalTraffic === true;
   $('sLiveCruiseTraffic').checked = st.liveCruiseTraffic === true;
   $('sHistoryTraffic').checked=st.historyTraffic === true; $('sHistoryMotion').checked=st.historyMotion===true; $('sHistoryNative').checked=st.historyNative===true; $('sHistoryMode').value=st.historyMode||'real'; $('sFlyItalyKey').value=st.flyItalyKey||'';
+  $('sAeroDataBoxEnabled').checked=st.aeroDataBoxEnabled===true; $('sAeroDataBoxKey').value=st.aeroDataBoxKey||'';
+  $('adbTest').disabled=!(st.aeroDataBoxEnabled===true&&st.aeroDataBoxKey);
+  $('adbPreview').replaceChildren();$('adbPreview').hidden=true;$('adbStatus').textContent='Enregistre l’activation et la clé pour tester.';
+  if(!$('adbAirport').value&&S?.planApts?.dep?.icao)$('adbAirport').value=S.planApts.dep.icao;
   $('sTraffic').checked = st.traffic; $('sRadius').value = st.radiusNm; $('sMax').value = st.maxAi; $('sDensity').value = st.density;
   $('sCommunity').value = st.community || '';
 }
@@ -547,10 +551,35 @@ $('save').addEventListener('click', async () => {
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
     azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
     historyTraffic: $('sHistoryTraffic').checked, historyMotion:$('sHistoryMotion').checked, historyNative:$('sHistoryNative').checked, historyMode:$('sHistoryMode').value, flyItalyKey: $('sFlyItalyKey').value,
+    aeroDataBoxEnabled:$('sAeroDataBoxEnabled').checked,aeroDataBoxKey:$('sAeroDataBoxKey').value,
     liveGroundTraffic: $('sLiveGroundTraffic').checked, liveTerminalNative: $('sLiveTerminalNative').checked, liveToulouseNative: $('sLiveToulouseNative').checked, liveTerminalTraffic: $('sLiveTerminalTraffic').checked, liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value
   });
   formLoaded = false; render(s);
   $('saved').textContent = 'Réglages enregistrés.'; setTimeout(() => { $('saved').textContent = ''; }, 3000);
+});
+// A manual FIDS diagnostic is deliberately separate from the traffic list,
+// radar, radio and native movement engine. Never convert its rows to aircraft.
+let adbUiEpoch=0,adbExpiry=null;
+function clearAdbPreview(){++adbUiEpoch;clearTimeout(adbExpiry);$('adbPreview').replaceChildren();$('adbPreview').hidden=true;}
+for(const id of ['sAeroDataBoxEnabled','sAeroDataBoxKey','adbAirport'])$(id).addEventListener('input',clearAdbPreview);
+$('save').addEventListener('click',clearAdbPreview);
+$('adbTest').addEventListener('click',async()=>{
+ clearAdbPreview();const epoch=adbUiEpoch,icao=$('adbAirport').value.trim().toUpperCase();
+ if(!/^[A-Z]{4}$/.test(icao)){$('adbStatus').textContent='Saisis un code ICAO à 4 lettres.';return;}
+ if(!$('sAeroDataBoxEnabled').checked||!/^•+$/.test($('sAeroDataBoxKey').value)){ $('adbStatus').textContent='Enregistre d’abord l’activation et la clé.';return; }
+ const btn=$('adbTest');btn.disabled=true;$('adbStatus').textContent='Test AeroDataBox en cours…';
+ try{
+  const result=await window.api.aeroDataBoxTest(icao);
+  if(epoch!==adbUiEpoch)return;
+  const labels={disabled:'Diagnostic désactivé.', 'key-required':'Clé RapidAPI à enregistrer.', 'key-refused':'Clé refusée ou accès non disponible sur ton offre RapidAPI.',airport:'Code ICAO invalide.',busy:'Un test est déjà en cours.',cooldown:'Attends au moins 90 secondes entre deux requêtes.',budget:'Plafond journalier ATC atteint (4 requêtes).', 'rate-limited':'Quota RapidAPI atteint ou temporisation demandée. Aucun nouvel essai automatique.',unavailable:'Source indisponible ou réponse illisible.'};
+  if(result.status!=='ok'){$('adbStatus').textContent=labels[result.status]||'Test indisponible.';return;}
+  const c=result.counts;
+  $('adbStatus').textContent=icao+' · '+(result.cached?'cache local, aucun nouvel appel':'source reçue')+' · '+c.departures+' départs / '+c.arrivals+' arrivées · '+c.operators+' opérateur(s), '+c.codeshared+' codes partagés, '+c.unknownCodeshare+' opérateur(s) incertain(s) · '+c.cancelled+' annulés/déroutés · '+c.unknownStatus+' statuts inconnus · '+c.duplicates+' doublons/ambiguïtés · '+c.modelReported+' modèles déclarés, '+c.knownType+' types reconnus, '+c.callsign+' indicatifs valides, '+c.liveQuality+' données horaires qualité Live (pas de position) · '+c.eligible+' identités complètes, '+c.near+' proches de l’heure, '+c.installed+' livrées exactes référencées dans FSLTL. Aucune injection.';
+  const box=$('adbPreview'), title=document.createElement('p');title.className='small';title.textContent='Extrait local (horaires UTC déclarés par AeroDataBox, pas de trafic confirmé)';box.append(title);
+  for(const r of result.rows||[]){const p=document.createElement('p');p.className='small';p.textContent=(r.role==='dep'?'Départ vers ':'Arrivée de ')+r.other+' · '+r.number+' · '+new Date(r.time).toISOString().slice(11,16)+'Z'+(r.revised!==null&&r.revised!==r.time?' (révisé '+new Date(r.revised).toISOString().slice(11,16)+'Z)':'')+' · '+(r.cs||'Indicatif absent')+' · '+(r.type||'Type inconnu')+' · '+r.status;box.append(p);}
+  box.hidden=false;adbExpiry=setTimeout(()=>{clearAdbPreview();$('adbStatus').textContent='Diagnostic expiré. Lance un nouveau test si nécessaire.';},Math.max(0,result.expiresAt-Date.now()));
+ }catch{if(epoch===adbUiEpoch)$('adbStatus').textContent='Test indisponible.';}
+ finally{btn.disabled=!(S?.settings?.aeroDataBoxEnabled===true&&S?.settings?.aeroDataBoxKey);}
 });
 async function loadSchedules(fetchOnline) {
   const buttons = [$('scheduleImport'), $('scheduleFetch')];
