@@ -1,0 +1,87 @@
+name: Publier ATC Test.92 validée
+on:
+  push:
+    branches: ['publish-aerodatabox-0.1.0-test.92']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publish-aerodatabox-0.1.0-test.92'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/ATC
+      TARGET: d24121d0c7ee49d9efebdc0d32c68d20c12b33ac
+      V: 0.1.0-test.92
+      RUN: '51139925696'
+      ARTIFACT: '17580189863'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-aerodatabox-0.1.0-test.92"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="ATC-AeroDataBox-0.1.0-test.92" and .workflow_run.head_sha==$sha and .workflow_run.id==51139925696 and .expired==false and .digest=="sha256:77f8fc28a53a092bf7b71152ace90241c8b79f634c9b164e3ee4308212b16cb9"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "77f8fc28a53a092bf7b71152ace90241c8b79f634c9b164e3ee4308212b16cb9  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='ATC-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## ATC Test.92 — Trafic LAT indépendant + diagnostic AeroDataBox
+          - Deux places ATS prospectives pour favoriser un départ et une arrivée lorsque la capacité le permet ; aucune suppression des avions stationnés uniquement pour libérer cette réserve. Si la capacité ne permet qu'un seul mouvement, le départ déjà au poste est conservé.
+          - Admission expérimentale pendant le roulage lent sur une voie MSFS confirmée, loin des pistes et points d'arrêt, sans traversée de piste en attente ni clairance conflictuelle. Les contraintes de scène, modèle, séparation et priorité live restent applicables.
+          - Diagnostic plus détaillé : demande historique observée, places ATS disponibles, attentes liées à la phase du joueur, à la scène, à la piste, aux modèles ou au plafond. Aucun vol fictif fabriqué.
+          - Nouveau diagnostic AeroDataBox / RapidAPI indépendant de Navigraph, facultatif et désactivé par défaut. Réglages → Trafic → AeroDataBox : activer les tests manuels, saisir sa clé RapidAPI personnelle et enregistrer, choisir un ICAO puis Tester. La clé reste chiffrée sur le PC. Un appel FIDS TIER 2 par test hors cache de 15 minutes ; plafond local de 4 appels par jour UTC, délai minimal de 90 secondes, aucun appel en arrière-plan ni abonnement acheté. L'offre RapidAPI du pilote détermine ses éventuels frais.
+          - Distinction explicite entre horaires déclarés, qualité des données, opérateur, codes partagés, indicatifs et types identifiables. AeroDataBox ne crée aucun avion ni ne devient du trafic observé dans cette version : c'est un diagnostic avant intégration éventuelle des horaires, sous réserve de licence et d'un mode séparé.
+          Tests Windows, interface Electron, audio, installateur et manifeste de mise à jour validés ; comportement visuel et API personnelle à vérifier dans MSFS. Simulation privée uniquement. Canal Test exclusivement, Stable inchangée.
+          NOTES
+          MAIN_BEFORE=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          LATEST_BEFORE=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          if gh api "repos/$REPO/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "Tag déjà présent, aucune modification automatique." >&2
+            exit 1
+          fi
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          mkdir uploaded
+          gh release download "v$V" --repo "$REPO" --dir uploaded --pattern "*"
+          for file in dist/*; do cmp "$file" "uploaded/${file##*/}"; done
+          test "$(find uploaded -maxdepth 1 -type f | wc -l)" -eq 3
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$REPO/git/ref/tags/v$V" | jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha'
+          gh api "repos/$REPO/releases/tags/v$V" | jq -e --arg sha "$TARGET" '.prerelease==true and .draft==false and .target_commitish==$sha and (.assets|length)==3'
+          test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$MAIN_BEFORE"
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)" = "$LATEST_BEFORE"
+          echo "Release Test publiée, fichiers téléversés identiques, tag et main vérifiés."
