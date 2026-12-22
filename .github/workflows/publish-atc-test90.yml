@@ -1,0 +1,71 @@
+name: Publier ATC Test.90 validée
+on:
+  push:
+    branches: ['publish-taxi-yield-0.1.0-test.90']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publish-taxi-yield-0.1.0-test.90'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/ATC
+      TARGET: 3c1571cd87d9a18bf7b891191c50120764d77036
+      V: 0.1.0-test.90
+      RUN: '50985267804'
+      ARTIFACT: '17516423153'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-taxi-yield-0.1.0-test.90"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="ATC-Taxi-Yield-0.1.0-test.90" and .workflow_run.head_sha==$sha and .workflow_run.id==50985267804 and .expired==false and .digest=="sha256:22698b0ffcbc6dc9e9d82233da8b88e035fb511aa42ee1aaf1b94d10eda27ac8"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "22698b0ffcbc6dc9e9d82233da8b88e035fb511aa42ee1aaf1b94d10eda27ac8  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='ATC-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## ATC Test.90
+          - Roulage historique guidé : arrêt demandé si voie occupée, deux relevés de position arrêtée avant confirmation, reprise sur le même segment avec le même objet après libération confirmée. Retrait de secours si refus ou conflit imminent.
+          - Inclut la Test.89 non publiée : deux mouvements indépendants simultanés, protection des couloirs et réservation anticipée du prochain départ historique compatible.
+          - Les vrais échos ADS-B gardent la priorité. Aucune identité fictive.
+          Tests Windows et SimConnect simulé réussis ; arrêt expérimental des avions historiques guidés, à vérifier dans MSFS. Trafic ATS natif et live non concernés par ce nouvel arrêt.
+          Canal Test exclusivement. Stable inchangée. Simulation uniquement.
+          NOTES
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
