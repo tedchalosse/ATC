@@ -55,7 +55,8 @@ function fixture(events){
  await r.step({...geo.dest(end.threshold,end.hdg,.4),alt:197,gs:145,onGround:false,track:end.hdg},'takeoff 2');
  assert.equal(r.h.unit.stage,'airborne');assert(r.h.reservation());assert(r.logs.some(x=>x.includes('décollage')));
  await r.step({...geo.dest(end.threshold,end.hdg,2.4),alt:1000,gs:190,onGround:false,track:end.hdg},'enroute');assert(!r.h.reservation());
- await r.step({...geo.dest(end.threshold,end.hdg,9),alt:3000,gs:220,onGround:false,track:end.hdg},'enroute');assert.equal(r.h.count(),0);
+ await r.step({...geo.dest(end.threshold,end.hdg,9),alt:3000,gs:220,onGround:false,track:end.hdg},'enroute');assert.equal(r.h.count(),1);assert.equal(r.h.aircraft()[0].objectId,1);assert(r.h.aircraft()[0].nativeOutbound);assert(!r.h.reservation());
+ await r.step({...geo.dest(end.threshold,end.hdg,28),alt:7000,gs:250,onGround:false,track:end.hdg},'enroute');assert.equal(r.h.count(),0);
  now=base;r=fixture([arr]);await r.tick();assert.deepEqual(r.commands,['create-arr']);assert(r.h.reservation());assert.equal(r.h.aircraft().length,0);
  const approach=n=>({...geo.dest(end.threshold,(end.hdg+180)%360,n),alt:airport.alt+n*320,gs:155,onGround:false,track:end.hdg});
  await r.step(approach(17.5),'pattern');assert.equal(r.h.unit.stage,'approach');
