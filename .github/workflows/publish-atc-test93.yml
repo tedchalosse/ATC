@@ -1,0 +1,87 @@
+name: Publier ATC Test.93 validée
+on:
+  push:
+    branches: ['publish-cdg-via-0.1.0-test.93']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publish-cdg-via-0.1.0-test.93'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/ATC
+      TARGET: 35fcc3945821250347f6287a049c584ad858cbfe
+      V: 0.1.0-test.93
+      RUN: '51145821407'
+      ARTIFACT: '17583119137'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-cdg-via-0.1.0-test.93"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="ATC-CDG-VIA-0.1.0-test.93" and .workflow_run.head_sha==$sha and .workflow_run.id==51145821407 and .expired==false and .digest=="sha256:58b73b8416cba5a905b575210e1faaee98b4697c92a29dff4d716073acef4bc2"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "58b73b8416cba5a905b575210e1faaee98b4697c92a29dff4d716073acef4bc2  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='ATC-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## ATC Test.93 — Arrivée LFPG ILS 26L et anticipation
+          - Distinction LORNI 1W (guidage radar après PG520) et LORNI 3Y (via PG562 puis IG26L, 00h30–05h00 locale à l'IAF sur instruction ATC). Une ILS 26L générique n'est plus assimilée automatiquement à la VIA de nuit.
+          - Maintien des contraintes publiées si la VIA et la progression les justifient. Descente FL070 vers 4 000 ft seulement lorsque les observations fraîches et cohérentes confirment la géométrie et les marges nécessaires. Aucun passage de point inventé ; le MCDU Fenix n'est pas lu directement.
+          - Anticipation d'une approche rallongée si la hauteur et la distance restante rendent l'interception normale impraticable. Le garde-fou contre une interception trop haute reste actif ; la clairance précédente reste applicable tant que la situation n'est pas confirmée.
+          - Journal : VIA prévue, heure à l'IAF, segment et progression après PG562. Si un maintien persiste, fournir ces lignes du journal et la VIA réellement choisie dans le MCDU, ainsi que l'heure du simulateur.
+          - Reprend les améliorations trafic et le diagnostic AeroDataBox de Test.92.
+          Tests automatisés Windows, scénario de régression FL070/IG26L, interfaces Electron, audio, installateur et manifeste validés. Vol réel dans MSFS/Fenix à vérifier ; simulation uniquement. Canal Test exclusivement, Stable inchangée.
+          NOTES
+          MAIN_BEFORE=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          LATEST_BEFORE=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          if gh api "repos/$REPO/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "Tag déjà présent, aucune modification automatique." >&2
+            exit 1
+          fi
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          mkdir uploaded
+          gh release download "v$V" --repo "$REPO" --dir uploaded --pattern "*"
+          for file in dist/*; do cmp "$file" "uploaded/${file##*/}"; done
+          test "$(find uploaded -maxdepth 1 -type f | wc -l)" -eq 3
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$REPO/git/ref/tags/v$V" | jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha'
+          gh api "repos/$REPO/releases/tags/v$V" | jq -e --arg sha "$TARGET" '.prerelease==true and .draft==false and .target_commitish==$sha and (.assets|length)==3'
+          test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$MAIN_BEFORE"
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)" = "$LATEST_BEFORE"
+          echo "Release Test publiée, fichiers téléversés identiques, tag et main vérifiés."
