@@ -1,0 +1,71 @@
+name: Publier ATC Test.91 validée
+on:
+  push:
+    branches: ['publish-traffic-flow-0.1.0-test.91']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publish-traffic-flow-0.1.0-test.91'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/ATC
+      TARGET: 5ffb944a661c0eb6bdaccacbc24d509d8186e4cc
+      V: 0.1.0-test.91
+      RUN: '51003431029'
+      ARTIFACT: '17523249869'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-traffic-flow-0.1.0-test.91"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="ATC-Traffic-Flow-0.1.0-test.91" and .workflow_run.head_sha==$sha and .workflow_run.id==51003431029 and .expired==false and .digest=="sha256:150dede0821557b089660adde4201ece840d6b871ca95ce4c3fd23afc4464016"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "150dede0821557b089660adde4201ece840d6b871ca95ce4c3fd23afc4464016  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='ATC-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## ATC Test.91
+          - Roulage historique : suivi progressif du couloir libéré derrière un avion, attente aux intersections, arrêt/reprise si un autre appareil occupe la voie lorsque la séparation le permet.
+          - File ATS historique expérimentale : un départ reste au poste avec le même objet pour laisser passer une arrivée. Point d’arrêt confirmé par scènes et deux positions MSFS. Réservation unique de piste ; le moteur natif MSFS exécute le vol.
+          - Après un décollage confirmé, le même objet peut poursuivre sa montée hors de la zone sol, jusqu’à 25 NM du départ, 35 NM du joueur et huit minutes au maximum.
+          - Toutes les identités sont réellement observées ; positions et mouvements historiques simulés et identifiés.
+          Tests Windows et SimConnect simulé réussis ; essais visuels dans MSFS nécessaires. Canal Test exclusivement. Stable inchangée. Simulation uniquement.
+          NOTES
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
