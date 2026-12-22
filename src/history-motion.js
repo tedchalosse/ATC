@@ -60,6 +60,18 @@ function clear(move,own,traffic,now,radius){
  }
  return true;
 }
+// Sample the candidate segment at <=10m intervals. A 15m margin over
+// the 110m stationary separation covers sampling and local projection error.
+// Intersections, shared endpoints and parallel nearby paths all conflict.
+function conflicts(move,others){
+ if(!valid(move?.from)||!valid(move?.to))return true;
+ for(const other of others){
+  if(!valid(other?.from)||!valid(other?.to))return true;
+  const n=Math.max(1,Math.ceil(m(move.from,move.to)/10));
+  for(let i=0;i<=n;i++)if(distanceToSegment(geo.along(move.from,move.to,i/n),other.from,other.to)<125)return true;
+ }
+ return false;
+}
 function update(move,p,now){
  if(!p||!valid(p)||p.onGround!==true||!Number.isFinite(p.gs)||p.gs>15||!Number.isFinite(p.at)||now-p.at>10000||p.at>now+1000)return 'lost';
  if(now>move.deadline||!withinMotion(p,move))return 'lost';
@@ -73,4 +85,4 @@ function update(move,p,now){
  if(!move.verified&&now-move.started>20000)return 'lost';
  return move.verified?'moving':'pending';
 }
-module.exports={exitMove,taxiMove,clear,update};
+module.exports={exitMove,taxiMove,clear,conflicts,update};

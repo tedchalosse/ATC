@@ -19,11 +19,11 @@ function verifiedEnd(airport,end,role,type,closed=[]){
  if(role==='arr'&&!airport.ilsRunways?.includes(e.name))return null;
  return e;
 }
-function candidates(events,reference,airport,airports,ends,closed){
+function candidates(events,reference,airport,airports,ends,closed,{departureHorizon=24}={}){
  const eligible=[];
  for(const f of events||[]){
   const delta=(f.eventAt-reference)/MIN,role=f.role;
-  if(role==='dep'?(delta<5||delta>24):role==='arr'?(delta<4||delta>9):true)continue;
+  if(role==='dep'?(delta<5||delta>departureHorizon):role==='arr'?(delta<4||delta>9):true)continue;
   if(role==='dep'&&f.from!==airport.icao||role==='arr'&&f.to!==airport.icao)continue;
   const from=airports[f.from],to=airports[f.to],end=verifiedEnd(airport,ends[role],role,f.type,closed);
   if(!end||!apt(from)||!apt(to)||from.icao===to.icao||geo.nm(from,to)<65)continue;

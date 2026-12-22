@@ -52,6 +52,12 @@ const planned=net.historicalTaxiToRunway({...start,hdg:90},rw,{to:start},geo.des
 assert(planned?.holdingConfirmed&&planned.points[1].lon>start.lon,'après repoussage choisit la branche avant connectée');
 assert(!net.historicalTaxiToRunway({...start,hdg:90},rw,{to:geo.dest(start,0,50/1852)},geo.dest(start,180,80/1852)),'pas de trajet depuis un arrêt non confirmé');
 assert(net.historicalTaxiToRunway({...net.points[3],hdg:90},rw,{to:net.points[3]},geo.dest(start,180,80/1852)).atHold,'ne repart pas si le point d’arrêt est atteint');
+// Separated corridors can run concurrently; intersection or shared endpoint cannot.
+const crossing={from:geo.dest(exit,0,20/1852),to:geo.dest(exit,180,20/1852)};
+assert(M.conflicts(reverse,[crossing]));
+assert(M.conflicts(reverse,[{from:reverse.to,to:taxi}]));
+const far={from:geo.dest(reverse.from,0,.4),to:geo.dest(reverse.to,0,.4)};
+assert(!M.conflicts(reverse,[far]));
 async function run(){
  const ref=Date.parse('2026-12-14T18:00:00Z');
  const row={icao:'4d0099',callsign:'AFR208',t:'A320',from:{airport:'LFPG',time:(ref+10*60000)/1000,seen:'low'}};
@@ -84,4 +90,19 @@ async function rotation(){
  assert.deepEqual(commands,[{id:9,reverse:true}]);assert(h.claimed().has('AFR208'));assert(!h.claimed().has('AFR101'));
  assert.equal(created,1);assert.equal(removed,0);assert.equal(h.units.get('AFR208').id,9);
 }
-run().then(rotation).catch(e=>{console.error(e);process.exitCode=1;});
+async function concurrent(){
+ now=Date.parse('2026-12-21T18:00:00Z');
+ const ref=Date.parse('2026-12-14T18:00:00Z');
+ const apron=[stand,{...geo.dest(stand,90,.5),name:'A2',radius:22,hdg:90,commercial:true,linked:true},{...geo.dest(stand,90,1),name:'A3',radius:22,hdg:90,commercial:true,linked:true}];
+ const paths=apron.map(a=>({a,b:geo.dest(a,270,60/1852),parking:true}));
+ const flights=apron.map((a,i)=>({icao:'4d009'+i,callsign:'AFR20'+i,t:'A320',from:{airport:'LFPG',time:(ref+10*60000)/1000,seen:'low'}}));
+ let id=0;const objects=new Map(),commands=[];
+ const sim={objects:()=>objects,async createGroundObserved(_,f){objects.set(++id,{...f,hdg:f.track,gs:0,onGround:true,at:now});return id;},async remove(i){objects.delete(i);},async setGroundObservedWaypoint(i,to,kt,reverse){commands.push({i,to,reverse});}};
+ const h=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights}),arrivals:async()=>({status:'ok',flights:[]})},model:f=>({title:'AFR A320',type:f.type,livery:true}),clock:()=>now});
+ const tick=async()=>{user.at=now;user.simTime=now;for(const p of objects.values())p.at=now;await h.tick({enabled:true,airport,user,geometry:()=>({stands:apron,paths}),maxAi:8,motionEnabled:true,mode:'real',now});};
+ await tick();assert.equal(h.count(),3);
+ now+=6000;await tick();assert.equal(commands.length,2,'two independent pushbacks; not three');assert.equal(new Set(commands.map(c=>c.i)).size,2);
+ now+=1000;await tick();assert.equal(commands.length,2,'pending commands reserve both slots');
+ await h.clear();
+}
+run().then(rotation).then(concurrent).catch(e=>{console.error(e);process.exitCode=1;});

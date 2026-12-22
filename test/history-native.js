@@ -13,6 +13,9 @@ const dep={hex:'4d0099',callsign:'AFR208',type:'A320',airport:'LFQQ',date:'2026-
 const arr={hex:'4d0098',callsign:'AFR209',type:'A320',airport:'LFQQ',date:'2026-12-14',role:'arr',eventAt:reference+6*60000,from:'LFPG',to:'LFQQ'};
 const airports={LFQQ:airport,LFPG:other},ends={dep:end,arr:end};
 assert.equal(candidates([dep,arr],reference,airport,airports,ends,[]).length,2);
+const future={...dep,eventAt:reference+65*60000};
+assert.equal(candidates([future],reference,airport,airports,ends,[]).length,0,'not eligible to start ATS yet');
+assert.equal(candidates([future],reference,airport,airports,ends,[],{departureHorizon:90}).length,1,'reserve future observed departure before static parking');
 assert.equal(candidates([dep,arr],reference,airport,airports,ends,['08']).length,0);
 assert(!verifiedEnd({...airport,ilsRunways:[]},end,'arr','A320'));
 assert.equal(candidates([{...dep,to:'XXXX'}],reference,airport,airports,ends,[]).length,0);
@@ -87,6 +90,11 @@ function fixture(events){
  own.at=now;own.simTime=now;await hist.tick({enabled:true,airport,user:own,geometry:()=>({stands:[stand],paths:[]}),maxAi:4,mode:'real',nativeEnabled:true,airportDb:airports,nativeEnds:ends,now});
  assert.equal(hist.count(),1);assert.equal(staticCreations,0);assert(hist.claimed().has(dep.callsign));assert(!hist.reservation());
  await hist.clear();assert.equal(hist.count(),0);
+ const futureRow={...histRow,from:{...histRow.from,time:future.eventAt/1000}};
+ const early=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:[futureRow]}),arrivals:async()=>({status:'ok',flights:[]})},model:f=>({title:'AFR',type:f.type,livery:true}),nativePlan:(f,c)=>writeHistoryNative(temp,f,c),clock:()=>now});
+ await early.tick({enabled:true,airport,user:own,geometry:()=>({stands:[stand],paths:[]}),maxAi:4,mode:'real',nativeEnabled:true,airportDb:airports,nativeEnds:ends,now});
+ assert.equal(early.count(),0);assert.equal(staticCreations,0,'future native candidate must not become static');
+ await early.clear();
  fs.rmSync(temp,{recursive:true,force:true});
  console.log('ATS historique : départ, approche, toucher, dégagement, parking, réservations, contrôle contradictoire et priorité live validés par SimConnect simulé.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
