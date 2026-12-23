@@ -9,9 +9,10 @@ const http = require('http');
 const PORT = 47820;
 
 class Liaison {
-  constructor({ ctl, version, log, clearanceAudio = null, isLive = null, now = Date.now }) {
+  constructor({ ctl, version, log, clearanceAudio = null, isLive = null, chartsTraffic = null, now = Date.now }) {
     this.ctl = ctl;
     this.clearanceAudio = clearanceAudio;
+    this.chartsTraffic=chartsTraffic;
     this.version = version;
     this.log = log || (() => {});
     this.lastSeen = 0;
@@ -207,6 +208,17 @@ class Liaison {
     // pas d'accès depuis une page web (seul le logiciel Copilote appelle la liaison)
     if (req.headers.origin) return this.reply(res, 403, { error: 'refusé' });
     const url = (req.url || '').split('?')[0];
+    // Fixed local address prevents browser DNS-rebinding Host tricks. No Copilote
+    // connection side effect, no command, and no external source query.
+    if (req.method === 'GET' && url === '/tracker/traffic') {
+      if(req.headers.host!=='127.0.0.1:'+PORT||req.socket?.remoteAddress!=='127.0.0.1')
+        return this.reply(res,403,{error:'refusé'});
+      try {
+        const {meta}=require('./tracker-traffic');
+        const live=typeof this.isLive==='function'&&this.freshTelemetry();
+        return this.reply(res,200,live&&typeof this.chartsTraffic==='function'?this.chartsTraffic():meta('stale'));
+      }catch{return this.reply(res,503,{error:'indisponible'});}
+    }
     if (req.method === 'GET' && url === '/tracker/departure') return this.reply(res, 200, this.trackerDeparture());
     if (req.method === 'GET' && url === '/tracker/taxi-departure') return this.reply(res, 200, this.trackerTaxiDeparture());
     if (req.method === 'GET' && url === '/tracker/taxi-arrival') return this.reply(res, 200, this.trackerTaxiArrival());

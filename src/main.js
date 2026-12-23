@@ -37,6 +37,7 @@ const { LiveRunwaySource } = require('./live-runway-source');
 const { observe } = require('./live-runway-infer');
 const weatherRadar=require('./weather-radar');
 const { Liaison } = require('./liaison');
+const {makeFrame,readFrame}=require('./tracker-traffic');
 const { ClearanceAudio } = require('./clearance-audio');
 const { GsxRemote, bindPushback } = require('./gsx');
 
@@ -123,6 +124,16 @@ let fsltlInfo = { found: false, files: [] };
 const airports = Object.fromEntries(Object.entries(schedule.BUNDLED.airports)
   .map(([icao,a])=>[icao,{icao,name:a.name,lat:a.lat,lon:a.lon,alt:0}]));
 const observedAircraft = () => observedTraffic(settings.traffic,cruise?.aircraft(),terminal?.aircraft(),ground?.aircraft(),settings.historyTraffic?history?.aircraft():[]);
+// The export is a read-only cache of a normal ATC controller observation.
+// A newly imported OFP waits for its own completed traffic-loop pass.
+let chartsTrafficContext=null,chartsTrafficCache=null;
+function chartsTraffic(){
+ return readFrame(chartsTrafficCache,{plan:ctl?.plan,revision:ctl?.flightRevision,handle:sim?.handle,
+   enabled:settings.traffic,connected:!!sim?.connected&&!quitting,
+   options:{adsb:settings.liveCruiseTraffic===true,'adsb-terminal':settings.liveTerminalTraffic===true,
+    'adsb-ground':settings.liveGroundTraffic===true,'adsb-history':settings.historyTraffic===true}});
+}
+
 let importedSchedules = [];
 let scheduleLoading = false;
 const scheduleFile = () => path.join(dataDir(),'horaires-importes.json');
@@ -302,6 +313,7 @@ async function trafficLoop() {
   ticking = true;
   try {
     const flight = ctl.plan;
+    const revision=ctl.flightRevision,handle=sim.handle;
     const enabled = !!(flight && settings.liveCruiseTraffic && settings.traffic && sim.connected);
     const blocked = new Set([flight?.callsign].filter(Boolean));
     const groundAirport=()=>{const p=sim.user;if(!p)return null;
@@ -351,7 +363,9 @@ async function trafficLoop() {
       blocked:new Set([...blocked,...ground.claimed(),...terminal.claimed(),...cruise.claimed(),...realGround.map(c=>c.callsign),...realInbound.map(c=>c.callsign)]),
       blockedHex:new Set([...realGround,...realInbound].map(c=>c.hex)),contacts:observedTraffic(settings.traffic,ground.aircraft(),terminal.aircraft(),cruise.aircraft()),
       now:Date.now(),currentUser:()=>sim.user,continuityKey:flight,continuityCurrent:()=>!quitting&&sim.connected&&settings.historyNative===true&&settings.historyTraffic&&settings.traffic&&settings.historyMode===historyMode&&ctl.plan===flight,isCurrent:()=>!quitting&&!!ha&&sim.connected&&settings.historyTraffic&&settings.traffic&&ctl.plan===flight&&historyAirport()===ha});
-  } catch (e) { log('trafic : ' + (e.message || e)); } finally { ticking = false; }
+    if(flight&&ctl.plan===flight&&ctl.flightRevision===revision&&sim.connected&&sim.handle===handle)
+      chartsTrafficContext={plan:flight,revision,handle};
+  } catch (e) { chartsTrafficContext=null;chartsTrafficCache=null;log('trafic : ' + (e.message || e)); } finally { ticking = false; }
 }
 async function refreshLiveRunways() {
   if (runwayPolling || settings.followRealRunways !== true || !sim?.connected || !sim.user || !ctl?.plan) return;
@@ -381,8 +395,15 @@ function atcLoop() {
     const age = Date.now() - sim.user?.at;
     // Un paquet retenu par SimConnect n'est pas une nouvelle position du vol.
     ctl.historyReservation=history?.reservation()||null;
-    if (sim.connected && Number.isFinite(age) && age>=0 && age<=4000) ctl.tick(sim.user, observedAircraft());
+    if (sim.connected && Number.isFinite(age) && age>=0 && age<=4000) {
+      const own=sim.user,aircraft=observedAircraft(),plan=ctl.plan,revision=ctl.flightRevision,handle=sim.handle;
+      ctl.tick(own,aircraft);
+      if(chartsTrafficContext?.plan===plan&&chartsTrafficContext?.revision===revision&&chartsTrafficContext?.handle===handle&&ctl.plan===plan&&ctl.flightRevision===revision)
+        chartsTrafficCache={plan,revision,handle,frame:makeFrame({plan,own,aircraft,enabled:settings.traffic,connected:sim.connected})};
+      else chartsTrafficCache=null;
+    }
     else {
+      chartsTrafficCache=null;
       liaison?.invalidateLive();
       if (ctl.lastUser) ctl.tick(null, []);
     }
@@ -520,7 +541,7 @@ app.whenReady().then(async () => {
   }
   ctl.on('map', sendMap);
   ipcMain.handle('map-resend', () => sendMap(ctl.currentMap()));
-  liaison = new Liaison({ ctl, version: app.getVersion(), log, clearanceAudio, isLive:()=>sim.connected });
+  liaison = new Liaison({ ctl, version: app.getVersion(), log, clearanceAudio, isLive:()=>sim.connected, chartsTraffic });
   liaison.onChange = () => push();
   liaison.start();
   // GSX : le poste donné par le sol à l'arrivée est préparé dans GSX
@@ -667,7 +688,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { if (!s.connected) { cruise.reset(); terminal.reset(); ground.reset(); history.reset(); runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (!s.connected) { chartsTrafficContext=null; chartsTrafficCache=null; cruise.reset(); terminal.reset(); ground.reset(); history.reset(); runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.setTrafficFrames(settings.lowMemory);
   sim.start();
   if (settings.simbriefUser || process.env.ATC_DEMO_OFP) loadPlan();
