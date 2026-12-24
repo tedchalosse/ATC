@@ -43,6 +43,7 @@ app.whenReady().then(async () => {
   })()`);
   assert.deepEqual(r,[true,true,true,true,true,true,true,true,true]);
   // Test.95 visual radio: actual bubble renderer and fixture data, no operational transmissions.
+  console.log('Electron : radio et radar de base vérifiés, contrôle visuel Test.95 en cours.');
   await viewport(1280,720);
   const radioVisual = await win.webContents.executeJavaScript(`(() => {
     const e=id=>document.getElementById(id);
@@ -80,10 +81,15 @@ app.whenReady().then(async () => {
   assert.notEqual(radioVisual.displayBackground,'rgba(0, 0, 0, 0)');
   const fs=require('node:fs');
   fs.mkdirSync('dist/preview-radio', {recursive:true});
-  await win.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-  const screenshot=await devtools.sendCommand('Page.captureScreenshot',{format:'png'});
-  fs.writeFileSync('dist/preview-radio/radio-test95-1280x720.png',Buffer.from(screenshot.data,'base64'));
   console.log('Electron : fréquence active agrandie, fond atténué, contrôleur/pilote distingués et messages inchangés.');
+  await new Promise(resolve=>setTimeout(resolve,200));
+  const screenshot = await Promise.race([
+    win.webContents.capturePage(),
+    new Promise((_,reject)=>setTimeout(()=>reject(new Error('Capture Radio en attente après 10 s')),10000))
+  ]);
+  assert.ok(!screenshot.isEmpty(),'Capture Radio vide');
+  fs.writeFileSync('dist/preview-radio/radio-test95.png',screenshot.toPNG());
+  console.log('Electron : capture Radio enregistrée.');
   await win.webContents.executeJavaScript(`(() => {
     document.querySelector('[data-tab="radio"]').click();
     const chat = document.getElementById('chat');
