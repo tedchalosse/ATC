@@ -1,0 +1,101 @@
+name: Publier ATC Test.95 validée
+on:
+  push:
+    branches: ['publish-radio-visual-0.1.0-test.95']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publish-radio-visual-0.1.0-test.95'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/ATC
+      TARGET: 5997ddc8ef5902849604e789a7ae514dfd5fe9d0
+      V: 0.1.0-test.95
+      RUN: '51604827513'
+      ARTIFACT: '17776122667'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="preview-radio-visual-0.1.0-test.95"' run.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="ATC-Radio-Visuelle-0.1.0-test.95" and .workflow_run.head_sha==$sha and .workflow_run.id==51604827513 and .expired==false and .digest=="sha256:3802542275601c26777bba0c26e40d6d2a718fb71a146abd0ae9335d42f92d5a"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "3802542275601c26777bba0c26e40d6d2a718fb71a146abd0ae9335d42f92d5a  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='ATC-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## ATC Test.95 — Lisibilité de la radio
+          - Fréquence active plus grande, dans un afficheur radio et en MHz.
+          - Échanges contrôle, pilote, copilote et trafic distingués par des couleurs et libellés, sans modifier la chronologie ni les messages.
+          - Fond de cockpit légèrement atténué, panneaux lisibles. Mini-radar, commandes et disposition conservés.
+          - Inclut la liaison locale avec LAT Charts de Test.94 : trafic confirmé et frais uniquement, même plan de vol horodaté, aucune commande depuis Charts.
+          - Reprend les améliorations de Test.93. Aucun changement de logique ATC, de trafic ou de Copilote dans Test.95.
+          Tests automatisés Windows, écrans Electron à quatre tailles, audio, NSIS et manifeste validés ; essai réel MSFS restant. Simulation uniquement. Canal Test exclusivement, Stable inchangée.
+          NOTES
+          MAIN_BEFORE=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          LATEST_BEFORE=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          snapshot() {
+            gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s --arg t "v$V" 'add | map(select(.tag_name!=$t) | {id,tag_name,target_commitish,name,body,draft,prerelease,created_at,published_at,assets:(.assets | map({id,name,size,digest}) | sort_by(.id))}) | sort_by(.id)'
+          }
+          snapshot > releases-before.json
+          test "$MAIN_BEFORE" = "a8b3607525e8bbe86fbd9adb25f9f1cdffcfffc9"
+          test "$(jq length releases-before.json)" -eq 76
+          if gh api "repos/$REPO/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "Tag déjà présent, aucune modification automatique." >&2
+            exit 1
+          fi
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          echo "Création autorisée de la nouvelle préversion uniquement ; aucune autre publication modifiée."
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          mkdir uploaded
+          gh release download "v$V" --repo "$REPO" --dir uploaded --pattern "*"
+          for file in dist/*; do cmp "$file" "uploaded/${file##*/}"; done
+          test "$(find uploaded -maxdepth 1 -type f | wc -l)" -eq 3
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$REPO/git/ref/tags/v$V" | jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha'
+          gh api "repos/$REPO/releases/tags/v$V" | jq -e --arg sha "$TARGET" '.prerelease==true and .draft==false and .target_commitish==$sha and (.assets|length)==3'
+          test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$MAIN_BEFORE"
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)" = "$LATEST_BEFORE"
+          snapshot > releases-after.json
+          cmp releases-before.json releases-after.json
+          mkdir public-download
+          gh release download "v$V" --repo "$REPO" --dir public-download --pattern "*"
+          for file in dist/*; do cmp "$file" "public-download/${file##*/}"; done
+          test "$(find public-download -maxdepth 1 -type f | wc -l)" -eq 3
+          sha256sum public-download/*
+          echo "Release Test publiée, fichiers téléversés et téléchargés identiques, tag et main vérifiés."
