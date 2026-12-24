@@ -20,6 +20,20 @@ body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px;
 .radio-layout > .side { display:grid; grid-template-rows:auto minmax(0,1fr) minmax(178px,1fr); gap:8px; }
 #radio .freq { padding:8px 12px; }
 #radio .freq .box { padding:5px 8px; }
+#radio .radio-active { min-width:0; flex:1 1 270px; }
+#radio .radio-active > .lbl { margin-bottom:3px; }
+#radio .radio-active-line { display:flex; flex-wrap:wrap; align-items:center; gap:7px 12px; }
+#radio .radio-display {
+  display:inline-flex; align-items:baseline; gap:7px; padding:2px 9px 3px;
+  background:#0b141a; border:1px solid #395d68; border-radius:6px; white-space:nowrap;
+  box-shadow:inset 0 1px 5px #00000066;
+}
+#radio .freq .mhz {
+  font-size:clamp(34px,3.8vw,46px); line-height:1; font-variant-numeric:tabular-nums;
+  letter-spacing:.025em; color:#8ee4ed; text-shadow:0 0 8px #4cc7d62e;
+}
+#radio .freq .nm { margin-left:0; color:var(--flight-text); overflow-wrap:anywhere; }
+#radio .radio-unit { font:600 10px "Segoe UI",sans-serif; letter-spacing:.06em; color:var(--flight-muted); }
 #radio :is(.pad,.head) { padding:8px 10px; gap:6px; }
 #radio .btn { padding:6px 9px; }
 #radio .head { flex:none; }
@@ -55,7 +69,9 @@ body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px;
   #radio .nd-top h2 { font-size:15px; }
   #radio .nd-top small { margin-left:3px; }
   #radio .nd-top .btn { font-size:12px; }
-  #radio .freq .mhz { font-size:27px; }
+  #radio .freq .mhz { font-size:30px; }
+  #radio .radio-display { padding:1px 7px 2px; }
+  #radio .radio-active > .lbl { margin-bottom:2px; }
   #radio .sugg { max-height:57px; }
 }
 @media (max-width:740px) {
@@ -67,14 +83,27 @@ body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px;
 :is(#radio,#radar) .card,:is(#radio,#radar) .freq { color:var(--flight-text); background:var(--flight-panel); border:1px solid var(--flight-line); border-radius:7px; }
 :is(#radio,#radar) :is(h1,h2) { color:var(--flight-text); }
 :is(#radio,#radar) :is(p,.small,.kv span,.lbl,.bub .who) { color:var(--flight-muted); }
-#radio .freq .mhz { color:var(--flight-accent); } #radio .freq .box { background:var(--flight-field); }
+#radio .freq .box { background:var(--flight-field); }
 #radio :is(.head,.radio-compose) { border-color:var(--flight-line); border-style:solid; border-width:0 0 1px; }
 #radio .radio-compose { border-width:1px 0 0; }
 #radio .chat { height:auto; flex:1; min-height:0; padding:8px 10px; }
 #radio .bub { max-width:none; align-self:stretch; border-radius:6px; border:1px solid var(--flight-line); background:var(--flight-field); color:var(--flight-text); }
-#radio .bub.me { border-left:3px solid var(--flight-accent); }
-#radio .bub.tome { border-left:3px solid var(--flight-amber); background:#222d36; }
-#radio .bub.tome .who,.last-radio { color:var(--flight-amber); }
+#radio .bub { overflow-wrap:anywhere; }
+#radio .bub .who { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; margin-bottom:5px; }
+#radio .radio-tag {
+  padding:2px 6px; border-radius:4px; background:#243440; color:#d5e4ed;
+  border:1px solid #4b6575; font-size:10px; font-weight:700; line-height:1.2;
+  text-transform:uppercase; letter-spacing:.055em;
+}
+#radio .bub[data-role="controller"] { border-left:3px solid var(--flight-amber); background:#252c33; }
+#radio .bub[data-role="controller"] .radio-tag { background:#463628; color:#ffdaa0; border-color:#916b3d; }
+#radio .bub[data-role="pilot"] { border-left:3px solid var(--flight-accent); background:#172f3b; }
+#radio .bub[data-role="pilot"] .radio-tag { background:#1b3d48; color:#b9f1f5; border-color:#478491; }
+#radio .bub.other[data-role="controller"],#radio .bub.other[data-role="pilot"] { background:#141f29; }
+#radio .bub.other .radio-route { color:#b1bfcb; }
+#radio .bub.tome .radio-route,.last-radio { color:var(--flight-amber); }
+#radio .bub.me .radio-route { color:#b9e8ef; }
+#radio .radio-message { line-height:1.45; }
 #radio .bub.playing { outline:2px solid var(--flight-accent); }
 #radio .last-radio { font-weight:600; }
 :is(#radio,#radar) :is(.btn.ghost,input[type=text],select,.kv div,.mono,.q .me) { background:var(--flight-field); color:var(--flight-text); border:1px solid var(--flight-line); }
@@ -91,10 +120,10 @@ body:has(#radio:not([hidden])) > main { flex:1; min-height:0; padding:12px 16px;
 #radioBackdrop { display:none; }
 body:has(#radio:not([hidden])):has(#radioBackdrop:not([hidden])) > #radioBackdrop {
   display:block; position:fixed; inset:0; width:100%; height:100%;
-  object-fit:cover; object-position:center 55%; opacity:.72; pointer-events:none; z-index:0;
+  object-fit:cover; object-position:center 55%; opacity:.48; pointer-events:none; z-index:0;
 }
 body:has(#radio:not([hidden])):has(#radioBackdrop:not([hidden])) > :is(.top,.update,.tabs,main) { position:relative; z-index:1; }
 body:has(#radioBackdrop:not([hidden])) #radio :is(.freq,.radio-layout > .main > .card,.radio-clearance,.nd-card) {
-  background:rgb(18 31 43 / 82%);
+  background:rgb(18 31 43 / 86%);
 }
-body:has(#radioBackdrop:not([hidden])) #radio .radio-clearance { background:rgb(18 31 43 / 70%); }
+body:has(#radioBackdrop:not([hidden])) #radio .radio-clearance { background:rgb(18 31 43 / 78%); }

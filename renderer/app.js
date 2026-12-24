@@ -215,8 +215,13 @@ function bubble(m) {
   const d = document.createElement('div');
   const cls = m.kind === 'me' ? 'me' : m.kind === 'atc' ? 'tome' : 'other';
   const who = m.kind === 'me' ? `${m.byCopilot ? 'Copilote' : 'Vous'} → ${m.station}` : m.kind === 'atc' ? `${m.station} → vous` : m.kind === 'atc-ai' ? `${m.station} → ${m.to}` : `${m.from} → ${m.station}`;
+  // Presentation only: keep message chronology, attribution and audio exactly as received.
+  const role = m.kind === 'atc' || m.kind === 'atc-ai' ? 'controller' : m.kind === 'me' || m.kind === 'ai' ? 'pilot' : 'radio';
+  const label = m.kind === 'atc' ? 'Contrôle' : m.kind === 'me' ? (m.byCopilot ? 'Copilote' : 'Pilote') :
+    m.kind === 'atc-ai' ? 'Trafic · Contrôle' : m.kind === 'ai' ? 'Trafic · Pilote' : 'Radio';
   d.className = 'bub ' + cls;
-  d.innerHTML = `<div class="who">${esc(who)} · ${hm(m.at)}</div><div>${esc(m.text)}</div>`;
+  d.dataset.role = role;
+  d.innerHTML = `<div class="who"><span class="radio-tag">${esc(label)}</span><span class="radio-route">${esc(who)} · ${hm(m.at)}</span></div><div class="radio-message">${esc(m.text)}</div>`;
   const chat = $('chat');
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
   chat.appendChild(d);

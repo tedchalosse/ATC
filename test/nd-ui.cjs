@@ -42,6 +42,48 @@ app.whenReady().then(async () => {
     return out;
   })()`);
   assert.deepEqual(r,[true,true,true,true,true,true,true,true,true]);
+  // Test.95 visual radio: actual bubble renderer and fixture data, no operational transmissions.
+  await viewport(1280,720);
+  const radioVisual = await win.webContents.executeJavaScript(`(() => {
+    const e=id=>document.getElementById(id);
+    document.querySelector('[data-tab="radio"]').click();
+    window.api.testConnection(true);
+    const at=Date.now();
+    const rows=[
+      {kind:'me',station:'Aquitaine Approche',at,text:'LAT5345, niveau 100.'},
+      {kind:'atc',station:'Aquitaine Approche',at,text:'LAT5345, poursuivez la descente.'},
+      {kind:'me',byCopilot:true,station:'Aquitaine Approche',at,text:'LAT5345, bien reçu.'},
+      {kind:'atc-ai',station:'Aquitaine Approche',to:'AFR327',at,text:'AFR327, rappelez en finale.'},
+      {kind:'ai',from:'AFR327',station:'Aquitaine Approche',at,text:'AFR327, <img src=x> en finale.'}
+    ].map(bubble);
+    const control=getComputedStyle(rows[1]), pilot=getComputedStyle(rows[0]), trafficControl=getComputedStyle(rows[3]), trafficPilot=getComputedStyle(rows[4]);
+    return {
+      labels:rows.map(r=>r.querySelector('.radio-tag').textContent),
+      roles:rows.map(r=>r.dataset.role),
+      ownDistinct:control.borderLeftColor!==pilot.borderLeftColor&&control.backgroundColor!==pilot.backgroundColor,
+      trafficDistinct:trafficControl.borderLeftColor!==trafficPilot.borderLeftColor,
+      chronological:rows.every((r,i)=>i===0||rows[i-1].nextElementSibling===r),
+      escaped:rows[4].querySelector('img')===null&&rows[4].querySelector('.radio-message').textContent.includes('<img src=x>'),
+      last:e('lastRadioInstruction').textContent,
+      freq:e('fMhz').textContent,
+      frequencySize:parseFloat(getComputedStyle(e('fMhz')).fontSize),
+      backdropOpacity:parseFloat(getComputedStyle(e('radioBackdrop')).opacity),
+      displayBackground:getComputedStyle(e('fMhz').closest('.radio-display')).backgroundColor
+    };
+  })()`);
+  assert.deepEqual(radioVisual.labels,['Pilote','Contrôle','Copilote','Trafic · Contrôle','Trafic · Pilote']);
+  assert.deepEqual(radioVisual.roles,['pilot','controller','pilot','controller','pilot']);
+  assert.ok(radioVisual.ownDistinct&&radioVisual.trafficDistinct&&radioVisual.chronological&&radioVisual.escaped,JSON.stringify(radioVisual));
+  assert.equal(radioVisual.last,'LAT5345, poursuivez la descente.');
+  assert.equal(radioVisual.freq,'119.275');
+  assert.ok(radioVisual.frequencySize >= 40 && radioVisual.backdropOpacity === .48);
+  assert.notEqual(radioVisual.displayBackground,'rgba(0, 0, 0, 0)');
+  const fs=require('node:fs');
+  fs.mkdirSync('dist/preview-radio', {recursive:true});
+  await win.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  const screenshot=await devtools.sendCommand('Page.captureScreenshot',{format:'png'});
+  fs.writeFileSync('dist/preview-radio/radio-test95-1280x720.png',Buffer.from(screenshot.data,'base64'));
+  console.log('Electron : fréquence active agrandie, fond atténué, contrôleur/pilote distingués et messages inchangés.');
   await win.webContents.executeJavaScript(`(() => {
     document.querySelector('[data-tab="radio"]').click();
     const chat = document.getElementById('chat');
