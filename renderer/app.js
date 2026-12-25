@@ -243,7 +243,7 @@ function renderTrafficDiagnostic() {
     const hint=[];
     const budget=tInfo?.capacity;
     if(budget)hint.push('Objets MSFS '+(budget.ground+budget.terminal+budget.cruise+budget.history)+'/'+budget.max+' · densité '+budget.density+' % · sol '+budget.ground+', approche '+budget.terminal+', croisière '+budget.cruise+', historique '+budget.history+' (objets demandés/attribués, distincts des positions confirmées)');
-    const reasonLabels={existing:'déjà suivis',cap:'plafond (non examinés)',perPass:'limite par lecture (non examinés)',context:'contexte changé',age:'écho trop ancien',identity:'identité déjà réservée',player:'distance de sécurité joueur',traffic:'distance/autre trafic',cooldown:'nouvel essai différé',model:'modèle absent',refused:'création refusée',incompatible:'axe/altitude/vitesse incompatibles',termData:'mesure position/cap incomplète',termIdentity:'indicatif non compatible',termDuplicate:'identité ADS-B ambiguë ou dupliquée',termAge:'mesure trop ancienne',termSpeed:'vitesse finale incompatible',termAlt:'altitude finale incompatible',termVertical:'descente finale non établie',termRange:'hors plage finale 10,5–25 NM',termHeading:'cap non aligné',termAxis:'hors axe final',termSlope:'pente finale incompatible',ambiguous:'piste ambiguë',rayon:'hors rayon',radius:'hors rayon',standSize:'poste trop petit/absent',standFree:'aucun poste libre compatible',excluded:'identité déjà suivie ou réservée',protected:'départ natif protégé',identite:'indicatif non compatible',position:'position/cap incomplet',niveauVitesse:'niveau/vitesse',ancien:'ancien',vertical:'montée/descente',niveauRelatif:'écart de niveau',separation:'séparation'};
+    const reasonLabels={vectorData:'mesure ADS-B incomplète',vectorAge:'mesure terminal >5 s',vectorSpeed:'vitesse terminal hors 145–215 kt',vectorAlt:'altitude terminal hors enveloppe',vectorVertical:'variation verticale incompatible',vectorType:'type avion inconnu',vectorIdentity:'identité déjà suivie ou ambiguë',vectorPair:'attend deux mesures cohérentes',vectorRunway:'zone piste protégée',vectorSeparation:'séparation terminal',vectorModel:'modèle exact absent',vectorRefused:'création terminal refusée',existing:'déjà suivis',cap:'plafond (non examinés)',perPass:'limite par lecture (non examinés)',context:'contexte changé',age:'écho trop ancien',identity:'identité déjà réservée',player:'distance de sécurité joueur',traffic:'distance/autre trafic',cooldown:'nouvel essai différé',model:'modèle absent',refused:'création refusée',incompatible:'axe/altitude/vitesse incompatibles',termData:'mesure position/cap incomplète',termIdentity:'indicatif non compatible',termDuplicate:'identité ADS-B ambiguë ou dupliquée',termAge:'mesure trop ancienne',termSpeed:'vitesse finale incompatible',termAlt:'altitude finale incompatible',termVertical:'descente finale non établie',termRange:'hors plage finale 10,5–25 NM',termHeading:'cap non aligné',termAxis:'hors axe final',termSlope:'pente finale incompatible',ambiguous:'piste ambiguë',rayon:'hors rayon',radius:'hors rayon',standSize:'poste trop petit/absent',standFree:'aucun poste libre compatible',excluded:'identité déjà suivie ou réservée',protected:'départ natif protégé',identite:'indicatif non compatible',position:'position/cap incomplet',niveauVitesse:'niveau/vitesse',ancien:'ancien',vertical:'montée/descente',niveauRelatif:'écart de niveau',separation:'séparation'};
     const counts=(o,skip=[])=>Object.entries(o||{}).filter(([k,n])=>!skip.includes(k)&&Number.isFinite(n)&&n>0).map(([k,n])=>n+' '+(reasonLabels[k]||k)).join(', ');
     const admission=(s)=>s?.admission?' · '+(s.admission.created||0)+' créé(s) lors de la lecture/du passage'+(counts(s.admission,['created','seen','candidates'])?' · '+counts(s.admission,['created','seen','candidates']):''):'';
     const modes=[
@@ -254,10 +254,11 @@ function renderTrafficDiagnostic() {
     for(const [mode,label,waiting] of modes)if(mode?.enabled) {
       const status={waiting,off:waiting,search:'recherche en cours',cooldown:'nouvelle lecture en attente',
         cap:'plafond atteint',clock:'heure MSFS trop différente de l’heure réelle',telemetry:'position MSFS non disponible', 'no-match':'aucun contact compatible','rate-limited':'quota atteint',rate_limited:'quota atteint',unavailable:'source indisponible','map-missing':'plan de roulage MSFS indisponible',ok:'source ADS-B reçue'};
-      const detail=mode.sample&&(mode===tInfo?.terminal||mode===tInfo?.cruise)?' · '+mode.sample.received+' échos reçus, '+mode.sample.eligible+' compatibles, '+mode.confirmed+' position(s) confirmée(s)'+(Number.isInteger(mode.sample.capacity)?' / plafond '+mode.sample.capacity:'')+(Number.isInteger(mode.sample.reconciled)?', '+mode.sample.reconciled+' recoupé(s)':'')+(counts(mode.sample.rejected)?' · filtre : '+counts(mode.sample.rejected):'')+admission(mode.sample):'';
+      const detail=mode.sample&&(mode===tInfo?.terminal||mode===tInfo?.cruise)?' · '+mode.sample.received+' échos reçus, '+mode.sample.eligible+' compatibles, '+(mode===tInfo?.terminal?Math.max(0,mode.confirmed-(mode.vectorConfirmed||0)):mode.confirmed)+' position(s) confirmée(s)'+(Number.isInteger(mode.sample.capacity)?' / plafond '+mode.sample.capacity:'')+(Number.isInteger(mode.sample.reconciled)?', '+mode.sample.reconciled+' recoupé(s)':'')+(counts(mode.sample.rejected)?' · filtre : '+counts(mode.sample.rejected):'')+admission(mode.sample):'';
       hint.push(label+' : '+(status[mode.status]||'en attente')+detail);
       if(mode===tInfo?.terminal){const live=(mode.radarObservations||[]).length, s=mode.sample;
-        hint.push('Terminal : '+live+' observé(s) sur radar, non injecté(s) · symbole turquoise ADS-B seul, dernière position mesurée, retrait après 18 s'+(s&&Number.isInteger(s.radarReceived)&&Number.isFinite(s.observedAt)?' · '+s.radarReceived+' mesure(s) au dernier relevé '+new Date(s.observedAt).toISOString().slice(11,19)+'Z':'')+' · STAR/vecteurs non reconstruits sans preuve');}
+        hint.push('Terminal : '+live+' observé(s) sur radar, non injecté(s) · symbole turquoise ADS-B seul, dernière position mesurée, retrait après 18 s'+(s&&Number.isInteger(s.radarReceived)&&Number.isFinite(s.observedAt)?' · '+s.radarReceived+' mesure(s) au dernier relevé '+new Date(s.observedAt).toISOString().slice(11,19)+'Z':'')+' · STAR/vecteurs non reconstruits sans preuve');
+        const v=mode.vectorStats;if(mode.burst?.active||v)hint.push('Terminal 3D : '+(mode.vectorConfirmed||0)+' mouvement(s) MSFS confirmé(s)'+(v?' · '+v.measured+' mesure(s) fraîches, '+v.paired+' paires cohérentes, '+v.eligible+' trajectoire(s) admissible(s), '+v.created+' création(s)'+(counts(v.rejected)?' · '+counts(v.rejected):''):'')+' · segment court vérifié, aucune piste/trajectoire inventée');}
     }
     const sample=tInfo?.ground?.sample;
     if(tInfo?.ground?.enabled&&sample){
@@ -300,6 +301,30 @@ $('openTrafficDiag').addEventListener('click',()=>{
   renderTrafficDiagnostic();
 });
 $('trafficDiagFilter').addEventListener('change',renderTrafficDiagnostic);
+
+// Mode expérimental, action explicite et temporaire. Pas d'activation implicite.
+const burstReasons={off:'inactif',stopped:'arrêté',context:'attend le terminal du vol en heure réelle',expired:'20 min écoulées',reserve:'réserve quota protégée',limited:'quota/délai fournisseur atteint',failure:'source indisponible',day:'nouveau jour UTC'};
+let burstAction=false,burstMessage='';
+function renderBurst(){
+ const b=S?.traffic?.terminal?.burst,button=$('terminalBurstToggle'),status=$('terminalBurstStatus');
+ const enabled=!!(S?.traffic?.terminal?.enabled&&b);
+ button.hidden=!enabled;status.hidden=!enabled;
+ if(!enabled)return;
+ const active=b.active===true;
+ button.textContent=active?'Arrêter le suivi terminal 3D':'Suivi terminal 3D · 20 min';
+ button.disabled=burstAction||(!active&&(!b.available||b.limited||b.remainingBudget<=0));
+ const left=active?Math.max(0,Math.ceil((b.expires-Date.now())/60000)):0;
+ status.textContent=active?'Suivi '+b.icao+' · '+left+' min · '+b.requests+'/'+b.maxRequests+' lectures · '+(S.traffic.terminal.vectorConfirmed||0)+' mouvement(s) 3D confirmé(s) · arrêt sur absence de mesure':
+   'Suivi terminal renforcé '+(burstReasons[b.reason]||'inactif')+' · 1 lecture/15 s, jusqu’à 80 requêtes/20 min · réserve de 100 requêtes conservée'+(burstMessage?' · '+burstMessage:'');
+}
+$('terminalBurstToggle').addEventListener('click',async e=>{
+ if(!e.isTrusted||burstAction||!window.api.terminalBurst)return;
+ const activate=S?.traffic?.terminal?.burst?.active!==true;
+ burstAction=true;burstMessage='';renderBurst();
+ try{const r=await window.api.terminalBurst(activate);if(!r?.ok)burstMessage=burstReasons[r?.reason]||'activation refusée';}
+ catch{burstMessage='commande indisponible';}
+ finally{burstAction=false;renderBurst();}
+});
 
 // Chaque catégorie de réglages garde ses contrôles et tient dans le panneau.
 function showSettingsCategory(index) {
@@ -691,7 +716,8 @@ function render(s) {
     cooldown:'en attente',unavailable:'données indisponibles','map-missing':'plan de roulage MSFS indisponible',search:'recherche',waiting:'attend le vol et l’heure réelle',clock:'heure MSFS décalée',telemetry:'position MSFS non disponible','no-match':'aucun contact compatible',cap:'plafond atteint',off:'en attente'};
   if(cruiseInfo?.enabled)$('scheduleSummary').textContent += ' · ADS-B : '+cruiseInfo.confirmed+' confirmé(s), '+(cruiseStatus[cruiseInfo.status] || 'en attente');
   const terminal=s.traffic.terminal;
-  if(terminal?.enabled)$('scheduleSummary').textContent += ' · Approche ADS-B : '+terminal.observed+' compatible(s) finale, '+terminal.confirmed+' injecté(s) confirmé(s), '+(terminal.radarObservations||[]).length+' radar seul · '+(cruiseStatus[terminal.status]||'en attente');
+  renderBurst();
+  if(terminal?.enabled)$('scheduleSummary').textContent += ' · Approche ADS-B : '+terminal.observed+' compatible(s) finale, '+Math.max(0,terminal.confirmed-(terminal.vectorConfirmed||0))+' finale(s) MSFS, '+(terminal.vectorConfirmed||0)+' terminal 3D, '+(terminal.radarObservations||[]).length+' radar seul · '+(cruiseStatus[terminal.status]||'en attente');
   const ground=s.traffic.ground;
   if(ground?.enabled)$('scheduleSummary').textContent += ' · Sol '+(ground.icao||'aéroport')+' : '+ground.observed+' observé(s), '+ground.confirmed+' confirmé(s) · '+(cruiseStatus[ground.status]||'en attente');
   if(s.traffic.history?.enabled)$('scheduleSummary').textContent += ' · '+historyLabel(s.traffic.history);

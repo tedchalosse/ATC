@@ -2,6 +2,7 @@
 const {contextBridge,ipcRenderer} = require('electron');
 let stateListener,txListener;
 let runwayState;
+let burstFixture=null,burstCalls=[];
 let previewActive=false;
 let pttFixture=null,pttResponse='no-match',pttCalls=[];
 const previewGeometry=()=>({paths:[],stands:[]}); // uniquement image réelle + télémétrie de démonstration
@@ -26,6 +27,27 @@ contextBridge.exposeInMainWorld('api',{
   testPttCalls:()=>pttCalls.slice(),
   listen:async(wav,scope)=>{pttCalls.push({kind:'listen',bytes:wav.byteLength,scope});return {status:pttResponse,scope,language:pttFixture?.voice.recognition.locale,text:pttResponse==='success'?'Tricolore three one four six, ready for approach':''};},
   say:async(text,intent,byVoice,scope)=>{pttCalls.push({kind:'say',text,byVoice,scope});return {ok:true};},
+  testBurstSetup:()=>{const s=state(true),at=Date.now();burstCalls=[];
+   Object.assign(s.sim.user,{lat:60.411,lon:11.18949,alt:4544,ialt:4544,hdg:153,magHdg:153,gs:190,onGround:false});
+   s.airports={arr:{icao:'ENGM',lat:60.1939,lon:11.1004,runways:[]}};
+   s.atc.plan={callsign:'LAT3146',origin:{icao:'LFPG'},dest:{icao:'ENGM'},steps:[]};
+   s.traffic.terminal={enabled:true,status:'ok',observed:0,confirmed:0,vectorConfirmed:0,radarObservations:[],burst:{active:false,available:true,reason:'off',remainingBudget:250,maxRequests:80}};
+   s.traffic.diagnostics={enabled:true,connected:true,models:true,totals:{confirmed:0,pending:0,problem:0},rows:[]};
+   burstFixture=s;stateListener(s);
+  },
+  terminalBurst:async activate=>{
+   burstCalls.push(activate);if(!burstFixture)return {ok:false,reason:'context'};
+   const s=burstFixture,b=s.traffic.terminal.burst;
+   Object.assign(b,{active:activate,reason:activate?'active':'stopped',icao:activate?'ENGM':null,expires:activate?Date.now()+20*60000:null,requests:activate?2:0});
+   if(activate){
+     const at=Date.now(),a={lat:60.31,lon:11.29,alt:5900,hdg:190,gs:180,seenAt:at,source:'adsb-terminal',terminalVector:true,objectId:812,callsign:'SAS201'};
+     s.aircraft=[a];s.traffic.flights=[{callsign:'SAS201',to:'ENGM',type:'B738',source:'adsb-terminal',status:'Terminal observé · déplacement MSFS confirmé',kind:'ai'}];
+     Object.assign(s.traffic.terminal,{confirmed:1,vectorConfirmed:1,vectorStats:{measured:2,paired:1,eligible:1,created:1,rejected:{vectorPair:1}}});
+     s.traffic.diagnostics.totals.confirmed=1;
+   }else{s.aircraft=[];s.traffic.flights=[];Object.assign(s.traffic.terminal,{confirmed:0,vectorConfirmed:0,vectorStats:null});s.traffic.diagnostics.totals.confirmed=0;}
+   stateListener(s);return {ok:true,reason:b.reason};
+  },
+  testBurstCalls:()=>burstCalls.slice(),
   testConnection:connected=>{previewActive=false;stateListener(state(connected));},
   testAiClearancePreview:messages=>{
     previewActive=true;

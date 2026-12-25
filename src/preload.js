@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   browse: () => ipcRenderer.invoke('browse'),
   openLog: () => ipcRenderer.invoke('open-log'),
   save: (s) => ipcRenderer.invoke('save', s),
+  terminalBurst: activate => ipcRenderer.invoke('terminal-burst',activate),
   aeroDataBoxTest: icao => ipcRenderer.invoke('aerodatabox-test', icao),
   voiceTest: () => ipcRenderer.invoke('voice-test'),
   installUpdate: () => ipcRenderer.invoke('install-update'),

@@ -310,6 +310,24 @@ function loadTaxi() {
   }
 }
 
+// Explicit burst can only be armed at a real-time terminal of the current
+// simulator flight. No persistent opt-in and no hidden request on launch.
+function terminalBurstContext(now=Date.now()){
+  const u=sim?.user,flight=ctl?.plan;
+  if(!flight||!sim?.connected||!settings.traffic||!settings.liveTerminalTraffic||
+    !Number.isFinite(u?.at)||now-u.at< -1000||now-u.at>9000||
+    !Number.isFinite(u.simTime)||Math.abs(now-u.simTime)>900000||
+    !Number.isFinite(u.lat)||!Number.isFinite(u.lon))return null;
+  const airport=[ctl.arr,ctl.dep].filter(a=>supportsTerminalTraffic(a)&&geo.nm(u,a)<=32&&
+    (u.onGround||Number.isFinite(u.alt)&&u.alt>=Math.max(-1000,a.alt-1000)&&u.alt<=a.alt+12000))
+    .sort((a,b)=>geo.nm(u,a)-geo.nm(u,b))[0];
+  return airport?{airport,flight}:null;
+}
+function synchronizeBurst(now=Date.now()){
+  const context=terminalBurstContext(now);
+  liveRunwaySource.syncTerminalBurst(context?.airport.icao??null,context?.flight??null);
+  return liveRunwaySource.terminalBurstStatus();
+}
 // ---------- boucles ----------
 let ticking = false;
 async function trafficLoop() {
@@ -326,10 +344,14 @@ async function trafficLoop() {
     };
     const nearbyAirport = () => [ctl.arr,ctl.dep].filter(a => supportsTerminalTraffic(a) && sim.user && geo.nm(sim.user,a)<=32)
       .sort((a,b)=>geo.nm(sim.user,a)-geo.nm(sim.user,b))[0] || null;
-    const ga=groundAirport();
+    const ga=groundAirport(),burst=synchronizeBurst();
     // Request a common airport snapshot only when both opted-in modes can
     // legitimately use it. A disabled mode never broadens the ground query.
-    liveRunwaySource.setSharedAirport(flight&&settings.traffic&&sim.connected&&settings.liveGroundTraffic&&settings.liveTerminalTraffic&&ga&&nearbyAirport()?.icao===ga.icao?ga.icao:null);
+    // In a user-armed burst, prepare the ground projection of the SAME 29-NM
+    // report before landing; ground injection eligibility is still unchanged.
+    const sharedApt=flight&&settings.traffic&&sim.connected&&settings.liveGroundTraffic&&settings.liveTerminalTraffic?
+      (ga&&nearbyAirport()?.icao===ga.icao?ga.icao:burst.active&&nearbyAirport()?.icao===burst.icao?burst.icao:null):null;
+    liveRunwaySource.setSharedAirport(sharedApt);
     const historyAirport=()=>{const p=sim.user;if(!p)return null;const pool=[ctl.dep,ctl.arr].filter(a=>supportsGroundAirport(a)&&geo.nm(p,a)<=12&&(p.onGround||Number.isFinite(p.alt)&&p.alt-a.alt<5500));return pool.find(a=>a.icao===history.airport)||pool.sort((a,b)=>geo.nm(p,a)-geo.nm(p,b))[0]||null;};
     const ha=historyAirport();
     await ground.tick({user:sim.user,airport:ga,geometry:()=>ctl.taxiNets?.get(ga?.icao)?.mapGeometry(),
@@ -354,7 +376,8 @@ async function trafficLoop() {
     await terminal.tick({user:sim.user,airport,end,ends,now:Date.now(),maxAi:settings.maxAi,scheduled:cruise.count()+ground.count()+history.count(),
       enabled:!!(flight && settings.liveTerminalTraffic && settings.traffic && sim.connected),density:settings.density,radiusNm:settings.radiusNm,
       blocked:new Set([...blocked,...cruise.claimed(),...ground.claimed(),...history.claimed()]),contacts:observedTraffic(settings.traffic,cruise.aircraft(),ground.aircraft(),history.aircraft()),currentUser:()=>sim.user,
-      nativeEnabled:nativeAllowed(),nativeAllowed,continuityKey:flight,scheduledFlights:nativeAllowed() ? mergeFlights(initialSchedules,importedSchedules) : [],airportDb:airports,
+      nativeEnabled:nativeAllowed(),nativeAllowed,continuityKey:flight,burstSession:burst.active&&airport?.icao===burst.icao?burst.id:null,
+       burstCurrent:()=>{const s=synchronizeBurst();return s.active&&s.id===burst.id&&s.icao===airport?.icao;},scheduledFlights:nativeAllowed() ? mergeFlights(initialSchedules,importedSchedules) : [],airportDb:airports,
       isCurrent:()=>!quitting && sim.connected && sim.user && settings.liveTerminalTraffic && settings.traffic && ctl.plan===flight &&
         airport && end && nearbyAirport()===airport && chooseEnds().map(e=>e.name).sort().join(',')===endsKey});
     // Real observations always have priority. Reserve capacity and remove a
@@ -436,10 +459,10 @@ function state() {
   const trafficDiag=summarizeTraffic([terminal?.diagnostics?.(u,now),cruise?.diagnostics?.(u,now),ground?.diagnostics?.(u,now),history?.diagnostics?.(u,now)],
     {enabled:settings.traffic,connected:sim?.connected,models:fsltlInfo.found,now});
   const frameStats=settings.lowMemory && sim?.framePressure.state();
-  const visible = observedAircraft();
+  const visible = observedAircraft(),burst=synchronizeBurst();
   // Observation-only, distinct from all simulator-confirmed positions. Never passed to ctl.tick, Charts, native traffic or radio.
   const terminalRadar=terminal?.radar.view({user:u,now,key:ctl?.plan,enabled:!!(settings.traffic&&settings.liveTerminalTraffic&&sim?.connected&&ctl?.plan),radiusNm:settings.radiusNm,
-    blocked:new Set([ctl?.plan?.callsign,...visible.map(a=>a.callsign)].filter(Boolean))})||[];
+    blocked:new Set([ctl?.plan?.callsign,...visible.map(a=>a.callsign),...(terminal?.claimed()||[])].filter(Boolean))})||[];
   return {
     version: app.getVersion(),
     gsxConnected: !!gsx?.connected, pushStatus: ctl?.phase === 'push' ? pushStatus : '',
@@ -459,7 +482,7 @@ function state() {
       sourceSnapshot:liveRunwaySource.diagnostics(visible),
       capacity:{max:settings.maxAi,density:settings.density,ground:ground?.count()||0,terminal:terminal?.count()||0,cruise:cruise?.count()||0,history:history?.count()||0},
       cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length,sample:cruise?.sampleSummary||null},
-      terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length,radarObservations:terminalRadar,sample:terminal?.sampleStats||null},
+      terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length,vectorConfirmed:visible.filter(a=>a.terminalVector===true).length,vectorStats:terminal?.vectors.stats||null,burst:{...burst,available:!!terminalBurstContext(now)},radarObservations:terminalRadar,sample:terminal?.sampleStats||null},
       ground:{enabled:settings.liveGroundTraffic,icao:ground?.airportIcao||null,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
       history:{enabled:settings.historyTraffic,mode:settings.historyMode,status:history?.status,icao:history?.airport,date:history?.date,eligible:history?.eligible||0,confirmed:historyRows.length,stats:history?.stats||null},
       fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows,historyRows)
@@ -519,6 +542,7 @@ app.whenReady().then(async () => {
   ground=new GroundTraffic({sim,source:liveGroundSource,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false,exactType:true}),log});
   history=new HistoryTraffic({sim,source:flyItaly,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false,exactType:true}),nativePlan:(f,c)=>plan.writeHistoryNative(path.join(dataDir(),'plans'),f,c),log});
   terminal = new TerminalTraffic({sim,source:liveRunwaySource,model:observedModel,
+    vectorModel:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false,exactType:true}),
     nativePlan:(c,origin,airport,end)=>plan.writeTerminal(path.join(dataDir(),'plans'),c.callsign,origin,airport,end,c),log});
   cruise = new CruiseTraffic({sim,source:liveRunwaySource,model:observedModel,log,
     ...createCruiseRadio(()=>ctl,()=>sim.user,()=>radioEpoch)});
@@ -654,6 +678,13 @@ app.whenReady().then(async () => {
     } catch (e) { return {error:e.message}; }
     finally { scheduleLoading = false; }
   });
+  ipcMain.handle('terminal-burst',async(event,activate)=>{
+    if(!win||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||typeof activate!=='boolean')return {ok:false,reason:'context'};
+    if(!activate){liveRunwaySource.stopTerminalBurst('stopped');await terminal.vectors.clear('arrêt demandé');push();return {ok:true,reason:'stopped'};}
+    const context=terminalBurstContext();
+    if(!context)return {ok:false,reason:'context'};
+    const result=liveRunwaySource.startTerminalBurst(context.airport.icao,context.flight);push();return result;
+  });
   ipcMain.handle('aerodatabox-test',async(event,icao)=>{
     if(!win||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)return {status:'disabled'};
     return aeroDataBox.test(typeof icao==='string'?icao.trim().toUpperCase():'');
@@ -701,6 +732,7 @@ app.whenReady().then(async () => {
     if ('density' in n) settings.density = num(n.density, 0, 100, settings.density);
     voice.setKey(settings.azureKey, settings.azureRegion);
     if(!settings.traffic||!settings.liveGroundTraffic||!settings.liveTerminalTraffic)liveRunwaySource.setSharedAirport(null);
+    if(!settings.traffic||!settings.liveTerminalTraffic){liveRunwaySource.stopTerminalBurst('context');void terminal.vectors.clear('mode terminal désactivé');}
     sim.setTrafficFrames(settings.lowMemory);
     ctl.setSettings({ lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true });
     if (wasFollowing !== settings.followRealRunways) {
@@ -712,7 +744,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { if (!s.connected) { liveRunwaySource.setSharedAirport(null); chartsTrafficContext=null; chartsTrafficCache=null; cruise.reset(); terminal.reset(); ground.reset(); history.reset(); runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (!s.connected) { liveRunwaySource.stopTerminalBurst('context');liveRunwaySource.setSharedAirport(null); chartsTrafficContext=null; chartsTrafficCache=null; cruise.reset(); terminal.reset(); ground.reset(); history.reset(); runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.setTrafficFrames(settings.lowMemory);
   sim.start();
   if (settings.simbriefUser || process.env.ATC_DEMO_OFP) loadPlan();

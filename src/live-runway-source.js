@@ -3,6 +3,7 @@
 // https://www.adsb.lol/docs/open-data/api (ODbL 1.0, pas de clé).
 const geo=require('./geo');
 const {DepartureObservation}=require('./departure-observation');
+const {TerminalBurst,INTERVAL:BURST_INTERVAL}=require('./terminal-burst');
 const HOST = 'https://api.adsb.lol';
 const RADIUS_NM = 10;
 const MAX_BYTES = 192 * 1024;
@@ -89,11 +90,29 @@ class LiveRunwaySource {
     this.sharedPauseUntil=0;
     this.sharedRequests=0;
     this.sharedReuses=0;
+    this.terminalBurst=new TerminalBurst();
   }
   rollDay(t=this.now()) {
     const day=Math.floor(t/DAY_MS);
-    if(day!==this.bucket){this.bucket=day;this.count=0;this.sharedRequests=0;this.sharedReuses=0;}
+    if(day!==this.bucket){if(this.bucket!==-1)this.terminalBurst.stop('day');this.bucket=day;this.count=0;this.sharedRequests=0;this.sharedReuses=0;}
   }
+  startTerminalBurst(icao,key){
+    const now=this.now();this.rollDay(now);
+    const previous=this.terminalBurst.session;
+    const r=this.terminalBurst.start(icao,key,now,this.count,now<this.limitedUntil);
+    if(r.ok&&!previous){for(const k of ['terminal:'+icao,'shared:'+icao])if(this.airports.has(k))this.airports.set(k,Math.min(this.airports.get(k),now+BURST_INTERVAL));}
+    return r;
+  }
+  stopTerminalBurst(reason){this.terminalBurst.stop(reason);}
+  syncTerminalBurst(icao,key){
+    const now=this.now();this.rollDay(now);
+    return this.terminalBurst.sync(icao,key,now,this.count,now<this.limitedUntil);
+  }
+  terminalBurstStatus(){
+    const now=this.now();this.rollDay(now);
+    return this.terminalBurst.view(now,this.count,now<this.limitedUntil);
+  }
+  burstFor(icao){const now=this.now();this.rollDay(now);return this.terminalBurst.active(icao,now,this.count,now<this.limitedUntil);}
   // Only the main traffic loop may opt in when both local modes are enabled.
   // Change of airport/option invalidates all reusable views immediately.
   setSharedAirport(icao) {
@@ -120,7 +139,7 @@ class LiveRunwaySource {
       return {...cached.views[role],shared:true,reused:true};
     }
     const epoch=this.sharedEpoch;
-    const sample=await this.sample(apt,{shared:true,radius:29,elevation:finite(apt?.alt,-500,15000)?apt.alt:0});
+    const sample=await this.sample(apt,{shared:true,fast:!!this.burstFor(apt?.icao),radius:29,elevation:finite(apt?.alt,-500,15000)?apt.alt:0});
     if(this.sharedEpoch!==epoch||this.sharedAirport!==apt.icao)return empty('cooldown');
     if(sample.status==='unavailable'){
       // A dense airport can exceed the existing 1 MiB cap. Fall back to the
@@ -144,7 +163,7 @@ class LiveRunwaySource {
     return await this.sharedView(apt,'ground')??this.sample(apt,{ground:true,radius:5});
   }
   async sampleTerminal(apt) {
-    return await this.sharedView(apt,'terminal')??this.sample(apt,{terminal:true,radius:29,elevation:finite(apt?.alt,-500,15000)?apt.alt:0});
+    return await this.sharedView(apt,'terminal')??this.sample(apt,{terminal:true,fast:!!this.burstFor(apt?.icao),radius:29,elevation:finite(apt?.alt,-500,15000)?apt.alt:0});
   }
   async sample(apt, mode={}) {
     if(!apt || typeof apt.icao!=='string' || !/^[A-Z0-9]{4}$/.test(apt.icao) ||
@@ -154,7 +173,8 @@ class LiveRunwaySource {
     if(t<this.limitedUntil || this.count>=LOCAL_DAILY_MAX)return empty('rate-limited');
     if(this.inFlight || t<this.nextRequest || t<(this.airports.get(key)||0))return empty('cooldown');
     for(const [k,until] of this.airports)if(until<=t)this.airports.delete(k);
-    this.airports.set(key,t+(mode.cruise ? 120_000 : mode.shared ? SHARED_INTERVAL : mode.ground ? 45_000 : AIRPORT_INTERVAL));
+    if(mode.fast&&!this.terminalBurst.reserve(apt.icao,t,this.count,t<this.limitedUntil))return empty('cooldown');
+    this.airports.set(key,t+(mode.fast?BURST_INTERVAL:mode.cruise ? 120_000 : mode.shared ? SHARED_INTERVAL : mode.ground ? 45_000 : AIRPORT_INTERVAL));
     this.inFlight=true;
     this.nextRequest=t+MIN_INTERVAL;
     this.count++;
@@ -166,6 +186,7 @@ class LiveRunwaySource {
       const response=await this.fetcher(url,{signal:ctl.signal,redirect:'error',headers:{Accept:'application/json','User-Agent':'Les-Ailes-Tricolores-ATC (MSFS runway observations)'}});
       if(response.status===429) {
         this.limitedUntil=this.now()+retryDelay(response.headers.get('retry-after'),this.now());
+        this.terminalBurst.stop('limited');
         if(response.body)void response.body.cancel().catch(()=>{});
         return empty('rate-limited');
       }
@@ -235,6 +256,7 @@ class LiveRunwaySource {
       }
       return {status:'ok',aircraft,observedAt,...(mode.terminal?radarPacket(raw.ac,apt,mode.elevation,Number.isFinite(n)):{}),...(mode.ground?{groundReceived:raw.ac.filter(a=>a?.alt_baro==='ground').length, presentHex:raw.ac.filter(a=>/^[0-9a-f]{6}$/i.test(a?.hex||'')).map(a=>a.hex.toLowerCase())}:{})};
     } catch(e) {
+      if(mode.fast)this.terminalBurst.stop('failure');
       this.nextRequest=Math.max(this.nextRequest,this.now()+FAILURE_INTERVAL);
       return empty('unavailable');
     } finally {clearTimeout(timeout);this.inFlight=false;}
