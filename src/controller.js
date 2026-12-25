@@ -13,6 +13,7 @@ const lilleInitial=require('./lille-initial');
 const haneda = require('./haneda');
 const approach = require('./approach');
 const goAround = require('./go-around');
+const missedNav=require('./missed-approach-navdata');
 const { sequence: sequenceArrival, order: arrivalOrder, aligned: alignedArrival, sceneAxes: arrivalSceneAxes } = require('./arrival-sequence');
 const { vector: spacingVectorPlan } = require('./spacing-vector');
 const { publishedInitialClimb } = require('./departure-climb');
@@ -74,7 +75,7 @@ class Controller extends EventEmitter {
   reset() {
     this.flightRevision = (this.flightRevision || 0) + 1;
     // Une rotation ne réutilise ni la dernière trame, ni le trajet au sol de la précédente.
-    this.lastUser = null; this.aircraft = []; this.taxiRunway = null;
+    this.lastUser = null; this.aircraft = []; this.taxiRunway = null; this.missedTrafficEvidence=null;
     for (const t of this.timers || []) clearTimeout(t); // réponses en attente du vol précédent : annulées
     this.manualSid = null; this.manualRunways = {}; this.clearanceDeparture = null; this.clearancePlan = null; this.plan = null; this.descentProfile = null; this.dep = null; this.arr = null;
     this.centerCur = null; this.centerChannel = null; this.centerAt = 0;
@@ -105,11 +106,68 @@ class Controller extends EventEmitter {
       (previous.generatedAt || null) === (plan.generatedAt || null) &&
       (previous.generatedAt != null || JSON.stringify([previous.route,previous.origin.runway,previous.dest.runway,previous.sid,previous.star]) ===
         JSON.stringify([plan.route,plan.origin.runway,plan.dest.runway,plan.sid,plan.star]));
-    if (!keep) { this.reset(); this.plan = plan; this.squawk = squawkFor(plan.callsign + plan.origin.icao + plan.dest.icao); this.phase = 'gate'; }
-    else { this.manualSid = null; this.plan = plan; }
+    const protectingMissed=!keep&&previous&&plan&&previous.callsign===plan.callsign&&previous.origin.icao===plan.origin.icao&&
+      previous.dest.icao===plan.dest.icao&&this.lastUser?.onGround===false&&
+      (this.flags.missed?.strict||this.flags.missedStrictRejoin);
+    if(protectingMissed){
+      // A regenerated same-aircraft OFP in flight cannot silently end a missed approach.
+      this.invalidateMissedProcedure();this.flightRevision++;this.manualSid=null;this.plan=plan;
+    }
+    else if (!keep) { this.reset(); this.plan = plan; this.squawk = squawkFor(plan.callsign + plan.origin.icao + plan.dest.icao); this.phase = 'gate'; }
+    else {
+      if(previous.dest.runway!==plan.dest.runway||previous.dest.approach!==plan.dest.approach)this.invalidateMissedProcedure();
+      this.manualSid = null; this.plan = plan;
+    }
     this.descentProfile = descent.profile(plan,this.arr);
   }
   setAirports(dep, arr) { if (dep) this.dep = dep; if (arr) { this.arr = arr; if(this.plan)this.descentProfile=descent.profile(this.plan,arr); } }
+  // FMC confirmation is a pilot report, never a SimBrief or GPS assumption.
+  invalidateMissedProcedure(){
+    delete this.flags.missedConfirmation;
+    if(this.flags.missed?.strict){this.flags.missed.procedure=null;this.flags.missed.completed=false;}
+    if(this.flags.missedStrictRejoin){
+      this.flags.missed=this.flags.missedStrictRejoin;
+      this.flags.missed.procedure=null;this.flags.missed.completed=false;
+      this.flags.ilsPending=false;this.flags.ilsReady=false;this.expect=null;
+      delete this.flags.missedStrictRejoin;delete this.flags.missedRejoin;
+    }
+  }
+  missedProfiles(){
+    return missedNav.profiles(this.arr,this.plan,this.arrRwy?.name).filter(p=>this.now()-p.dataAt>=0&&this.now()-p.dataAt<12*3600000);
+  }
+  missedProfile(identity=this.flags.missed?.procedure?.identity||this.flags.missedStrictRejoin?.procedure?.identity||this.flags.missedConfirmation?.identity){
+    return this.missedProfiles().find(p=>p.identity===identity)||null;
+  }
+  missedConfirmed(){
+    const p=this.missedProfile(),s=this.flags.missedConfirmation;
+    return p&&s&&s.identity===p.identity&&s.dataAt===p.dataAt&&s.revision===this.flightRevision&&
+      this.now()-s.at>=0&&this.now()-s.at<15*60000?p:null;
+  }
+  missedFresh(user=this.lastUser){
+    const t=user?.at??user?.seenAt;
+    return user?.onGround===false&&Number.isFinite(t)&&t<=this.now()+1000&&this.now()-t<=8000&&Number.isFinite(user.ialt);
+  }
+  missedEvidenceFresh(kind){
+    const e=this.missedTrafficEvidence,now=this.now(),t=e?.[kind+'At'];
+    return this.settings.traffic===true&&e?.airport===this.plan?.dest.icao&&Number.isFinite(t)&&now-t>=0&&now-t<=17000;
+  }
+  // An approach clearance is not a landing clearance. Ground polling begins
+  // inside 8 NM; require terminal evidence at rejoin and ground evidence
+  // separately before authorizing landing.
+  missedTrafficFresh(){return this.missedEvidenceFresh('terminal');}
+  missedGroundFresh(){return this.missedEvidenceFresh('ground');}
+  confirmMissedFmc(identity){
+    const p=this.missedProfile(identity);
+    if(!p||!this.missedFresh()||!this.phaseIs('approach','final')||this.flags.missed)return false;
+    this.flags.missedConfirmation={identity:p.identity,dataAt:p.dataAt,revision:this.flightRevision,at:this.now()};
+    return true;
+  }
+  confirmMissedDone(){
+    const m=this.flags.missed,p=this.missedProfile();
+    if(!m?.strict||m.stage!=='rejoin'||!m.procedure||!p||p.identity!==m.procedure.identity||p.dataAt!==m.procedure.dataAt||
+      !m.terminalSeen||!this.missedFresh()||this.station!=='approach'||this.flags.needCheckin)return false;
+    m.completed=true;return true;
+  }
   // réseau de roulage lu dans le simulateur
   setTaxi(icao, raw) {
     const apt = [this.dep, this.arr].find((a) => a && a.icao === icao);
@@ -548,12 +606,25 @@ class Controller extends EventEmitter {
   // text : ce qu'il a dit/écrit ; fromButton : message tout prêt (intention connue)
   pilotSays(text, intentHint, byVoice, byCopilot) {
     if (!this.plan) return { ok: false, error: 'Chargez d’abord votre plan SimBrief.' };
+    let missedOffer=null;
+    if(['missedfmc','misseddone'].includes(intentHint)){
+      if(byCopilot)return {ok:false,error:'Confirmation pilote requise'};
+      missedOffer=this.suggestions().find(x=>x.intent===intentHint&&x.text===text);
+      if(!missedOffer)return {ok:false,error:'Confirmation non disponible'};
+    }
     const st = this.current(this.lastUser);
     const taxiVoice = (!intentHint || intentHint==='readback') && this.taxiReadbackVoice(text,st);
     this.tx('me', st, { text, say: taxiVoice || this.spoken(text, st.lang) }, { byVoice: !!byVoice, byCopilot: !!byCopilot });
     this.lastUserTx = this.now();
     const heard = ATIS.letterIn(text);
     if (heard) this.atisAck[this.phaseIs('gate', 'cleared', 'push', 'taxi', 'holding', 'takeoff', 'departure', 'climb') ? 'dep' : 'arr'] = heard;
+    // Only the explicit, currently offered pilot action can confirm FMC or
+    // completion; never a copilot-generated readback or a guessed intent.
+    if(missedOffer){
+      const ok=intentHint==='missedfmc'?this.confirmMissedFmc(missedOffer.identity):this.confirmMissedDone();
+      if(ok&&intentHint==='misseddone')this.say('approach','arr',[st.lang==='fr'?'reçu, attendez nouvelle approche':'roger, expect another approach']);
+      return {ok,intent:intentHint};
+    }
     const p = pilot.parse(text);
     if (intentHint) p.intent = intentHint;
     this.handle(p);
@@ -634,6 +705,15 @@ class Controller extends EventEmitter {
         (this.phaseIs('approach','final') || this.phase==='descent' && this.station==='approach')) {
       add('goaround', fr ? `${st}, ${cs}, remettons les gaz` : `${st}, ${cs}, going around`);
     }
+    const missed=this.flags.missed;
+    if(!missed&&this.phaseIs('approach','final')&&this.missedFresh()){
+      for(const p of this.missedProfiles())if(p.identity!==this.missedConfirmed()?.identity)
+        out.push({intent:'missedfmc',identity:p.identity,text:fr?`Je confirme au FMC ${p.label}`:`I confirm FMC ${p.label}`});
+    }
+    if(missed?.strict&&missed.stage==='rejoin'&&missed.procedure&&missed.terminalSeen&&!missed.completed&&
+      this.station==='approach'&&!this.flags.needCheckin&&this.missedFresh())
+      add('misseddone',fr?`Procédure interrompue terminée, prêt pour une nouvelle approche ${missed.procedure.label}`:
+        `Missed approach completed, ready for another ${missed.procedure.label} approach`);
     add('sayagain', fr ? `${st}, ${cs}, répétez` : `${st}, ${cs}, say again`);
     const seen = new Set();
     return out.filter((x) => (seen.has(x.text) ? false : seen.add(x.text)));
@@ -1279,6 +1359,11 @@ class Controller extends EventEmitter {
       this.flags.missed.stage = 'rejoin';
       const rwy = this.arrRwy?.name;
       if (rwy) this.recordTrackerArrival(rwy, 'expected');
+      if(this.flags.missed.strict){
+        const p=this.flags.missed.procedure;
+        return this.say('approach','arr',[p?(fr?'identifié, poursuivez la remise de gaz publiée, annoncez la procédure terminée avant une nouvelle approche':'radar contact, continue published missed approach, report completion before another approach'):
+          (fr?'identifié, procédure non vérifiée, annoncez vos intentions ; nouvelle approche non confirmée':'radar contact, procedure unverified, advise intentions; no approach clearance')]);
+      }
       if (!approach.ilsProfile(this.plan?.dest.icao, rwy, this.arr, this.plan?.dest.approach)) {
         return this.say('approach','arr',[fr ?
           'identifié, poursuivez la procédure publiée si disponible, annoncez vos intentions ; nouvelle approche non confirmée' :
@@ -1361,7 +1446,7 @@ class Controller extends EventEmitter {
 
   tryDirectRequest(fix) {
     if (!this.plan || !this.phaseIs('descent', 'approach') || this.station !== 'approach' ||
-        this.expect || this.flags.needCheckin || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt ||
+        this.expect || this.flags.needCheckin || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt || this.flags.missed || this.flags.missedStrictRejoin ||
         this.arrivalSpacing?.issuedAt || !this.arrRwy ||
         RW.closedSet(this.settings.closed,RW.ends(this.arr?.runways || [])).has(this.arrRwy.name)) return false;
     const fr = this.lang() === 'fr', lang = fr ? 'fr' : 'en';
@@ -1969,11 +2054,12 @@ class Controller extends EventEmitter {
     }
     const st = this.arrivalRunwayTraffic(e);
     const ahead=st.ahead;
-    if (!st.free || ahead.length || st.uncertain.length) {
+    const groundUnknown=!!this.flags.missedArrivalGuard&&!this.missedGroundFresh();
+    if (!st.free || ahead.length || st.uncertain.length || groundUnknown) {
       this.flags.waitLanding = true;
       if (asked || !this.flags.toldContinue) {
         this.flags.toldContinue = true;
-        return this.say('tower', 'arr', [fr ? 'continuez l’approche' : 'continue approach', ahead.length ? (fr ? `, numéro ${ahead.length + 1}` : `, number ${ahead.length + 1}`) : st.uncertain.length && st.free ? (fr ? ', contact trafic perdu, piste non confirmée libre' : ', traffic contact lost, runway not confirmed clear') : (st.reserved&&!st.on.length?(fr?', piste réservée au trafic IA':', runway reserved for AI traffic'):(fr ? ', piste occupée' : ', runway occupied'))]);
+        return this.say('tower', 'arr', [fr ? 'continuez l’approche' : 'continue approach', ahead.length ? (fr ? `, numéro ${ahead.length + 1}` : `, number ${ahead.length + 1}`) : st.uncertain.length && st.free ? (fr ? ', contact trafic perdu, piste non confirmée libre' : ', traffic contact lost, runway not confirmed clear') : groundUnknown && st.free ? (fr ? ', piste non confirmée libre' : ', runway not confirmed clear') : (st.reserved&&!st.on.length?(fr?', piste réservée au trafic IA':', runway reserved for AI traffic'):(fr ? ', piste occupée' : ', runway occupied'))]);
       }
       return undefined;
     }
@@ -1998,13 +2084,16 @@ class Controller extends EventEmitter {
     this.arrivalSpacing = null;
     for (const k of ['landingCleared','waitLanding','toldContinue','ilsReady','ilsPending','ilsTooHigh','ilsVectorAt','estimatedDescent',
       'needCheckin','approachCheckin','arrivalBriefRunway','missedRejoin','missedTraffic','arrivalVector','descentHoldReason','spokenStarHold',
-      'hanedaTerminalDescent','hanedaTooHigh','arrivalRunwayWatch']) delete this.flags[k];
+      'hanedaTerminalDescent','hanedaTooHigh','missedArrivalGuard']) delete this.flags[k];
+    if(this.plan.dest.icao!=='ENGM')delete this.flags.arrivalRunwayWatch;
     this.spacingVector=null;this.arrivalSpacing=null;
-    const now=this.now();
+    const now=this.now(),strict=this.plan.dest.icao==='ENGM',published=strict?this.missedConfirmed():null;
+    delete this.flags.missedConfirmation;
+    delete this.flags.missedStrictRejoin;
     this.flags.goAroundAt = now;
     delete this.flags.goAroundTrace;
     this.flags.missed = { stage:'climb', role, started:detected?.started ?? now, startAlt:detected?.startAlt ?? this.lastUser?.ialt,
-      sampleAt:this.lastUser?.at ?? this.lastUser?.seenAt ?? now, left:false };
+      sampleAt:this.lastUser?.at ?? this.lastUser?.seenAt ?? now, left:false,strict,procedure:published,terminalSeen:false,completed:false };
     this.emit('arrivalDiagnostic',{phase:this.phase,reason:ordered?(uncertain?'missed-runway-unconfirmed':'missed-runway-occupied'):detected?'missed-climb-detected':'missed-pilot-reported',runway:rwy});
     this.phase = 'approach';
     this.recordTrackerArrival(rwy, 'expected');
@@ -2012,9 +2101,13 @@ class Controller extends EventEmitter {
     return this.say(role,'arr',[ordered ? (uncertain ? (fr ? 'remettez les gaz, je répète, remettez les gaz, piste non confirmée libre' : 'go around, I say again, go around, runway not confirmed clear') : (fr ? 'remettez les gaz, je répète, remettez les gaz, piste occupée' : 'go around, I say again, go around, runway occupied')) :
       detected ? (fr ? 'remise de gaz détectée, ancienne autorisation annulée' : 'go-around detected, previous clearance cancelled') :
       (fr ? 'remise de gaz reçue' : 'going around acknowledged'), ',',
+      published ? (fr?'montez suivant la procédure publiée de remise de gaz':'climb via the published missed approach') :
       verified ? (fr ? 'montez suivant la procédure publiée de remise de gaz' : 'climb via the published missed approach') :
       (fr ? 'suivez la procédure publiée de remise de gaz si disponible, sinon annoncez vos intentions' :
-        'follow the published missed approach if available, otherwise advise intentions')]);
+        'follow the published missed approach if available, otherwise advise intentions'),
+      published&&this.missedFresh()&&this.lastUser.ialt<published.initialFt-200?',':'',
+      published&&this.missedFresh()&&this.lastUser.ialt<published.initialFt-200?(fr?'montez à':'climb to'):'',
+      published&&this.missedFresh()&&this.lastUser.ialt<published.initialFt-200?P.altitude(published.initialFt,lang):'']);
   }
 
   detectGoAround(user) {
@@ -2045,6 +2138,13 @@ class Controller extends EventEmitter {
     if (!Number.isFinite(sampleAt) || sampleAt<=m.sampleAt || sampleAt>this.now()+1000 ||
         this.now()-sampleAt>8000 || !Number.isFinite(user.ialt)) return;
     m.sampleAt=sampleAt;
+    if(m.strict&&runway)this.arrivalRunwayTraffic(runway);
+    if(m.strict&&m.procedure){
+      const p=this.missedProfile();
+      if(!p||p.identity!==m.procedure.identity||p.dataAt!==m.procedure.dataAt){m.procedure=null;m.completed=false;}
+      else if(m.stage==='rejoin'&&m.left&&Number.isFinite(user.lat)&&Number.isFinite(user.lon)&&geo.nm(user,p.terminal)<=1&&user.ialt>=p.initialFt-250)
+        m.terminalSeen=true;
+    }
     if (g && (g.ahead<=2 || g.cross>3 || (g.heading!=null && g.heading>=100))) m.left=true;
     if (m.stage==='climb') {
       if (!Number.isFinite(m.startAlt)) { m.startAlt=user.ialt; return; }
@@ -2063,6 +2163,20 @@ class Controller extends EventEmitter {
       return;
     }
     if (m.stage!=='rejoin' || !m.left || !g || !this.usableRunway('arr',runway.name)) return;
+    if(m.strict){
+      // Unknown X/holds/variants do not receive a fabricated automatic rejoin.
+      // Even verified Y requires actual terminal observation + pilot report.
+      const p=this.missedProfile(),final=approach.ilsProfile(this.plan?.dest.icao,runway.name,this.arr,p?.label);
+      if(!m.completed||!m.procedure||!p||p.identity!==m.procedure.identity||p.dataAt!==m.procedure.dataAt||
+        !p.identity.startsWith('4/')||final?.source!=='MSFS-navdata'||final.variant!=='Y'||
+        !approach.readyForIls(final,g,user))return;
+      if(!this.missedTrafficFresh())return;
+      const traffic=this.arrivalRunwayTraffic(runway);
+      const seq=this.arrivalOrder(user);
+      if(!traffic.free||traffic.uncertain.length||traffic.ahead.length||seq&&seq.gap<6)return;
+      // Preserve snapshot until the actual new clearance is read back.
+      this.flags.missedStrictRejoin=m;
+    }
     const profile=approach.ilsProfile(this.plan?.dest.icao, runway.name, this.arr, this.plan?.dest.approach);
     const cdg=this.plan.dest.icao==='LFPG' && runway.name==='27R';
     const tokyo=haneda.matchingIls(this.plan,runway.name,this.descentProfile);
@@ -2079,7 +2193,7 @@ class Controller extends EventEmitter {
   // user : état de votre avion ; aircraft : avions IA [{ callsign, lat, lon, alt, gs, onGround }]
   tick(user, aircraft) {
     this.lastUser = user; this.aircraft = aircraft || [];
-    if (!this.plan || !user) { this.cdgArrival=null; return; }
+    if (!this.plan || !user) { this.cdgArrival=null; if(this.flags.missedStrictRejoin)this.invalidateMissedProcedure(); return; }
     this.observeClimbClearance(user);
     const fr = this.lang() === 'fr';
     const busy = this.now() - this.lastUserTx < this.delay + 1500;
@@ -2170,6 +2284,17 @@ class Controller extends EventEmitter {
         const e = this.arrRwy;
         const dThr = e ? geo.nm(user, e.threshold) : dArr;
         if (this.flags.missed) { this.updateMissedApproach(user); break; }
+        if(this.flags.missedStrictRejoin){
+          const m=this.flags.missedStrictRejoin,p=this.missedProfile();
+          const final=e&&approach.ilsProfile(this.plan?.dest.icao,e.name,this.arr,p?.label);
+          const geoFinal=e&&approach.finalGeometry(e,user);
+          const traffic=e&&this.arrivalRunwayTraffic(e),seq=this.arrivalOrder(user);
+          if(!p||p.identity!==m.procedure?.identity||p.dataAt!==m.procedure?.dataAt){
+            this.invalidateMissedProcedure();break;
+          }
+          if(!this.missedTrafficFresh()||!this.missedFresh(user)||!this.usableRunway('arr',e?.name)||!final||final.variant!=='Y'||final.source!=='MSFS-navdata'||
+            !geoFinal||!approach.readyForIls(final,geoFinal,user)||!traffic?.free||traffic.uncertain.length||traffic.ahead.length||seq&&seq.gap<6)break;
+        }
         if (!user.onGround && this.holdUnavailableArrival('approach')) break;
         if (!this.flags.missedRejoin && this.continueSpacingVector(user)) break;
         if (this.expect || this.flags.ilsPending || this.flags.needCheckin || user.onGround) break;
@@ -2181,7 +2306,7 @@ class Controller extends EventEmitter {
         }
         if (this.continueDescent(user)) break;
         if (!this.flags.ilsReady && this.handleHaneda34L(user,e)) break;
-        const profile = e && approach.ilsProfile(this.plan?.dest.icao, e.name, this.arr, this.matchesArrivalProcedure(e.name)?this.plan?.dest.approach:undefined);
+        const profile = e && approach.ilsProfile(this.plan?.dest.icao, e.name, this.arr, this.flags.missedStrictRejoin?.procedure?.label||(this.matchesArrivalProcedure(e.name)?this.plan?.dest.approach:undefined));
         const ils = e && (profile || this.arr?.ilsRunways?.includes(e.name));
         if (ils && !this.flags.ilsReady) {
           const geometry = approach.finalGeometry(e, user);
@@ -2238,6 +2363,18 @@ class Controller extends EventEmitter {
               profile ? (fr ? 'jusqu’à interception du plan' : 'until glide path interception') : ''
             ], profile ? [e.name, String(profile.ft)] : [e.name], () => {
                 if (this.phase !== 'approach') return;
+                if(this.flags.missedStrictRejoin){
+                  const m=this.flags.missedStrictRejoin,p=this.missedProfile(),runway=this.arrRwy,u=this.lastUser;
+                  const final=runway&&approach.ilsProfile(this.plan?.dest.icao,runway.name,this.arr,p?.label);
+                  const traffic=runway&&this.arrivalRunwayTraffic(runway),seq=this.arrivalOrder(u);
+                  if(!this.missedTrafficFresh()||!p||p.identity!==m.procedure?.identity||p.dataAt!==m.procedure?.dataAt||
+                    !this.missedFresh(u)||!this.usableRunway('arr',runway?.name)||final?.source!=='MSFS-navdata'||final.variant!=='Y'||
+                    !approach.readyForIls(final,approach.finalGeometry(runway,u),u)||!traffic?.free||traffic.uncertain.length||traffic.ahead.length||seq&&seq.gap<6){
+                    this.invalidateMissedProcedure();return;
+                  }
+                }
+                if(this.flags.missedStrictRejoin)this.flags.missedArrivalGuard=true;
+                delete this.flags.missedStrictRejoin;
                 this.flags.ilsReady = true; this.flags.ilsPending = false; delete this.flags.missedRejoin; delete this.flags.missedTraffic;
               });
           } else if (viaHold?.code==='via-extension'&&this.flags.spokenStarHold!==viaHold.code+':'+viaHold.ident&&!this.flags.missedRejoin) {
@@ -2301,7 +2438,7 @@ class Controller extends EventEmitter {
           if (q.along > -0.8*geo.M_PER_NM && q.along < 0.25*geo.M_PER_NM && Math.abs(q.cross)<0.2*geo.M_PER_NM) {
             // La piste peut devenir occupée après une première autorisation.
             const occupied = !arrivalTraffic?.free || arrivalTraffic?.ahead.length>0;
-            const uncertain = arrivalTraffic?.uncertain.length>0;
+            const uncertain = arrivalTraffic?.uncertain.length>0||!!this.flags.missedArrivalGuard&&!this.flags.landingCleared&&!this.missedGroundFresh();
             if (occupied || uncertain || (this.flags.waitLanding && !this.flags.landingCleared)) this.onGoAround(true,null,uncertain&&!occupied);
           }
         }
@@ -2337,6 +2474,11 @@ class Controller extends EventEmitter {
 
   // reprise en cours de vol (logiciel lancé tard, ou décollage sans passer par le contrôle)
   resync(user) {
+    if(user?.onGround===false&&(this.flags.missed?.strict||this.flags.missedStrictRejoin)){
+      if(this.flags.missedStrictRejoin)this.invalidateMissedProcedure();
+      this.phase='approach'; // No departure/STAR or new clearance during published missed.
+      return;
+    }
     const dArr = this.arr ? geo.nm(user, this.arr) : 999;
     const dDep = this.dep ? geo.nm(user, this.dep) : 999;
     this.expect = null; this.flags.needCheckin = true;
@@ -2491,8 +2633,10 @@ class Controller extends EventEmitter {
       rejoin:'Remise de gaz · nouvelle approche en attente' };
     return {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
-      phase: this.phase, phaseLabel: goAroundLabels[goAroundStage] || PHASE_LABEL[this.phase],
-      goAround: goAroundStage ? { stage:goAroundStage, runway:this.arrivalRunway() || null } : null, station: cur, next, squawk: this.squawk,
+      phase: this.phase, phaseLabel: (goAroundLabels[goAroundStage] || PHASE_LABEL[this.phase]) + (this.flags.missed?.strict ? (this.flags.missed.procedure?' · '+this.flags.missed.procedure.label:' · procédure non confirmée') : ''),
+      goAround: goAroundStage ? { stage:goAroundStage, runway:this.arrivalRunway() || null,
+        ...(this.flags.missed?.strict?{procedure:this.flags.missed.procedure?.label||null,source:this.flags.missed.procedure?.source||null,sourceUrl:this.flags.missed.procedure?.sourceUrl||null,
+          terminalObserved:this.flags.missed.terminalSeen,completed:this.flags.missed.completed,cycle:'MSFS cycle unknown',trafficFresh:this.missedTrafficFresh()}:{}) } : null, station: cur, next, squawk: this.squawk,
       departureInfo: this.departureInfo(), clearanceDeparture: this.clearanceDeparture,
       liveRunway: this.explainObservedRunways(),
       runwayAssignment: { dep: this.runwayAssignment('dep'), arr: this.runwayAssignment('arr') },

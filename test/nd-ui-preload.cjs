@@ -1,7 +1,7 @@
 'use strict';
 const {contextBridge,ipcRenderer} = require('electron');
 let stateListener,txListener;
-let runwayState;
+let runwayState,missedFixture=null;
 let burstFixture=null,burstCalls=[];
 let previewActive=false;
 let pttFixture=null,pttResponse='no-match',pttCalls=[];
@@ -26,7 +26,14 @@ contextBridge.exposeInMainWorld('api',{
   testPttReply:status=>{pttResponse=status;},
   testPttCalls:()=>pttCalls.slice(),
   listen:async(wav,scope)=>{pttCalls.push({kind:'listen',bytes:wav.byteLength,scope});return {status:pttResponse,scope,language:pttFixture?.voice.recognition.locale,text:pttResponse==='success'?'Tricolore three one four six, ready for approach':''};},
-  say:async(text,intent,byVoice,scope)=>{pttCalls.push({kind:'say',text,byVoice,scope});return {ok:true};},
+  testMissedSetup:({atc,user,arr,origin})=>{
+    const s=state(true);s.atc=atc;s.sim.user=user;s.airports={arr,dep:origin};s.aircraft=[];s.traffic.flights=[];
+    missedFixture=s;stateListener(s);
+  },
+  say:async(text,intent,byVoice,scope)=>{
+    if(missedFixture){const r=await ipcRenderer.invoke('test-missed-say',text,intent,byVoice);missedFixture.atc=r.atc;stateListener(missedFixture);return r.result;}
+    pttCalls.push({kind:'say',text,byVoice,scope});return {ok:true};
+  },
   testBurstSetup:()=>{const s=state(true),at=Date.now();burstCalls=[];
    Object.assign(s.sim.user,{lat:60.411,lon:11.18949,alt:4544,ialt:4544,hdg:153,magHdg:153,gs:190,onGround:false});
    s.airports={arr:{icao:'ENGM',lat:60.1939,lon:11.1004,runways:[]}};
