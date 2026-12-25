@@ -21,6 +21,8 @@ app.whenReady().then(async()=>{
  await click('going around');await wait(2);assert.equal(calls[1],'goaround');assert.equal(a.c.flags.missed.procedure.label,'ILS Y 19R');
  await refresh();
  const phase=await win.webContents.executeJavaScript("document.getElementById('fPhase').textContent");assert.match(phase,/Remise de gaz.*ILS Y 19R/);
+ await win.webContents.executeJavaScript('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,200))))');
+ const phaseVisible=await win.webContents.executeJavaScript("(()=>{const e=document.getElementById('fPhase'),r=e.getBoundingClientRect();return e.textContent.includes('ILS Y 19R')&&r.width>0&&r.height>0;})()");assert(phaseVisible,'missed phase visible after paint');
  const shot=await win.webContents.capturePage();assert(!shot.isEmpty());fs.mkdirSync('dist/preview-missed',{recursive:true});fs.writeFileSync('dist/preview-missed/engm-missed.png',shot.toPNG());
  console.log('engm-missed.png',crypto.createHash('sha256').update(shot.toPNG()).digest('hex'));
  assert.match(a.tx.at(-1),/climb to/i);

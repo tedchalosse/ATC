@@ -26,6 +26,7 @@ app.whenReady().then(async()=>{
  assert.equal(state.local,1);
  assert.match(state.status,/^1 appareil affiché/);
  assert.match(state.status,/2 radar ADS-B seul \(non injecté\)/);
+ await win.webContents.executeJavaScript('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,200))))');
  const radarShot=await win.webContents.capturePage();assert(!radarShot.isEmpty());
  fs.mkdirSync('dist/preview-terminal',{recursive:true});fs.writeFileSync('dist/preview-terminal/radar-obs.png',radarShot.toPNG());
  const mapState=await win.webContents.executeJavaScript(`(() => {
@@ -61,6 +62,8 @@ app.whenReady().then(async()=>{
  assert.match(diag.text,/0 observé\(s\) sur radar, non injecté\(s\)/);
  assert.match(diag.text,/retrait après 18 s/);assert.match(diag.text,/hors axe final/);assert.match(diag.text,/descente finale non établie/);
  assert.match(diag.summary,/1 position\(s\) confirmée/);
+ await win.webContents.executeJavaScript('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,200))))');
+ const dialogVisible=await win.webContents.executeJavaScript("(()=>{const d=document.getElementById('trafficDiag'),r=d.getBoundingClientRect();return d.open&&r.width>0&&r.height>0&&document.getElementById('trafficDiagSummary').textContent.includes('1 position');})()");assert(dialogVisible,'diagnostic modal visible after paint');
  const shot=await win.webContents.capturePage();assert(!shot.isEmpty());fs.writeFileSync('dist/preview-terminal/diagnostic-obs.png',shot.toPNG());
  for(const f of ['radar-obs.png','diagnostic-obs.png'])console.log(f,crypto.createHash('sha256').update(fs.readFileSync('dist/preview-terminal/'+f)).digest('hex'));
  console.log('Electron terminal: same radar/canvas/map and diagnostic, separate measured observations, expiry, no duplicate, no local traffic inflation.');

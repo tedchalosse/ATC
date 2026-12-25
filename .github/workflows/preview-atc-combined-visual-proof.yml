@@ -1,0 +1,39 @@
+name: Captures interface ATC Test.103 combiné
+on:
+  push:
+    branches: ['preview-atc-combined-test103-visual-proof']
+permissions:
+  contents: read
+jobs:
+  visual:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier produit identique au candidat combiné
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=78838cf0d564a4870df46e0c1b16fb9a9130dcc2
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          git diff --exit-code "$BASE" HEAD -- . ':!test/terminal-vector-ui.cjs' ':!test/terminal-observation-ui.cjs' ':!test/missed-approach-ui.cjs' ':!.github/workflows/preview-atc-combined-visual-proof.yml'
+      - run: npm ci
+      - run: npx --no-install electron test/terminal-vector-ui.cjs
+      - run: npx --no-install electron test/terminal-observation-ui.cjs
+      - run: npx --no-install electron test/missed-approach-ui.cjs
+      - name: Captures des fixtures après rendu
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Combined-Test103-Refreshed-Visuals
+          path: |
+            dist/preview-vector/*.png
+            dist/preview-terminal/*.png
+            dist/preview-missed/*.png
+          retention-days: 7
+          if-no-files-found: error

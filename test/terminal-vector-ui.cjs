@@ -21,6 +21,8 @@ app.whenReady().then(async()=>{
  const active=await win.webContents.executeJavaScript(`(async()=>{for(let i=0;i<30&&window.api.testBurstCalls().length<1;i++)await new Promise(r=>setTimeout(r,20));return {calls:window.api.testBurstCalls(),status:document.getElementById('terminalBurstStatus').textContent,button:document.getElementById('terminalBurstToggle').textContent,local:S.aircraft.length,table:document.getElementById('tTraffic').textContent}})()`);
  assert.deepEqual(active.calls,[true]);assert.match(active.status,/ENGM.*2\/80.*1 mouvement\(s\) 3D confirmé/);assert.match(active.button,/Arrêter/);assert.equal(active.local,1);
  assert.match(active.table,/déplacement MSFS confirmé/);
+ await win.webContents.executeJavaScript('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,200))))');
+ const visible=await win.webContents.executeJavaScript("(()=>{const b=document.getElementById('terminalBurstToggle'),r=b.getBoundingClientRect();return b.textContent.includes('Arrêter')&&r.width>0&&r.height>0&&document.getElementById('tTraffic').textContent.includes('SAS201');})()");assert(visible,'active 3D UI visible after paint');
  const shot=await win.webContents.capturePage();assert(!shot.isEmpty());fs.mkdirSync('dist/preview-vector',{recursive:true});fs.writeFileSync('dist/preview-vector/terminal-3d.png',shot.toPNG());
  console.log('terminal-3d.png',crypto.createHash('sha256').update(shot.toPNG()).digest('hex'));
  await click();
