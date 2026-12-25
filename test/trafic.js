@@ -177,6 +177,15 @@ const T0 = Date.UTC(2026, 11, 11, 0, 0); // vendredi 11 déc. 2026, 00:00 UTC
     assert.strictEqual(m.pick('XYZ', 'B77W', 'x'), null);
     const m2 = new Models([{ prefix: 'VLG', type: 'A320', models: ['VLG-A320'] }]);
     assert.strictEqual(m2.pick('', 'A320', 'x').title, 'VLG-A320', 'aucun générique installé du tout : on prend ce qui existe');
+    const split=new Models([{prefix:'AFR',type:'A20N',models:['AFR-N']},{prefix:'DLH',type:'A320',models:['DLH-C']},{prefix:'',type:'A320',models:['GEN-C']},{prefix:'',type:'A20N',models:['GEN-N']}]);
+    assert.equal(split.pick('AFR','A320','AFR1',null,{allowForeign:false}).type,'A20N','existing non-strict selection unchanged');
+    const exactC=split.pick('AFR','A320','AFR1',null,{allowForeign:false,exactType:true});
+    assert.deepEqual(exactC,{title:'GEN-C',exact:false,livery:false,type:'A320'},'actual A320 can use installed exact generic instead of rejected similar airline model');
+    const exactN=split.pick('DLH','A20N','DLH1',null,{allowForeign:false,exactType:true});
+    assert.deepEqual(exactN,{title:'GEN-N',exact:false,livery:false,type:'A20N'});
+    assert.equal(split.pick('AFR','A20N','AFR1',null,{allowForeign:false,exactType:true}).livery,true,'exact historical airline/type remains first');
+    assert.equal(m2.pick('AFR','A20N','AFR1',null,{allowForeign:false,exactType:true}),null,'no foreign or similar model substituted');
+
   });
 
   await test('moteur : un refus isolé (en croisière…) n’écarte pas un modèle', async () => {

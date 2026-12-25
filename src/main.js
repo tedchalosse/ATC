@@ -510,8 +510,8 @@ app.whenReady().then(async () => {
   ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true } });
   // Un horaire peut préciser l'origine d'un contact déjà observé, jamais créer un avion.
   const observedModel = c => models.pick(c.airline,c.type || models.usualType(c.airline) || 'A320',c.callsign);
-  ground=new GroundTraffic({sim,source:liveGroundSource,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false}),log});
-  history=new HistoryTraffic({sim,source:flyItaly,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false}),nativePlan:(f,c)=>plan.writeHistoryNative(path.join(dataDir(),'plans'),f,c),log});
+  ground=new GroundTraffic({sim,source:liveGroundSource,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false,exactType:true}),log});
+  history=new HistoryTraffic({sim,source:flyItaly,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false,exactType:true}),nativePlan:(f,c)=>plan.writeHistoryNative(path.join(dataDir(),'plans'),f,c),log});
   terminal = new TerminalTraffic({sim,source:liveRunwaySource,model:observedModel,
     nativePlan:(c,origin,airport,end)=>plan.writeTerminal(path.join(dataDir(),'plans'),c.callsign,origin,airport,end,c),log});
   cruise = new CruiseTraffic({sim,source:liveRunwaySource,model:observedModel,log,

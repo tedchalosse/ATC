@@ -54,9 +54,11 @@ class Models {
 
   // → { title, exact: true si la vraie livrée de la compagnie existe, type utilisé } ou null
   // bad : titres refusés par le simulateur (modèle listé par FSLTL mais pas installé) → on en prend un autre
-  pick(airline, type, seed, bad, {allowForeign=true} = {}) {
+  pick(airline, type, seed, bad, {allowForeign=true,exactType=false} = {}) {
     const T = String(type || '').toUpperCase(), A = String(airline || '').toUpperCase();
-    const types = [T].concat(SIMILAR[T] || []);
+    // Strict observed ground/history callers must not receive a similar type
+    // before an installed exact generic type, then reject it downstream.
+    const types = exactType?[T]:[T].concat(SIMILAR[T] || []);
     const ok = (l) => (l || []).filter((x) => !bad || !bad.has(x));
     const choose = (list) => list[hash(seed || A + T) % list.length];
     let known = false; // la compagnie (ou un modèle générique) existe : on ne prendra jamais la livrée d'une autre compagnie
