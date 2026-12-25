@@ -358,3 +358,19 @@ body > .top .pill {background:rgba(13,36,61,.93)}
  body.lat-wide #radio .radio-compose{padding:6px;gap:4px}
  body.lat-wide #radio .radio-compose #sugg{max-height:45px}
 }
+
+/* File d'attente piste : seule cette carte utilise l'espace réellement
+   disponible sous les autres outils. En hauteur réduite la colonne
+   conserve son défilement existant ; aucune carte n'est masquée. */
+@media(min-width:1150px) and (min-height:700px){
+ body.lat-wide #radio .radio-tools:has(>.radio-runway-queue[open]){flex:1 0 auto}
+ body.lat-wide #radio .radio-tools>.radio-runway-queue[open]{display:flex;flex-direction:column;flex:1 0 148px;min-height:148px}
+ body.lat-wide #radio .radio-runway-queue[open]>summary{flex:none}
+ body.lat-wide #radio .radio-runway-queue[open]::details-content{display:flex;flex-direction:column;flex:1 1 0;min-height:0}
+ body.lat-wide #radio .radio-tools>.radio-runway-queue[open]>.radio-tool-panel{display:flex;flex-direction:column;flex:1 1 0;min-height:0;max-height:none;overflow:hidden}
+ body.lat-wide #radio .radio-runway-queue :is(#qTitle,#liveRunwayInfo){flex:none}
+ body.lat-wide #radio .radio-runway-queue #queue{flex:1 1 0;min-height:0;height:0;overflow:auto;scrollbar-width:thin}
+}
+@media(max-width:1149px),(max-height:699px){
+ #radio .radio-runway-queue #qTitle{position:sticky;top:0;z-index:1;background:var(--flight-panel)}
+}

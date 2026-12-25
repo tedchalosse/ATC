@@ -50,7 +50,7 @@ contextBridge.exposeInMainWorld('api',{
     s.traffic.flights=[{callsign:'STALE123',type:'A320',source:'adsb',status:'Ancienne position'}];
     stateListener(s);
   },
-  testCentrePreview:(offset=0)=>{
+  testCentrePreview:(offset=0,queueCount=null)=>{
     previewActive=true;
     const s=state(true),now=Date.now();
     Object.assign(s.sim.user,{lat:49.008+offset,lon:2.536,hdg:90,magHdg:89,alt:390,ialt:390,gs:12,onGround:true});
@@ -60,7 +60,7 @@ contextBridge.exposeInMainWorld('api',{
       plan:{callsign:'LAT5486',origin:{icao:'LFPG'},dest:{icao:'EHAM'},aircraft:'A320',initialFl:310,steps:[]},
       depRwy:'26R',arrRwy:'27',clearedFt:31000,clearedLevel:310,squawk:'7246',
       taxi:{to:'piste 26R',points:[{lat:49.008,lon:2.536},{lat:49.008,lon:2.547},{lat:49.021,lon:2.547}]},
-      queue:[{callsign:'AFR1432',what:'En attente'},{callsign:'DLH9PM',what:'En attente'}],
+      queue:queueCount===null?[{callsign:'AFR1432',what:'En attente'},{callsign:'DLH9PM',what:'En attente'}]:Array.from({length:queueCount},(_,i)=>({callsign:'TEST'+String(i+1).padStart(2,'0'),what:'En attente'})),
       suggestions:[{intent:'readback',text:'Reçu'},{intent:'clearance',text:'Demander la clairance'}]});
     s.aircraft=[
       {lat:49.023,lon:2.579,hdg:270,alt:390,onGround:true,callsign:'AFR1432',source:'adsb',seenAt:now},
