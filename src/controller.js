@@ -106,7 +106,14 @@ class Controller extends EventEmitter {
       (previous.generatedAt || null) === (plan.generatedAt || null) &&
       (previous.generatedAt != null || JSON.stringify([previous.route,previous.origin.runway,previous.dest.runway,previous.sid,previous.star]) ===
         JSON.stringify([plan.route,plan.origin.runway,plan.dest.runway,plan.sid,plan.star]));
-    if (!keep) { this.reset(); this.plan = plan; this.squawk = squawkFor(plan.callsign + plan.origin.icao + plan.dest.icao); this.phase = 'gate'; }
+    const protectingMissed=!keep&&previous&&plan&&previous.callsign===plan.callsign&&previous.origin.icao===plan.origin.icao&&
+      previous.dest.icao===plan.dest.icao&&this.lastUser?.onGround===false&&
+      (this.flags.missed?.strict||this.flags.missedStrictRejoin);
+    if(protectingMissed){
+      // A regenerated same-aircraft OFP in flight cannot silently end a missed approach.
+      this.invalidateMissedProcedure();this.flightRevision++;this.manualSid=null;this.plan=plan;
+    }
+    else if (!keep) { this.reset(); this.plan = plan; this.squawk = squawkFor(plan.callsign + plan.origin.icao + plan.dest.icao); this.phase = 'gate'; }
     else {
       if(previous.dest.runway!==plan.dest.runway||previous.dest.approach!==plan.dest.approach)this.invalidateMissedProcedure();
       this.manualSid = null; this.plan = plan;
@@ -595,6 +602,12 @@ class Controller extends EventEmitter {
   // text : ce qu'il a dit/écrit ; fromButton : message tout prêt (intention connue)
   pilotSays(text, intentHint, byVoice, byCopilot) {
     if (!this.plan) return { ok: false, error: 'Chargez d’abord votre plan SimBrief.' };
+    let missedOffer=null;
+    if(['missedfmc','misseddone'].includes(intentHint)){
+      if(byCopilot)return {ok:false,error:'Confirmation pilote requise'};
+      missedOffer=this.suggestions().find(x=>x.intent===intentHint&&x.text===text);
+      if(!missedOffer)return {ok:false,error:'Confirmation non disponible'};
+    }
     const st = this.current(this.lastUser);
     const taxiVoice = (!intentHint || intentHint==='readback') && this.taxiReadbackVoice(text,st);
     this.tx('me', st, { text, say: taxiVoice || this.spoken(text, st.lang) }, { byVoice: !!byVoice, byCopilot: !!byCopilot });
@@ -603,14 +616,11 @@ class Controller extends EventEmitter {
     if (heard) this.atisAck[this.phaseIs('gate', 'cleared', 'push', 'taxi', 'holding', 'takeoff', 'departure', 'climb') ? 'dep' : 'arr'] = heard;
     // Only the explicit, currently offered pilot action can confirm FMC or
     // completion; never a copilot-generated readback or a guessed intent.
-    if(!byCopilot&&['missedfmc','misseddone'].includes(intentHint)){
-      const offered=this.suggestions().find(x=>x.intent===intentHint&&x.text===text);
-      if(!offered)return {ok:false,error:'Confirmation non disponible'};
-      const ok=intentHint==='missedfmc'?this.confirmMissedFmc(offered.identity):this.confirmMissedDone();
+    if(missedOffer){
+      const ok=intentHint==='missedfmc'?this.confirmMissedFmc(missedOffer.identity):this.confirmMissedDone();
       if(ok&&intentHint==='misseddone')this.say('approach','arr',[st.lang==='fr'?'reçu, attendez nouvelle approche':'roger, expect another approach']);
       return {ok,intent:intentHint};
     }
-    if(['missedfmc','misseddone'].includes(intentHint))return {ok:false,error:'Confirmation pilote requise'};
     const p = pilot.parse(text);
     if (intentHint) p.intent = intentHint;
     this.handle(p);
@@ -1432,7 +1442,7 @@ class Controller extends EventEmitter {
 
   tryDirectRequest(fix) {
     if (!this.plan || !this.phaseIs('descent', 'approach') || this.station !== 'approach' ||
-        this.expect || this.flags.needCheckin || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt ||
+        this.expect || this.flags.needCheckin || this.flags.ilsPending || this.flags.ilsReady || this.flags.goAroundAt || this.flags.missed || this.flags.missedStrictRejoin ||
         this.arrivalSpacing?.issuedAt || !this.arrRwy ||
         RW.closedSet(this.settings.closed,RW.ends(this.arr?.runways || [])).has(this.arrRwy.name)) return false;
     const fr = this.lang() === 'fr', lang = fr ? 'fr' : 'en';
@@ -2458,6 +2468,11 @@ class Controller extends EventEmitter {
 
   // reprise en cours de vol (logiciel lancé tard, ou décollage sans passer par le contrôle)
   resync(user) {
+    if(user?.onGround===false&&(this.flags.missed?.strict||this.flags.missedStrictRejoin)){
+      if(this.flags.missedStrictRejoin)this.invalidateMissedProcedure();
+      this.phase='approach'; // No departure/STAR or new clearance during published missed.
+      return;
+    }
     const dArr = this.arr ? geo.nm(user, this.arr) : 999;
     const dDep = this.dep ? geo.nm(user, this.dep) : 999;
     this.expect = null; this.flags.needCheckin = true;
