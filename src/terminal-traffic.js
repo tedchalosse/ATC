@@ -176,7 +176,13 @@ class TerminalTraffic {
     const epoch=this.epoch, sample=await this.source.sampleTerminal(airport);
     if(epoch!==this.epoch||!isCurrent())return;
     this.status=sample.status;
-    if(sample.status!=='ok'){this.observed=0;this.diagnosticDetected=[];if(sample.status==='cooldown')this.next=now+15000;return;}
+    if(sample.status!=='ok'){
+      if(sample.status==='cooldown'){
+        this.diagnosticDetected=this.diagnosticDetected.filter(c=>now-c.at>=-1000&&now-c.at<=105000);
+        this.observed=new Set(this.diagnosticDetected.map(c=>c.hex)).size;
+      }else{this.observed=0;this.diagnosticDetected=[];}
+      if(sample.status==='cooldown'||sample.status==='unavailable'&&sample.shared)this.next=now+15000;return;
+    }
     const t=this.clock(), own=currentUser();
     if(!position(own)||!finite(own.at,t-9000,t+1000))return;
     const inbound=sample.aircraft.flatMap(a=>{

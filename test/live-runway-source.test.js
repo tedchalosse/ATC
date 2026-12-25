@@ -66,3 +66,61 @@ test('budget local 400 par jour sans clé, réarmé au prochain jour UTC',async(
   t=(Math.floor(t/86_400_000)+1)*86_400_000;
   assert.equal((await s.sample(cdg)).status,'ok');
 });
+
+const hub={...cdg,alt:390};
+const nearGround={...aircraft,hex:'a10001',flight:'LAT123',t:'A320',gs:3,true_heading:265};
+const approach={...aircraft,hex:'a10002',lat:49.01,lon:2.83,flight:'AFR345',t:'A320',alt_baro:5000,alt_geom:5100,gs:190,baro_rate:-600,geom_rate:-600};
+test('shared airport opt-in: one actual 29 NM report serves two disjoint modes, same observed timestamp and budget',async()=>{
+  let t=base,calls=0,urls=[];
+  const raw=[nearGround,nearGround,approach,{...nearGround,hex:'a10003',lat:49.3},{...nearGround,hex:'a10004',dbFlags:1},
+    {...nearGround,hex:'a10005',flight:'LAT555'},{...approach,hex:'a10005',flight:'LAT555'}];
+  const s=new LiveRunwaySource({now:()=>t,fetcher:async(url)=>{calls++;urls.push(url);return json({now:t,ac:raw});}});
+  s.setSharedAirport(hub.icao);
+  const g=await s.sampleGround(hub);assert.equal(g.status,'ok');assert.equal(g.reused,false);assert.equal(g.shared,true);
+  assert.deepEqual(g.aircraft.map(a=>a.hex),['a10001']);assert.equal(g.aircraft[0].true_heading,265);
+  assert.equal(g.observedAt,base);assert.equal(g.groundReceived,4);assert.ok(g.presentHex.includes('a10005'));
+  t+=4000;const a=await s.sampleTerminal(hub);
+  assert.equal(a.observedAt,base);assert.equal(a.reused,true);assert.deepEqual(a.aircraft.map(a=>a.hex),['a10002']);
+  assert.equal(calls,1);assert.equal(urls[0],'https://api.adsb.lol/v2/point/49.00970/2.54790/29');
+  assert.equal((await s.sampleTerminal(hub)).status,'cooldown');assert.equal(calls,1);
+  assert.deepEqual(s.diagnostics(),{sharedAirport:'LFPG',sharedRequests:1,sharedReuses:1,used:1,limit:400,limited:false,sharedPaused:false,lastSharedAt:base});
+  t+=41_000;const term=await s.sampleTerminal(hub);assert.equal(term.reused,false);const ground=await s.sampleGround(hub);assert.equal(ground.reused,true);assert.equal(term.observedAt,ground.observedAt);assert.equal(calls,2);
+});
+test('unshared mode retains radius 5/29 and per-mode source rate; opt-out invalidates shared snapshot',async()=>{
+  let t=base,calls=0,urls=[];const s=new LiveRunwaySource({now:()=>t,fetcher:async(url)=>{calls++;urls.push(url);return json({now:t,ac:[nearGround,approach]});}});
+  const g=await s.sampleGround(hub);assert.equal(g.shared,undefined);assert.ok(urls[0].endsWith('/5'));t+=2000;
+  assert.equal((await s.sampleTerminal(hub)).status,'ok');assert.ok(urls[1].endsWith('/29'));
+  t+=2000;s.setSharedAirport('LFPG');await s.sampleGround(hub);
+  s.setSharedAirport(null);t+=2000;
+  assert.equal((await s.sampleTerminal(hub)).status,'cooldown');assert.equal(calls,3);
+  assert.equal(s.diagnostics().sharedAirport,null);assert.equal(s.diagnostics().lastSharedAt,null);
+});
+test('never recycle stale shared observation, provider timestamp mandatory, scope and epoch isolated even in flight',async()=>{
+  let t=base,calls=0,resolve;
+  const s=new LiveRunwaySource({now:()=>t,fetcher:async()=>{calls++;if(calls===1)return new Promise(r=>resolve=r);return json({now:t,ac:[nearGround,approach]});}});
+  s.setSharedAirport('LFPG');const p=s.sampleGround(hub);assert.equal((await s.sampleTerminal(hub)).status,'cooldown');
+  s.setSharedAirport(null);s.setSharedAirport('LFPG');resolve(json({now:t,ac:[nearGround,approach]}));assert.equal((await p).status,'cooldown');assert.equal(s.diagnostics().lastSharedAt,null);
+  t+=45000;await s.sampleGround(hub);t+=16000;assert.equal((await s.sampleTerminal(hub)).status,'cooldown');assert.equal(s.diagnostics().sharedReuses,0);
+  s.setSharedAirport('LFPO');t+=2000;const other={...hub,icao:'LFPO'};assert.equal((await s.sampleTerminal(other)).status,'ok');assert.equal(s.diagnostics().lastSharedAt,t);
+});
+test('broad source failure pauses sharing, uses narrow fallback after existing cooldown, honors global 429',async()=>{
+  let t=base,calls=0,urls=[];
+  const s=new LiveRunwaySource({now:()=>t,fetcher:async(url)=>{calls++;urls.push(url);if(calls===1)return json({ac:[]});if(calls===3)return json({},429,{'retry-after':'1200'});return json({now:t,ac:[nearGround,approach]});}});
+  s.setSharedAirport('LFPG');assert.equal((await s.sampleGround(hub)).status,'unavailable');assert.equal(s.diagnostics().sharedPaused,true);
+  assert.equal((await s.sampleTerminal(hub)).status,'cooldown');t+=15000;assert.equal((await s.sampleGround(hub)).status,'ok');assert.ok(urls[1].endsWith('/5'));
+  t+=2000;assert.equal((await s.sampleTerminal(hub)).status,'rate-limited');assert.equal(s.diagnostics().limited,true);assert.equal((await s.sampleGround(hub)).status,'rate-limited');assert.equal(calls,3);
+});
+
+test('representative hub cadence 0–92 s: five independent reads become three shared reads, no lost views',async()=>{
+  async function run(shared){
+    let t=base,calls=0;const s=new LiveRunwaySource({now:()=>t,fetcher:async()=>{calls++;return json({now:t,ac:[nearGround,approach]});}});
+    if(shared)s.setSharedAirport(hub.icao);
+    const out=[];
+    for(const [offset,role] of [[0,'ground'],[2000,'terminal'],[45000,'ground'],[90000,'ground'],[92000,'terminal']]){
+      t=base+offset;const r=role==='ground'?await s.sampleGround(hub):await s.sampleTerminal(hub);assert.equal(r.status,'ok');out.push(r.aircraft.map(a=>a.hex));
+    }
+    return {calls,out};
+  }
+  const separate=await run(false),shared=await run(true);
+  assert.equal(separate.calls,5);assert.equal(shared.calls,3);assert.deepEqual(shared.out,separate.out);
+});

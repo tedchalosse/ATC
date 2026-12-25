@@ -222,7 +222,7 @@ function renderTrafficDiagnostic() {
   if(!dialog.open)return;
   const filter=$('trafficDiagFilter').value;
   const tInfo=S?.traffic;
-  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,tInfo?.ground,tInfo?.history,S?.atc?.plan?.callsign]);
+  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,tInfo?.ground,tInfo?.history,tInfo?.sourceSnapshot,S?.atc?.plan?.callsign]);
   if(fingerprint===trafficDiagKey)return;
   trafficDiagKey=fingerprint;
   const t=d?.totals;
@@ -247,6 +247,11 @@ function renderTrafficDiagnostic() {
       const labels={position:'position',identite:'indicatif/type',vitesse:'vitesse',ancien:'ancien',precision:'précision',cap:'cap',piste:'sur piste',scene:'hors poste/voie'};
       const reasons=Object.entries(sample.rejected||{}).map(([k,n])=>n+' '+(labels[k]||k)).join(', ');
       hint.push('Sol '+(sample.airport||'')+' ('+(sample.provider||'adsb.lol')+') : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(Number.isFinite(sample.parked)?', '+sample.parked+' au poste et plafond '+sample.capacity:'')+(sample.headingScene?', '+sample.headingScene+' caps issus des postes MSFS':'')+(reasons?' (écartés : '+reasons+')':''));
+    }
+    const q=tInfo?.sourceSnapshot;
+    if(q&&(tInfo?.ground?.enabled||tInfo?.terminal?.enabled||tInfo?.cruise?.enabled)){
+      hint.push('Source publique ADS-B : '+q.used+'/'+q.limit+' requêtes aujourd’hui'+(q.limited?' · quota/délai fournisseur atteint':'')+
+        (q.sharedAirport?' · lecture commune '+q.sharedAirport+' : '+q.sharedRequests+' requêtes, '+q.sharedReuses+' lectures réutilisées (même horodatage)'+(Number.isFinite(q.lastSharedAt)?' · dernier relevé '+new Date(q.lastSharedAt).toISOString().slice(11,19)+'Z':'')+(q.sharedPaused?' · retour temporaire aux lectures séparées':''):''));
     }
     const h=tInfo?.history;
     if(h?.enabled)hint.push('Historique FlyItalyADSB : '+(h.icao||'aéroport du plan')+' · '+historyLabel(h));

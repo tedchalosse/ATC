@@ -113,7 +113,7 @@ const liveGroundSource={async sampleGround(airport){
   // the first lacks sufficient usable civil ground reports. Do not mix
   // raw data collections or pretend an old report is new.
   const usable=r=>(r?.aircraft||[]).filter(a=>/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(a.flight||'')&&a.t&&Number.isFinite(a.gs)&&a.gs<=45).length;
-  if(!flyItalyKey||first.status==='ok'&&usable(first)>=6)return primary;
+  if(!flyItalyKey||first.status==='cooldown'||first.status==='ok'&&usable(first)>=6)return primary;
   const second=await flyItaly.ground(airport);
   return second.status==='ok'&&(first.status!=='ok'||usable(second)>usable(first))?second:primary;
 }};
@@ -321,7 +321,12 @@ async function trafficLoop() {
       const pool=[ctl.dep,ctl.arr].filter(a=>supportsGroundAirport(a)&&geo.nm(p,a)<=(p.onGround?5:8)&&(p.onGround||Number.isFinite(p.alt)&&p.alt-a.alt<3500));
       return pool.find(a=>a.icao===ground.airportIcao)||pool.sort((a,b)=>geo.nm(p,a)-geo.nm(p,b))[0]||null;
     };
+    const nearbyAirport = () => [ctl.arr,ctl.dep].filter(a => supportsTerminalTraffic(a) && sim.user && geo.nm(sim.user,a)<=32)
+      .sort((a,b)=>geo.nm(sim.user,a)-geo.nm(sim.user,b))[0] || null;
     const ga=groundAirport();
+    // Request a common airport snapshot only when both opted-in modes can
+    // legitimately use it. A disabled mode never broadens the ground query.
+    liveRunwaySource.setSharedAirport(flight&&settings.traffic&&sim.connected&&settings.liveGroundTraffic&&settings.liveTerminalTraffic&&ga&&nearbyAirport()?.icao===ga.icao?ga.icao:null);
     const historyAirport=()=>{const p=sim.user;if(!p)return null;const pool=[ctl.dep,ctl.arr].filter(a=>supportsGroundAirport(a)&&geo.nm(p,a)<=12&&(p.onGround||Number.isFinite(p.alt)&&p.alt-a.alt<5500));return pool.find(a=>a.icao===history.airport)||pool.sort((a,b)=>geo.nm(p,a)-geo.nm(p,b))[0]||null;};
     const ha=historyAirport();
     await ground.tick({user:sim.user,airport:ga,geometry:()=>ctl.taxiNets?.get(ga?.icao)?.mapGeometry(),
@@ -334,8 +339,6 @@ async function trafficLoop() {
       radiusNm:settings.radiusNm,density:settings.density,
       allowRadio:canUseCruiseRadio(ctl),
       isCurrent:()=>!quitting && sim.connected && sim.user?.onGround===false && settings.liveCruiseTraffic && settings.traffic && ctl.plan===flight});
-    const nearbyAirport = () => [ctl.arr,ctl.dep].filter(a => supportsTerminalTraffic(a) && sim.user && geo.nm(sim.user,a)<=32)
-      .sort((a,b)=>geo.nm(sim.user,a)-geo.nm(sim.user,b))[0] || null;
     const airport=nearbyAirport();
     const chooseEnds=()=>{
       if(!airport)return [];
@@ -684,6 +687,7 @@ app.whenReady().then(async () => {
     if ('maxAi' in n) settings.maxAi = num(n.maxAi, 1, 60, settings.maxAi);
     if ('density' in n) settings.density = num(n.density, 0, 100, settings.density);
     voice.setKey(settings.azureKey, settings.azureRegion);
+    if(!settings.traffic||!settings.liveGroundTraffic||!settings.liveTerminalTraffic)liveRunwaySource.setSharedAirport(null);
     sim.setTrafficFrames(settings.lowMemory);
     ctl.setSettings({ lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true });
     if (wasFollowing !== settings.followRealRunways) {
@@ -695,7 +699,7 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  sim.on('status', (s) => { if (!s.connected) { chartsTrafficContext=null; chartsTrafficCache=null; cruise.reset(); terminal.reset(); ground.reset(); history.reset(); runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
+  sim.on('status', (s) => { if (!s.connected) { liveRunwaySource.setSharedAirport(null); chartsTrafficContext=null; chartsTrafficCache=null; cruise.reset(); terminal.reset(); ground.reset(); history.reset(); runwayEpoch++; liveRunwayEvidence.reset(); } if (s.connected !== lastSimConnected) { lastSimConnected = s.connected; log(s.connected ? 'MSFS 2024 connecté' : 'En attente de MSFS 2024'); } if (s.connected && settings.simbriefUser && !ctl.plan && !planCancelled) loadPlan(); push(); });
   sim.setTrafficFrames(settings.lowMemory);
   sim.start();
   if (settings.simbriefUser || process.env.ATC_DEMO_OFP) loadPlan();

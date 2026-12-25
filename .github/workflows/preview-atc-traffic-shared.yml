@@ -1,0 +1,42 @@
+name: Vérifier ATC observations aéroport partagées
+on:
+  push:
+    branches: ['preview-atc-traffic-shared']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-atc-traffic-shared'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Vérifier base et invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = 'fae40cfa23f511be4da94c6bb55fbd889c9707ad'
+          git diff --exit-code HEAD^1 HEAD -- src/controller.js src/sim.js src/history-traffic.js src/history-native.js src/history-motion.js src/cruise-traffic.js src/ground-motion.js src/observed-traffic.js src/flyitaly-source.js renderer/index.html renderer/map.js package.json package-lock.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Suite complète des régressions
+        run: npm test
+      - name: Diagnostic réel Electron (fixture sans réseau)
+        timeout-minutes: 2
+        run: npx --no-install electron test/shared-traffic-ui.cjs
+      - name: Contrôler Radio et Radar
+        timeout-minutes: 3
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Ranger les captures
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Trafic-Observations-Partagees
+          path: |
+            dist/preview-traffic-shared/*.png
+            dist/preview-radio/*.png
+          retention-days: 30
