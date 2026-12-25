@@ -26,6 +26,25 @@ function sanitize(a) {
   for(const [key,[min,max]] of Object.entries(FIELDS))if(finite(a[key],min,max))r[key]=a[key];
   return r;
 }
+// Same 29-NM snapshot, independent observation-only view. Never alters the
+// existing injection feed or adds a source request. Discard ambiguous identities
+// before applying the altitude window (including a contradictory ground echo).
+function radarPacket(raw,apt,elevation,hasTime=true) {
+  const clean=[],hexCount=new Map(),callCount=new Map();
+  for(const row of raw){
+    const a=sanitize(row);
+    if(!a||(Number(row.dbFlags)&13)!==0)continue;
+    hexCount.set(a.hex,(hexCount.get(a.hex)||0)+1);
+    if(typeof row.flight!=='string'||row.flight.length>16)continue;
+    a.flight=row.flight.trim().toUpperCase();
+    if(!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(a.flight))continue;
+    if(typeof row.t==='string'&&/^[A-Z0-9]{2,4}$/.test(row.t))a.t=row.t;
+    callCount.set(a.flight,(callCount.get(a.flight)||0)+1);clean.push(a);
+  }
+  const terminalAmbiguousHex=clean.filter(a=>hexCount.get(a.hex)!==1||callCount.get(a.flight)!==1).map(a=>a.hex);
+  return {terminalAmbiguousHex:[...new Set(terminalAmbiguousHex)],radarAircraft:hasTime?clean.filter(a=>hexCount.get(a.hex)===1&&callCount.get(a.flight)===1&&
+    finite(a.alt_baro-elevation,1000,14000)&&geo.nm(a,apt)<=29).slice(0,300):[]};
+}
 function retryDelay(value, at) {
   if(typeof value==='string' && /^\d+$/.test(value.trim())) {
     const n=Number(value)*1000;
@@ -196,7 +215,7 @@ class LiveRunwaySource {
         // of the same received report; downstream freshness filters remain.
         return {status:'ok',observedAt,traceRows,views:{
           ground:{status:'ok',aircraft:ground,observedAt,groundReceived,presentHex:[...presentHex]},
-          terminal:{status:'ok',aircraft:terminal,observedAt}
+          terminal:{status:'ok',aircraft:terminal,...radarPacket(raw.ac,apt,mode.elevation),observedAt}
         }};
       }
       const aircraft=[];
@@ -214,7 +233,7 @@ class LiveRunwaySource {
         seen.add(a.hex); aircraft.push(a);
         if(aircraft.length>=(mode.cruise || mode.terminal || mode.ground || mode.shared ? 300 : MAX_AIRCRAFT))break;
       }
-      return {status:'ok',aircraft,observedAt,...(mode.ground?{groundReceived:raw.ac.filter(a=>a?.alt_baro==='ground').length, presentHex:raw.ac.filter(a=>/^[0-9a-f]{6}$/i.test(a?.hex||'')).map(a=>a.hex.toLowerCase())}:{})};
+      return {status:'ok',aircraft,observedAt,...(mode.terminal?radarPacket(raw.ac,apt,mode.elevation,Number.isFinite(n)):{}),...(mode.ground?{groundReceived:raw.ac.filter(a=>a?.alt_baro==='ground').length, presentHex:raw.ac.filter(a=>/^[0-9a-f]{6}$/i.test(a?.hex||'')).map(a=>a.hex.toLowerCase())}:{})};
     } catch(e) {
       this.nextRequest=Math.max(this.nextRequest,this.now()+FAILURE_INTERVAL);
       return empty('unavailable');

@@ -354,7 +354,7 @@ async function trafficLoop() {
     await terminal.tick({user:sim.user,airport,end,ends,now:Date.now(),maxAi:settings.maxAi,scheduled:cruise.count()+ground.count()+history.count(),
       enabled:!!(flight && settings.liveTerminalTraffic && settings.traffic && sim.connected),density:settings.density,radiusNm:settings.radiusNm,
       blocked:new Set([...blocked,...cruise.claimed(),...ground.claimed(),...history.claimed()]),contacts:observedTraffic(settings.traffic,cruise.aircraft(),ground.aircraft(),history.aircraft()),currentUser:()=>sim.user,
-      nativeEnabled:nativeAllowed(),nativeAllowed,scheduledFlights:nativeAllowed() ? mergeFlights(initialSchedules,importedSchedules) : [],airportDb:airports,
+      nativeEnabled:nativeAllowed(),nativeAllowed,continuityKey:flight,scheduledFlights:nativeAllowed() ? mergeFlights(initialSchedules,importedSchedules) : [],airportDb:airports,
       isCurrent:()=>!quitting && sim.connected && sim.user && settings.liveTerminalTraffic && settings.traffic && ctl.plan===flight &&
         airport && end && nearbyAirport()===airport && chooseEnds().map(e=>e.name).sort().join(',')===endsKey});
     // Real observations always have priority. Reserve capacity and remove a
@@ -437,6 +437,9 @@ function state() {
     {enabled:settings.traffic,connected:sim?.connected,models:fsltlInfo.found,now});
   const frameStats=settings.lowMemory && sim?.framePressure.state();
   const visible = observedAircraft();
+  // Observation-only, distinct from all simulator-confirmed positions. Never passed to ctl.tick, Charts, native traffic or radio.
+  const terminalRadar=terminal?.radar.view({user:u,now,key:ctl?.plan,enabled:!!(settings.traffic&&settings.liveTerminalTraffic&&sim?.connected&&ctl?.plan),radiusNm:settings.radiusNm,
+    blocked:new Set([ctl?.plan?.callsign,...visible.map(a=>a.callsign)].filter(Boolean))})||[];
   return {
     version: app.getVersion(),
     gsxConnected: !!gsx?.connected, pushStatus: ctl?.phase === 'push' ? pushStatus : '',
@@ -456,7 +459,7 @@ function state() {
       sourceSnapshot:liveRunwaySource.diagnostics(visible),
       capacity:{max:settings.maxAi,density:settings.density,ground:ground?.count()||0,terminal:terminal?.count()||0,cruise:cruise?.count()||0,history:history?.count()||0},
       cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length,sample:cruise?.sampleSummary||null},
-      terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length,sample:terminal?.sampleStats||null},
+      terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length,radarObservations:terminalRadar,sample:terminal?.sampleStats||null},
       ground:{enabled:settings.liveGroundTraffic,icao:ground?.airportIcao||null,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
       history:{enabled:settings.historyTraffic,mode:settings.historyMode,status:history?.status,icao:history?.airport,date:history?.date,eligible:history?.eligible||0,confirmed:historyRows.length,stats:history?.stats||null},
       fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows,historyRows)

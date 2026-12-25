@@ -1,0 +1,113 @@
+'use strict';
+const assert=require('node:assert/strict');
+const geo=require('../src/geo'),RW=require('../src/runways');
+const {LiveRunwaySource}=require('../src/live-runway-source');
+const {TerminalTraffic,candidate,strictMatches}=require('../src/terminal-traffic');
+const {TerminalObservation,samplePoint}=require('../src/terminal-observation');
+const {observedTraffic}=require('../src/observed-traffic');
+const {supportsNativeRunway}=require('../src/native-arrival-runway');
+// Representative synthetic Oslo runway geometry and fabricated test contact positions,
+// not actual ADS-B or an operational airport procedure. Own position mirrors report.
+const airport={icao:'ENGM',lat:60.1939,lon:11.1004,alt:681,runways:[
+ {lat:60.194,lon:11.074,hdg:15,lengthM:3600,widthM:45,primary:'01L',secondary:'19R'},
+ {lat:60.194,lon:11.126,hdg:15,lengthM:2950,widthM:45,primary:'01R',secondary:'19L'}]};
+const ends=RW.ends(airport.runways), end=ends.find(e=>e.name==='19L'), other=ends.find(e=>e.name==='19R');
+const at=(r,n)=>geo.dest(r.threshold,(r.hdg+180)%360,n);
+let now=Date.UTC(2026,11,25,15,55,0);
+const own=()=>({lat:60.41100,lon:11.18949,alt:4544,track:153,hdg:153,gs:190,onGround:false,at:now,simTime:now});
+const row=(flight,hex,p,alt,track,gs=190,rate=-1000)=>({...p,flight,hex,t:'B738',alt_geom:airport.alt+alt,alt_baro:airport.alt+alt,track,gs,geom_rate:rate,seen_pos:1});
+const final=row('SAS101','abcdef',at(end,17),17*320,end.hdg);
+const alternate=row('SAS102','abcdee',at(other,17),17*320,other.hdg);
+const vector=row('SAS103','abcded',geo.dest(airport,25,23),5500,107,230,-700);
+const level=row('NOZ104','abcdec',geo.dest(airport,70,19),4100,220,210,0);
+const fast=row('SAS105','abcdeb',geo.dest(airport,50,21),6500,230,285,-700);
+const short=row('NOZ106','abcdea',at(end,6),2000,end.hdg,150,-700);
+const high=row('SAS107','abcde9',geo.dest(airport,25,24),12500,140,285,-700);
+assert(candidate(final,now,now,airport,end));
+assert(candidate(alternate,now,now,airport,other));
+assert(!candidate(alternate,now,now,airport,end),'alternate runway is not misclassified');
+assert.equal(strictMatches(alternate,now,now,airport,ends).match.runway.name,'19R');
+assert(!strictMatches(vector,now,now,airport,ends).match);
+assert.equal(strictMatches(level,now,now,airport,ends).reason,'termVertical');
+assert.equal(strictMatches(fast,now,now,airport,ends).reason,'termSpeed');
+assert.equal(strictMatches(short,now,now,airport,ends).reason,'termAlt');
+assert.equal(strictMatches({...final,seen_pos:20},now,now,airport,ends).reason,'termAge');
+assert(!samplePoint({...vector,gs:400},airport,now,now));
+assert(!samplePoint({...vector,alt_geom:airport.alt+14500},airport,now,now));
+assert(!samplePoint({...vector,seen_pos:20},airport,now,now));
+assert(!samplePoint(vector,now,now,now));
+assert(!supportsNativeRunway(airport,end),'Oslo native runway remains unverified');
+const radar=new TerminalObservation(), key={};
+const view=(extra={})=>radar.view({user:own(),now,key,enabled:true,radiusNm:80,...extra});
+radar.ingest(airport,key,[vector,level,short,high,final],now,now,new Set([final.hex]));
+assert.equal(view().length,5);
+const p=view().find(c=>c.callsign===vector.flight);
+assert.equal(p.lat,vector.lat);assert.equal(p.lon,vector.lon);assert.equal(p.at,now-1000);
+assert.equal(p.radarOnly,true);assert.equal(p.source,'adsb-terminal-radar');assert.equal(p.finalCompatible,false);assert.equal(p.hex,undefined);
+assert.equal(view().find(c=>c.callsign===final.flight).finalCompatible,true);
+assert.equal(observedTraffic(true,view()).length,0,'observation never a simulator object');
+assert.equal(view({blocked:new Set([vector.flight,level.flight])}).length,3);
+assert.equal(view({key:{}}).length,0);
+assert.equal(view({enabled:false}).length,0);
+assert.equal(view({user:{...own(),simTime:now-1000000}}).length,0);
+assert.equal(view({radiusNm:0}).length,0);
+const snapshot=now;now+=18000;
+assert.equal(view().length,0,'no stale plotted echoes');
+radar.ingest(airport,key,[{...vector,seen_pos:0}],snapshot,now);
+assert.equal(view().length,0,'same snapshot cannot freshen existing contact');
+radar.ingest(airport,key,[vector,{...vector,flight:'SAS108'},{...level,hex:'222222'},level,short],now,now);
+assert.deepEqual(view().map(c=>c.callsign),[short.flight],'duplicate hex and callsign fail closed');
+radar.context(airport,{});
+assert.equal(view().length,0);
+(async()=>{
+ let calls=0,raw=[vector,level,fast,short,high],timed=true;
+ const source=new LiveRunwaySource({now:()=>now,fetcher:async url=>{
+   calls++;assert.match(url,/29$/);return new Response(JSON.stringify({ac:raw,...(timed?{now}:{})}),{headers:{'content-type':'application/json'}});
+ }});
+ const first=await source.sampleTerminal(airport);
+ assert.equal(first.status,'ok');assert.equal(first.aircraft.length,3,'strict original feed unchanged');
+ assert.equal(first.radarAircraft.length,5,'short final and higher terminal observed, same query');
+ assert.equal(calls,1);
+ now+=91000;timed=false;
+ const noTime=await source.sampleTerminal(airport);
+ assert.equal(noTime.aircraft.length,3);assert.equal(noTime.radarAircraft.length,0,'no observation layer with synthesized source timestamp');
+ now+=91000;timed=true;raw=[vector,{...vector,flight:'SAS109'},level,short,high];
+ const duplicate=await source.sampleTerminal(airport);
+ assert(!duplicate.radarAircraft.some(c=>c.hex===vector.hex));assert(duplicate.terminalAmbiguousHex.includes(vector.hex));
+ now+=91000;source.setSharedAirport(airport.icao);raw=[vector,level,fast,short,high];
+ const ground=await source.sampleGround(airport);
+ const shared=await source.sampleTerminal(airport);
+ assert(ground.shared&&shared.shared&&shared.reused);assert.equal(shared.radarAircraft.length,5);assert.equal(calls,4,'shared layers make one request');
+ let creates=0,modelCalls=0,nativeCalls=0,removes=0,waypoints=0,snapshotRows=[vector,level,fast],radarRows=[vector,level,fast,short,high],ambiguous=[];
+ const objects=new Map();
+ const terminal=new TerminalTraffic({
+   sim:{objects:()=>objects,createGuidedTerminal:async()=>{creates++;return 1;},setTerminalWaypoints:async()=>{waypoints++;},remove:async id=>{removes++;objects.delete(id);}},
+   source:{sampleTerminal:async()=>({status:'ok',aircraft:snapshotRows,radarAircraft:radarRows,terminalAmbiguousHex:ambiguous,observedAt:now})},
+   model:()=>{modelCalls++;return {title:'FSLTL'};},nativePlan:()=>{nativeCalls++;return null;},clock:()=>now
+ });
+ const input=(extra={})=>({user:own(),airport,ends,enabled:true,now,maxAi:60,density:100,contacts:[],radiusNm:80,nativeEnabled:true,continuityKey:key,...extra});
+ await terminal.tick(input());
+ assert.equal(creates,0);assert.equal(modelCalls,0);assert.equal(terminal.aircraft(now).length,0);
+ assert.equal(terminal.sampleStats.received,3);assert.equal(terminal.sampleStats.eligible,0);
+ assert.equal(Object.values(terminal.sampleStats.rejected).reduce((a,b)=>a+b,0),3,'each incompatible echo counted once');
+ assert.equal(terminal.radar.view({user:own(),now,key,enabled:true,radiusNm:80}).length,5);
+ now+=91000;snapshotRows=[alternate];radarRows=[alternate];ambiguous=[alternate.hex];await terminal.tick(input());
+ assert.equal(creates,0);assert.equal(terminal.sampleStats.rejected.termDuplicate,1);
+ now+=91000;ambiguous=[];
+ await terminal.tick(input({user:{...own(),...alternate,track:alternate.track,gs:alternate.gs,at:now,simTime:now}}));
+ assert.equal(creates,0,'player protection on strict final');assert.equal(terminal.sampleStats.admission.player,1);
+ now+=91000;await terminal.tick(input({user:{...own(),...airport,onGround:true,gs:0,at:now,simTime:now},contacts:[{...alternate,alt:alternate.alt_geom,onGround:false}]}));
+ assert.equal(creates,0,'other traffic protection before any 3D creation');assert.equal(terminal.sampleStats.admission.traffic,1);
+ now+=91000;await terminal.tick(input({user:{...own(),...airport,onGround:true,gs:0,at:now,simTime:now}}));
+ assert.equal(creates,1);assert.equal(waypoints,1);assert.equal(nativeCalls,0);
+ assert.equal(terminal.units.get(alternate.flight).end.name,'19R');
+ assert.equal(terminal.aircraft(now).length,0,'no confirmed object until simulator telemetry');
+ objects.set(1,{...alternate,alt:alternate.alt_geom,hdg:alternate.track,onGround:false,at:now});
+ assert.equal(terminal.aircraft(now).length,1);
+ assert.equal(terminal.radar.view({user:own(),now,key,enabled:true,radiusNm:80,blocked:new Set([alternate.flight])}).length,0,'confirmed object supersedes radar only');
+ objects.set(1,{...objects.get(1),...at(other,5.4),at:now});
+ await terminal.tick(input({user:{...own(),...airport,onGround:true,gs:0,at:now,simTime:now}}));
+ assert.equal(removes,1,'strict guided release unchanged before runway');
+ await terminal.tick(input({enabled:false}));assert.equal(terminal.radar.view({user:own(),now,key,enabled:true,radiusNm:80}).length,0);
+ console.log('Oslo fixture: observed terminal radar only, exact samples/expiry, no duplicate/synthetic aircraft; strict alternate-runway admission and separation unchanged; one shared query.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

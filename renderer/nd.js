@@ -138,7 +138,8 @@ const AvionicsND = (() => {
       // Draw only the filed polyline: never imply a direct-to that ATC did not clear.
       stroke(points.map(pos),'#67e5a0',1.25);
     }
-    const seen = new Set(), plotted = [];
+    const seen = new Set(), plotted = [], observed = [];
+    const now=Date.now();
     if (showTraffic) {
       for (const target of state.aircraft || []) {
         if (target.onGround) continue;
@@ -149,12 +150,27 @@ const AvionicsND = (() => {
         plotted.push({ target, p });
       }
       plotted.sort((a,b)=>a.p.nm-b.p.nm);
+      // Do not mix measured external observations with confirmed local simulator traffic.
+      for(const target of state.traffic?.terminal?.radarObservations||[]){
+        if(target.radarOnly!==true||target.source!=='adsb-terminal-radar'||!target.callsign||seen.has(target.callsign)||
+          !Number.isFinite(target.at)||now-target.at<0||now-target.at>18000)continue;
+        const p=project(target,own,own.hdg);
+        if(!inArc(p,range)||p.nm<.02)continue;
+        seen.add(target.callsign);observed.push({target,p});
+      }
+      observed.sort((a,b)=>a.p.nm-b.p.nm);
       for (const {target,p} of plotted.slice(0, full ? 35 : 12)) {
         const [x,y]=pos(p), c=target.isLat ? '#74dcf0' : '#dce9ec';
         stroke([[x,y-4],[x+4,y],[x,y+4],[x-4,y],[x,y-4]],c,1.15);
         const delta = relativeAlt(target.alt,own.alt);
         if (delta) write(delta,x+7,y-4,c,10);
         if (full && target.callsign) write(String(target.callsign).slice(0,14),x+7,y+9,c,10);
+      }
+      for(const {target,p} of observed.slice(0,Math.max(0,(full?35:12)-plotted.length))){
+        const [x,y]=pos(p),c='#8DE4DA';ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.strokeStyle=c;ctx.lineWidth=1.5;ctx.stroke();
+        const delta=relativeAlt(target.alt,own.alt),age=Math.floor((now-target.at)/1000);
+        if(delta)write(delta,x+7,y-4,c,10);
+        write((full?String(target.callsign).slice(0,14)+' · ':'')+'ADS-B seul '+age+'s',x+7,y+9,c,10);
       }
     }
     ctx.restore();
@@ -165,10 +181,11 @@ const AvionicsND = (() => {
     write(showTraffic ? 'TRAFIC SIM' : 'TRAFIC MASQUÉ',12,h-12,'#74dcf0',11);
     write('ARC',w-12,h-12,'#a8bac3',11,'right');
     const count = Math.min(plotted.length, full ? 35 : 12);
+    const radarCount=Math.min(observed.length,Math.max(0,(full?35:12)-count));
     const wxStatus=weather?.enabled
       ? (weather?.payload?.ok ? 'Pluie sol RainViewer · '+weather.payload.ageMin+' min' : (weather?.status||info))
       : 'WX masquée';
-    return (showTraffic ? count + (count > 1 ? ' appareils' : ' appareil') + ' affiché' + (count > 1 ? 's' : '') : 'Trafic masqué') + ' · ' + wxStatus;
+    return (showTraffic ? count + (count > 1 ? ' appareils' : ' appareil') + ' affiché' + (count > 1 ? 's' : '') : 'Trafic masqué') + (radarCount?' · '+radarCount+' radar ADS-B seul (non injecté)':'') + ' · ' + wxStatus;
   }
 
   return { draw, project, inArc, relativeAlt, radarPixel };

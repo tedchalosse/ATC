@@ -17,6 +17,8 @@ const trafficKey = a => Number.isInteger(a?.objectId)
   ? 'id:' + a.objectId : [a?.callsign, a?.source || (a?.isLat ? 'lat' : 'scheduled')].join(':');
 const isTrackedTraffic = (a, now) => validPos(a) && typeof a.callsign === 'string' && a.callsign.length > 0 &&
   (!Number.isFinite(a.seenAt ?? a.at) || Math.abs(now - (a.seenAt ?? a.at)) <= 12000);
+const isRadarObservation=(a,now)=>a?.radarOnly===true&&a.source==='adsb-terminal-radar'&&validPos(a)&&typeof a.callsign==='string'&&Number.isFinite(a.at)&&now-a.at>=0&&now-a.at<=18000;
+const radarLabel=(a,now)=>'ADS-B seul · '+Math.max(0,Math.floor((now-a.at)/1000))+' s';
 const trafficNumber = new Intl.NumberFormat('fr-FR');
 function relativeTraffic(user, aircraft) {
   const rad = Math.PI / 180;
@@ -39,7 +41,7 @@ function updateTrafficSelection(user, contacts) {
   const a = user && contacts.find(a => trafficKey(a) === selectedTraffic);
   const panel = $('gTrafficSelection');
   if (!a) { selectedTraffic = null; panel.hidden = true; return; }
-  const status = a.callsign + (a.historical ? ' · Historique observé' : '') + ' · ' + relativeTraffic(user, a);
+  const status = a.callsign + (a.historical ? ' · Historique observé' : a.radarOnly?' · Observé sur radar, non injecté · '+radarLabel(a,Date.now()):'') + ' · ' + relativeTraffic(user, a);
   const label = $('gTrafficSelectionText');
   if (label.textContent !== status) label.textContent = status;
   panel.hidden = false;
@@ -273,7 +275,9 @@ function drawGround(mini = false) {
     if (el.textContent !== status) { el.textContent = status; el.title = status; }
   }
   const now = Date.now();
-  const tracked = !mini && S.sim.connected && user ? (S.aircraft || []).filter(a=>isTrackedTraffic(a,now)) : [];
+  const localCallsigns=new Set((S.aircraft||[]).filter(a=>isTrackedTraffic(a,now)).map(a=>a.callsign));
+  const radarOnly=S.sim.connected&&user?(S.traffic?.terminal?.radarObservations||[]).filter(a=>isRadarObservation(a,now)&&!localCallsigns.has(a.callsign)):[];
+  const tracked = !mini && S.sim.connected && user ? (S.aircraft || []).filter(a=>isTrackedTraffic(a,now)).concat(radarOnly) : [];
   if (!mini) {
     trafficHits = [];
     updateMapHeader(user, apt, surface, layer, showRoute, taxi, hasCenter);
@@ -416,17 +420,18 @@ function drawGround(mini = false) {
 
   if(mini&&apt&&photo?.image){const [x,y]=pixel(apt);label(apt.icao,x+11,y-20,'#fff','#102a45','700 16px Segoe UI');}
   const planeSymbol=(ctx,x,y,heading,color,scale=1)=>{ctx.save();ctx.translate(x,y);ctx.rotate(heading*Math.PI/180);ctx.scale(scale,scale);ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(0,-14);ctx.lineTo(3,-4);ctx.lineTo(13,2);ctx.lineTo(13,5);ctx.lineTo(3,3);ctx.lineTo(3,9);ctx.lineTo(7,12);ctx.lineTo(7,14);ctx.lineTo(0,12);ctx.lineTo(-7,14);ctx.lineTo(-7,12);ctx.lineTo(-3,9);ctx.lineTo(-3,3);ctx.lineTo(-13,5);ctx.lineTo(-13,2);ctx.lineTo(-3,-4);ctx.closePath();ctx.fill();ctx.restore();};
-  for (const a of mini ? (S.sim.connected?S.aircraft || []:[]) : tracked) {
+  for (const a of mini ? (S.sim.connected?(S.aircraft || []).concat(radarOnly):[]) : tracked) {
     if (a.onGround && ppn < 25 || !validPos(a)) continue;
     const [x,y] = pixel(a);
     if (!visible(x,y,5)) continue;
-    const color = a.historical ? '#E6C27B' : a.isLat ? '#FF798A' : '#8CBFFF';
-    if(mini&&photo?.image&&Number.isFinite(a.hdg))planeSymbol(c,x,y,a.hdg,color,.9);else{c.fillStyle = color; c.beginPath(); c.arc(x,y,4,0,Math.PI * 2); c.fill();}
+    const color = a.radarOnly ? '#8DE4DA' : a.historical ? '#E6C27B' : a.isLat ? '#FF798A' : '#8CBFFF';
+    if(a.radarOnly){c.strokeStyle=color;c.lineWidth=1.5;c.beginPath();c.moveTo(x,y-5);c.lineTo(x+5,y);c.lineTo(x,y+5);c.lineTo(x-5,y);c.closePath();c.stroke();}
+    else if(mini&&photo?.image&&Number.isFinite(a.hdg))planeSymbol(c,x,y,a.hdg,color,.9);else{c.fillStyle = color; c.beginPath(); c.arc(x,y,4,0,Math.PI * 2); c.fill();}
     const key = !mini ? trafficKey(a) : null;
     if (key && key === selectedTraffic) {
       c.lineWidth = 2; c.strokeStyle = '#FFCC56'; c.beginPath(); c.arc(x,y,9,0,Math.PI * 2); c.stroke();
     }
-    const caption = a.callsign + (a.historical ? ' · HIST' : '') + (a.onGround || !Number.isFinite(a.alt) ? '' : ' · ' + fmtAlt(a.alt));
+    const caption = a.callsign + (a.radarOnly ? ' · '+radarLabel(a,now) : a.historical ? ' · HIST' : '') + (a.onGround || !Number.isFinite(a.alt) ? '' : ' · ' + fmtAlt(a.alt));
     const show = label(caption, x + 7, y - 10, color, '#162A3C', '11px Segoe UI');
     if (key) trafficHits.push({key,x,y,label:show ? [x + 7,y - 10,x + 19 + c.measureText(caption).width,y + 10] : null});
   }
