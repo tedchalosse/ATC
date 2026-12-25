@@ -1,0 +1,22 @@
+name: Private missed approach candidate
+on:
+  push:
+    branches:
+      - preview-atc-missed-approach-engm
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: node --check src/controller.js
+      - run: node --check src/missed-approach-navdata.js
+      - run: node --check src/sim.js
+      - run: node --check src/main.js
+      - run: node test/missed-approach-navdata.js
+      - run: npm test

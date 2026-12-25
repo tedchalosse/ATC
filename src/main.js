@@ -275,6 +275,14 @@ function loadArrivalNav(a) {
     a.navApproaches=procedures||[];
     log(a.icao+' : procédures de finale MSFS '+(procedures?procedures.length+' reçues':'indisponibles'));
   }).catch(()=>{});
+  sim.airportMissedApproaches(a.icao).then(rows=>{
+    if(!valid())return;
+    if(rows)a.navMissed={rows,source:'MSFS-navdata',at:Date.now()};
+    else delete a.navMissed;
+    ctl.setAirports(null,a);
+    log(a.icao+' : procédures remise de gaz MSFS '+(rows?rows.length+' reçues':'indisponibles'));
+    push();
+  }).catch(()=>{});
   sim.airportStars(a.icao).then(procedures=>{
     if(!valid())return;
     a.navStars=procedures||[];
@@ -717,7 +725,7 @@ app.whenReady().then(async () => {
     if (!s.connected) {
       taxiSceneEpoch++; taxiFailed.clear(); ctl.invalidateTaxiScene(); liaison?.invalidateLive();
       arrivalNavEpoch++;
-      if(ctl.arr){delete ctl.arr.navStars;delete ctl.arr.navApproaches;ctl.setAirports(null,ctl.arr);}
+      if(ctl.arr){delete ctl.arr.navStars;delete ctl.arr.navApproaches;delete ctl.arr.navMissed;ctl.invalidateMissedProcedure();ctl.setAirports(null,ctl.arr);}
     }
     else if(ctl.arr)loadArrivalNav(ctl.arr);
   });
