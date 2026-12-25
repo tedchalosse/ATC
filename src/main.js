@@ -415,9 +415,9 @@ function atcLoop() {
       // Strict missed rejoin does not interpret unavailable ADS-B/simulator
       // traffic coverage as a free runway. No additional polling is requested.
       const airport=plan?.dest?.icao, g=ground?.sampleStats, t=terminal?.sampleStats;
-      ctl.missedTrafficEvidence=settings.traffic&&settings.liveGroundTraffic&&settings.liveTerminalTraffic&&
-        g?.airport===airport&&t?.airport===airport&&['ok','cooldown'].includes(ground?.status)&&['ok','cooldown'].includes(terminal?.status)?
-        {airport,groundAt:g.observedAt,terminalAt:t.observedAt}:null;
+      ctl.missedTrafficEvidence=settings.traffic?{airport,
+        groundAt:settings.liveGroundTraffic&&g?.airport===airport&&['ok','cooldown'].includes(ground?.status)?g.observedAt:null,
+        terminalAt:settings.liveTerminalTraffic&&t?.airport===airport&&['ok','cooldown'].includes(terminal?.status)?t.observedAt:null}:null;
       ctl.tick(own,aircraft);
       if(chartsTrafficContext?.plan===plan&&chartsTrafficContext?.revision===revision&&chartsTrafficContext?.handle===handle&&ctl.plan===plan&&ctl.flightRevision===revision)
         chartsTrafficCache={plan,revision,handle,frame:makeFrame({plan,own,aircraft,enabled:settings.traffic,connected:sim.connected})};

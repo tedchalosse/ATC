@@ -147,11 +147,15 @@ class Controller extends EventEmitter {
     const t=user?.at??user?.seenAt;
     return user?.onGround===false&&Number.isFinite(t)&&t<=this.now()+1000&&this.now()-t<=8000&&Number.isFinite(user.ialt);
   }
-  missedTrafficFresh(){
-    const e=this.missedTrafficEvidence,now=this.now();
-    return this.settings.traffic===true&&e?.airport===this.plan?.dest.icao&&
-      [e.groundAt,e.terminalAt].every(t=>Number.isFinite(t)&&now-t>=0&&now-t<=17000);
+  missedEvidenceFresh(kind){
+    const e=this.missedTrafficEvidence,now=this.now(),t=e?.[kind+'At'];
+    return this.settings.traffic===true&&e?.airport===this.plan?.dest.icao&&Number.isFinite(t)&&now-t>=0&&now-t<=17000;
   }
+  // An approach clearance is not a landing clearance. Ground polling begins
+  // inside 8 NM; require terminal evidence at rejoin and ground evidence
+  // separately before authorizing landing.
+  missedTrafficFresh(){return this.missedEvidenceFresh('terminal');}
+  missedGroundFresh(){return this.missedEvidenceFresh('ground');}
   confirmMissedFmc(identity){
     const p=this.missedProfile(identity);
     if(!p||!this.missedFresh()||!this.phaseIs('approach','final')||this.flags.missed)return false;
@@ -2050,11 +2054,12 @@ class Controller extends EventEmitter {
     }
     const st = this.arrivalRunwayTraffic(e);
     const ahead=st.ahead;
-    if (!st.free || ahead.length || st.uncertain.length) {
+    const groundUnknown=!!this.flags.missedArrivalGuard&&!this.missedGroundFresh();
+    if (!st.free || ahead.length || st.uncertain.length || groundUnknown) {
       this.flags.waitLanding = true;
       if (asked || !this.flags.toldContinue) {
         this.flags.toldContinue = true;
-        return this.say('tower', 'arr', [fr ? 'continuez l’approche' : 'continue approach', ahead.length ? (fr ? `, numéro ${ahead.length + 1}` : `, number ${ahead.length + 1}`) : st.uncertain.length && st.free ? (fr ? ', contact trafic perdu, piste non confirmée libre' : ', traffic contact lost, runway not confirmed clear') : (st.reserved&&!st.on.length?(fr?', piste réservée au trafic IA':', runway reserved for AI traffic'):(fr ? ', piste occupée' : ', runway occupied'))]);
+        return this.say('tower', 'arr', [fr ? 'continuez l’approche' : 'continue approach', ahead.length ? (fr ? `, numéro ${ahead.length + 1}` : `, number ${ahead.length + 1}`) : st.uncertain.length && st.free ? (fr ? ', contact trafic perdu, piste non confirmée libre' : ', traffic contact lost, runway not confirmed clear') : groundUnknown && st.free ? (fr ? ', piste non confirmée libre' : ', runway not confirmed clear') : (st.reserved&&!st.on.length?(fr?', piste réservée au trafic IA':', runway reserved for AI traffic'):(fr ? ', piste occupée' : ', runway occupied'))]);
       }
       return undefined;
     }
@@ -2079,7 +2084,7 @@ class Controller extends EventEmitter {
     this.arrivalSpacing = null;
     for (const k of ['landingCleared','waitLanding','toldContinue','ilsReady','ilsPending','ilsTooHigh','ilsVectorAt','estimatedDescent',
       'needCheckin','approachCheckin','arrivalBriefRunway','missedRejoin','missedTraffic','arrivalVector','descentHoldReason','spokenStarHold',
-      'hanedaTerminalDescent','hanedaTooHigh']) delete this.flags[k];
+      'hanedaTerminalDescent','hanedaTooHigh','missedArrivalGuard']) delete this.flags[k];
     if(this.plan.dest.icao!=='ENGM')delete this.flags.arrivalRunwayWatch;
     this.spacingVector=null;this.arrivalSpacing=null;
     const now=this.now(),strict=this.plan.dest.icao==='ENGM',published=strict?this.missedConfirmed():null;
@@ -2368,6 +2373,7 @@ class Controller extends EventEmitter {
                     this.invalidateMissedProcedure();return;
                   }
                 }
+                if(this.flags.missedStrictRejoin)this.flags.missedArrivalGuard=true;
                 delete this.flags.missedStrictRejoin;
                 this.flags.ilsReady = true; this.flags.ilsPending = false; delete this.flags.missedRejoin; delete this.flags.missedTraffic;
               });
@@ -2432,7 +2438,7 @@ class Controller extends EventEmitter {
           if (q.along > -0.8*geo.M_PER_NM && q.along < 0.25*geo.M_PER_NM && Math.abs(q.cross)<0.2*geo.M_PER_NM) {
             // La piste peut devenir occupée après une première autorisation.
             const occupied = !arrivalTraffic?.free || arrivalTraffic?.ahead.length>0;
-            const uncertain = arrivalTraffic?.uncertain.length>0;
+            const uncertain = arrivalTraffic?.uncertain.length>0||!!this.flags.missedArrivalGuard&&!this.flags.landingCleared&&!this.missedGroundFresh();
             if (occupied || uncertain || (this.flags.waitLanding && !this.flags.landingCleared)) this.onGoAround(true,null,uncertain&&!occupied);
           }
         }

@@ -30,7 +30,7 @@ function make({raw='ILS Y RWY19R',rows=[proc],stale=false,traffic=true}={}){
  const c=new Controller({delay:0,now:()=>now,settings:{lang:'en',traffic,hearOthers:false}});
  c.setPlan(plan(raw));c.setAirports(origin,arr);c.runways();c.phase='final';c.station='tower';c.stationAptKey='arr';
  let tx=[];c.on('tx',x=>{if(x.kind==='atc')tx.push(x.text)});
- const tick=(dt,n,ft,more={},contacts=[])=>{now+=dt;c.missedTrafficEvidence={airport:'ENGM',groundAt:now,terminalAt:now};c.tick({...pos(n),at:now,ialt:ft,alt:ft,agl:ft-680,vs:1200,hdg:196,gs:150,onGround:false,...more},contacts.map(x=>({...x,at:x.at??now})))};
+ const tick=(dt,n,ft,more={},contacts=[])=>{now+=dt;c.missedTrafficEvidence={airport:'ENGM',groundAt:null,terminalAt:now};c.tick({...pos(n),at:now,ialt:ft,alt:ft,agl:ft-680,vs:1200,hdg:196,gs:150,onGround:false,...more},contacts.map(x=>({...x,at:x.at??now})))};
  const confirm=(intent='missedfmc',copilot=false)=>{const p=c.suggestions().find(x=>x.intent===intent);return p&&c.pilotSays(p.text,p.intent,false,copilot)};
  return {c,arr,tick,tx,confirm,pos};
 }
@@ -46,6 +46,7 @@ a.tick(5000,15,4000);assert(a.c.flags.missed,'lost previously observed traffic i
 a.tick(5000,15,4000,{},[{...geo.dest(a.pos(0),100,1),objectId:33,callsign:'LAT2222',alt:680,gs:15,onGround:true}]);
 a.tick(5000,14.8,4000,{},[{...geo.dest(a.pos(0),100,1),objectId:33,callsign:'LAT2222',alt:680,gs:15,onGround:true}]);
 assert(a.c.flags.ilsPending,'confirmed new ILS only after completion, position and traffic');assert(!a.c.flags.missed);
+assert(a.c.expect?.then);a.c.expect.then();assert(a.c.flags.missedArrivalGuard);a.c.expect=null;a.c.phase='final';a.c.station='tower';a.c.tryLanding(true);assert(!a.c.flags.landingCleared,'nouveau ILS autorisé, mais aucune autorisation atterrissage sans observation sol fraîche');
 const above=make();above.tick(0,3,5400);assert(above.confirm().ok);above.c.onGoAround();assert(!/climb to|descend to/.test(above.tx.at(-1)));
 const noConfirm=make();noConfirm.tick(0,3,2000);noConfirm.c.onGoAround();assert(!noConfirm.c.flags.missed.procedure);assert.match(noConfirm.tx.at(-1),/if available/);
 for(const opts of [{raw:'ILS X RWY19R'},{stale:true},{rows:[{...proc,initialFt:1524}]},{rows:[{...proc,legs:[...legs.slice(0,2),{...legs[2],type:14}]}]},{rows:[{...proc,legs:[{...base,minutes:1},...legs.slice(1)]}]},{rows:[proc,proc]}]){
