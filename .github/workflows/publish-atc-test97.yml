@@ -1,0 +1,106 @@
+name: Publier ATC Test.97 validée
+on:
+  push:
+    branches: ['publish-lat-centre-0.1.0-test.97']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/publish-lat-centre-0.1.0-test.97'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: tedchalosse/ATC
+      TARGET: fc2110a23e66bd004b99de7467fa5eab0bfa9a88
+      V: 0.1.0-test.97
+      RUN: '51711301054'
+      ARTIFACT: '17819288439'
+    steps:
+      - name: Vérifier et récupérer la build Windows déjà validée
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$TARGET" '.conclusion=="success" and .head_sha==$sha and .head_branch=="test-atc-97-1280px"' run.json
+          test "$(gh api "repos/$REPO/git/commits/$TARGET" --jq .tree.sha)" = 413ae85e42e128eb90f91754d0e0cb12cf34dfde
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT" > artifact.json
+          jq -e --arg sha "$TARGET" '.name=="ATC-version-test" and .workflow_run.head_sha==$sha and .workflow_run.id==51711301054 and .expired==false and .size_in_bytes==104100834 and .digest=="sha256:411cb06e3bc85239895b86b9009e6dd7e13c9a7401e3457697f50c58f6f91b72"' artifact.json
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT/zip" > verified.zip
+          echo "411cb06e3bc85239895b86b9009e6dd7e13c9a7401e3457697f50c58f6f91b72  verified.zip" | sha256sum -c -
+          mkdir dist
+          unzip -q verified.zip -d dist
+          python - <<'PY'
+          import pathlib,hashlib,base64,gzip,json,re,os
+          d=pathlib.Path('dist')
+          v=os.environ['V']
+          file='ATC-Setup-'+v+'.exe'
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          exe=(d/file).read_bytes()
+          assert exe[:2]==b'MZ'
+          manifest=(d/'test.yml').read_text()
+          digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
+          assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s+size:\s*'+str(len(exe))+r'\s*$',manifest,re.M)
+          assert re.search(r'^\s*- url:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
+          assert len(re.findall(re.escape(digest),manifest))>=2
+          bm=json.loads(gzip.decompress((d/(file+'.blockmap')).read_bytes()))
+          assert bm['version']=='2' and sum(bm['files'][0]['sizes'])==len(exe)
+          print('Version, binaire, manifeste et blockmap vérifiés.')
+          PY
+          sha256sum dist/*
+      - name: Publier uniquement la version Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## ATC Test.97 — Centre de contrôle LAT adaptable
+          - Les trois colonnes restent visibles à 1278 × 833 et 1280 × 720, sans maximiser la fenêtre. Mode compact uniquement sous 1150 × 700.
+          - Aperçu réel de l'aéroport de départ du plan SimBrief avant connexion MSFS, si imagerie IGN disponible. Aucun trafic ou avion simulé inventé.
+          - Fond de tour, radar central et bouton PTT bordeaux conservés ; moteur radio, voix et trafic inchangés.
+          - Tests Electron Windows à plusieurs tailles, aperçu déconnecté et connecté, installateur et manifeste validés. Essai réel MSFS restant.
+          - Publication exclusivement sur le canal Test, Stable inchangée.
+          NOTES
+          MAIN_BEFORE=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          LATEST_BEFORE=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          snapshot() {
+            gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s --arg t "v$V" 'add | map(select(.tag_name!=$t) | {id,tag_name,target_commitish,name,body,draft,prerelease,created_at,published_at,assets:(.assets | map({id,name,size,digest}) | sort_by(.id))}) | sort_by(.id)'
+          }
+          snapshot > releases-before.json
+          test "$MAIN_BEFORE" = "a8b3607525e8bbe86fbd9adb25f9f1cdffcfffc9"
+          test "$(jq length releases-before.json)" -eq 78
+          test "$(gh api "repos/$REPO/git/ref/tags/v0.1.0-test.96" --jq .object.sha)" = 5c9d6e6ce179437e58372e5d15611e8f93e19cd8
+          gh api "repos/$REPO/releases/tags/v0.1.0-test.96" | jq -e '.prerelease and (.draft|not) and (.assets|length)==3 and (.assets|any(.digest=="sha256:62c54c773e690112b7711307550793494d3efd44c79b87d1d2abfd82bf85c60c" and .size==103983553)) and (.assets|any(.digest=="sha256:3719b4bf438dccb78026f55ac7f007267105421025184b0601eb94e4b97eee4a" and .size==108037)) and (.assets|any(.digest=="sha256:d4038ca5175e34cbd2c86851278f01e5998790850be331eff75621af57594392" and .size==359))'
+          gh api --paginate "repos/$REPO/tags?per_page=100" | jq -s --arg t "v$V" 'add|map(select(.name!=$t)|{name,sha:.commit.sha})|sort_by(.name)' > tags-before.json
+          if gh api "repos/$REPO/git/ref/tags/v$V" >/dev/null 2>&1; then
+            echo "Tag déjà présent, aucune modification automatique." >&2
+            exit 1
+          fi
+          if gh release view "v$V" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release déjà présente, aucune modification automatique." >&2
+            exit 1
+          fi
+          echo "Création autorisée de la nouvelle préversion uniquement ; aucune autre publication modifiée."
+          gh release create "v$V" --repo "$REPO" --draft --prerelease --latest=false --target "$TARGET" --title "ATC $V (test)" --notes-file notes.md "dist/ATC-Setup-$V.exe" "dist/ATC-Setup-$V.exe.blockmap" dist/test.yml
+          mkdir uploaded
+          gh release download "v$V" --repo "$REPO" --dir uploaded --pattern "*"
+          for file in dist/*; do cmp "$file" "uploaded/${file##*/}"; done
+          test "$(find uploaded -maxdepth 1 -type f | wc -l)" -eq 3
+          gh release edit "v$V" --repo "$REPO" --draft=false --prerelease --latest=false
+          gh api "repos/$REPO/git/ref/tags/v$V" | jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha'
+          gh api "repos/$REPO/releases/tags/v$V" | jq -e --arg sha "$TARGET" '.prerelease==true and .draft==false and .target_commitish==$sha and (.assets|length)==3'
+          test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$MAIN_BEFORE"
+          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)" = "$LATEST_BEFORE"
+          snapshot > releases-after.json
+          cmp releases-before.json releases-after.json
+          gh api --paginate "repos/$REPO/tags?per_page=100" | jq -s --arg t "v$V" 'add|map(select(.name!=$t)|{name,sha:.commit.sha})|sort_by(.name)' > tags-after.json
+          cmp tags-before.json tags-after.json
+          mkdir public-download
+          for file in dist/*; do curl --fail --location --retry 3 --silent --show-error "https://github.com/$REPO/releases/download/v$V/${file##*/}" -o "public-download/${file##*/}"; done
+          for file in dist/*; do cmp "$file" "public-download/${file##*/}"; done
+          test "$(find public-download -maxdepth 1 -type f | wc -l)" -eq 3
+          sha256sum public-download/*
+          echo "Release Test publiée, fichiers téléversés et téléchargés identiques, tag et main vérifiés."
