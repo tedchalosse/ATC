@@ -266,3 +266,12 @@ body > .top .pill {background:rgba(13,36,61,.93)}
  body.lat-wide #radio .radio-tools .radio-tool-panel .radio-levels{margin-top:0}
  body.lat-wide #radio .radio-compose{padding-bottom:16px}
 }
+
+/* Rouge LAT premium : moins saturé, contraste blanc conservé. */
+:is(#radio,#radar) .ptt:not(.rec){background:#b51638;border-color:#c63e59;color:#fff}
+.tabs .tab.on{border-bottom-color:#b7193b}
+@media(min-width:1320px) and (min-height:780px){
+ body.lat-wide > .top .tabs .tab.on{border-bottom-color:#b7193b}
+ body.lat-wide #radio .radio-compose #ptt:not(.rec){background:linear-gradient(180deg,#bd2143,#9e1230);border-color:#c44760;color:white}
+ body.lat-wide #radio .radio-tools .radio-tool-panel #loadPlan{background:#b51638;border-color:#c44760;color:white}
+}
