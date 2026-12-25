@@ -149,7 +149,7 @@ class GroundTraffic {
           if(u.missing==='incompatible')u.rejectReason=rejectedByHex.get(u.c.hex)||null;
         }
         this.observed=this.contacts.size;
-        this.sampleStats={airport:airport.icao,received:sample.groundReceived??sample.aircraft.length,usable:sample.aircraft.length,eligible:this.observed,parked:[...this.contacts.values()].filter(c=>c.parked).length,headingScene:[...this.contacts.values()].filter(c=>c.headingSource==='scene').length,capacity:cap,rejected,provider:sample.provider||'adsb.lol',shared:sample.shared===true,reused:sample.reused===true,observedAt:sample.observedAt,at:t};
+        this.sampleStats={airport:airport.icao,received:sample.groundReceived??sample.aircraft.length,usable:sample.aircraft.length,eligible:this.observed,parked:[...this.contacts.values()].filter(c=>c.parked).length,sceneStands:(g?.stands||[]).length,scenePaths:(g?.paths||[]).length,headingScene:[...this.contacts.values()].filter(c=>c.headingSource==='scene').length,capacity:cap,rejected,provider:sample.provider||'adsb.lol',shared:sample.shared===true,reused:sample.reused===true,observedAt:sample.observedAt,at:t};
       }
     }
     if(this.sampleStats)this.sampleStats.capacity=cap;
@@ -247,14 +247,23 @@ class GroundTraffic {
     }
     for(const [id,until] of this.failed)if(t>=until)this.failed.delete(id);
     let admitted=0;
-    for(const c of [...this.contacts.values()].sort((a,b)=>meters(own,a)-meters(own,b))){
+    const queue=[...this.contacts.values()].sort((a,b)=>meters(own,a)-meters(own,b));
+    const funnel={seen:queue.length,existing:0,cap:0,perPass:0,context:0,age:0,identity:0,player:0,traffic:0,cooldown:0,model:0,created:0,refused:0};
+    for(const [index,c] of queue.entries()){
       const n=this.clock(),p=currentUser();
-      if(epoch!==this.epoch||!isCurrent()||!this.validUser(p,airport,n)||this.units.size>=cap||admitted>=3)break;
+      if(epoch!==this.epoch||!isCurrent()||!this.validUser(p,airport,n)){funnel.context=queue.length-index;break;}
+      if(this.units.size>=cap){funnel.cap=queue.length-index;break;}
+      if(admitted>=3){funnel.perPass=queue.length-index;break;}
       const spawnMargin=n-this.airportStarted<45000?ownMargin(c):Math.max(450,ownMargin(c));
-      if(n-c.seenAt>createAge(c)||unsafe(c)||meters(p,c)<spawnMargin||this.units.has(c.callsign)||this.failed.has(c.hex)||
-        [...this.units.values()].some(u=>u.c.hex===c.hex||meters(u.c,c)<110))continue;
+      if(this.units.has(c.callsign)){funnel.existing++;continue;}
+      if(n-c.seenAt>createAge(c)){funnel.age++;continue;}
+      if(blocked.has(c.callsign)){funnel.identity++;continue;}
+      if(meters(own,c)<ownMargin(c)||meters(p,c)<spawnMargin){funnel.player++;continue;}
+      if(contacts.some(a=>a.callsign===c.callsign||(a.onGround&&position(a)&&meters(a,c)<110))){funnel.traffic++;continue;}
+      if(this.failed.has(c.hex)){funnel.cooldown++;continue;}
+      if([...this.units.values()].some(u=>u.c.hex===c.hex||meters(u.c,c)<110)){funnel.traffic++;continue;}
       const model=this.model(c);
-      if(!model||model.type!==c.type){
+      if(!model||model.type!==c.type){funnel.model++;
         this.failed.set(c.hex,n+90000);
         this.diagnosticsLog.record({id:c.callsign,callsign:c.callsign,airport:c.airport,source:'adsb-ground',status:'missing_model',reason:'Aucun modèle correspondant au type ADS-B',at:n});
         continue;
@@ -266,15 +275,16 @@ class GroundTraffic {
         // Une réponse tardive après changement de vol ne doit jamais laisser un objet orphelin.
         if(epoch!==this.epoch||!isCurrent()||!this.validUser(currentUser(),airport,this.clock())||meters(currentUser(),c)<spawnMargin||this.clock()-c.seenAt>createAge(c)){
           try{await this.sim.remove(id);}catch{u.bad=true;if(epoch===this.epoch)this.units.set(c.callsign,u);}
-          continue;
+          funnel.context++;continue;
         }
-        this.units.set(c.callsign,u);
+        this.units.set(c.callsign,u);funnel.created++;
         this.diagnosticsLog.forget(c.callsign);
       }catch(e){
-        this.failed.set(c.hex,n+90000);
+        funnel.refused++;this.failed.set(c.hex,n+90000);
         this.diagnosticsLog.record({id:c.callsign,callsign:c.callsign,airport:c.airport,source:'adsb-ground',status:/pas de réponse/i.test(e.message)?'no_telemetry':'refused',reason:e.message,at:n});
       }
     }
+    if(this.sampleStats)Object.assign(this.sampleStats,{admission:funnel,units:this.units.size,confirmed:this.aircraft(this.clock()).length,admissionAt:this.clock()});
   }
 }
 module.exports={GroundTraffic,groundCandidate,supportsGroundAirport};

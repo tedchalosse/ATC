@@ -23,18 +23,44 @@ function runwayClear(a,b,airport){
   }
   return true;
 }
+// Real scenery can split one straight taxiway into multiple graph edges.
+// The endpoint command is still the actual ADS-B endpoint, not a waypoint
+// generated from a guessed route. Only a unique, unbranched, typed/name-matched
+// straight pair is allowed; parking connectors, turns and intersections stay out.
+function continuousStraightTaxi(a,b,geometry){
+  const paths=(geometry?.paths||[]).filter(p=>valid(p.a)&&valid(p.b));
+  const inside=(p,x)=>{const q=project(x,p.a,p.b);return q&&q.cross<=10&&q.along>=0&&q.along<=q.length;};
+  const start=paths.filter(p=>inside(p,a)),end=paths.filter(p=>inside(p,b));
+  if(start.length!==1||end.length!==1||start[0]===end[0])return null;
+  const p=start[0],q=end[0];
+  if(p.type!==1||q.type!==1||p.parking!==false||q.parking!==false||typeof p.name!=='string'||
+     !/^[A-Z0-9]{1,8}$/i.test(p.name)||p.name.toUpperCase()!==String(q.name).toUpperCase())return null;
+  const joins=[];
+  for(const x of [p.a,p.b])for(const y of [q.a,q.b])if(meters(x,y)<=0.5)joins.push(x);
+  if(joins.length!==1)return null;
+  const join=joins[0];
+  if(paths.some(z=>z!==p&&z!==q&&distanceToSegment(join,z.a,z.b)<=1))return null;
+  if(meters(a,join)<8||meters(b,join)<8||geo.angle(geo.bearing(a,join),geo.bearing(join,b))>8||
+     distanceToSegment(join,a,b)>6)return null;
+  const steps=Math.max(2,Math.ceil(meters(a,b)/10));
+  for(let i=0;i<=steps;i++){const x=geo.along(a,b,i/steps);if(Math.min(distanceToSegment(x,p.a,p.b),distanceToSegment(x,q.a,q.b))>12)return null;}
+  return {parking:false,name:p.name,type:1};
+}
 function observedMove(a,b,geometry,airport){
   if(!valid(a)||!valid(b)||a.hex!==b.hex||a.callsign!==b.callsign||a.type!==b.type||
      a.airport!==b.airport||a.airport!==airport?.icao||a.headingSource==='scene'||b.headingSource==='scene'||![a.seenAt,b.seenAt,a.gs,b.gs].every(Number.isFinite))return null;
   const seconds=(b.seenAt-a.seenAt)/1000, distance=meters(a,b), kt=distance/seconds/0.514444;
   if(seconds<15||seconds>65||distance<20||distance>240||kt<0.7||kt>16||
     Math.max(a.gs,b.gs)<1.5||kt>Math.max(a.gs,b.gs)+3||!runwayClear(a,b,airport))return null;
-  // Both positions must be on the SAME connected scene segment.
-  // Never draw a straight chord across an intersection or across a parking gap.
+  // Both positions must be on the same scene segment, or a uniquely
+  // confirmed straight pair of connected edges on the same named taxiway.
+  // Never draw across an intersection, curve, parking gap or runway.
   const paths=(geometry?.paths||[]).filter(p=>valid(p.a)&&valid(p.b)&&
       distanceToSegment(a,p.a,p.b)<=14&&distanceToSegment(b,p.a,p.b)<=14);
-  if(paths.length!==1)return null;
-  const segment=paths[0], bearing=geo.bearing(a,b);
+  if(paths.length>1)return null;
+  const segment=paths[0]||continuousStraightTaxi(a,b,geometry);
+  if(!segment)return null;
+  const bearing=geo.bearing(a,b);
   const trueHeading=Number.isFinite(a.trueHeading)&&Number.isFinite(b.trueHeading);
   const backwards=trueHeading&&geo.angle(a.trueHeading,b.trueHeading)<=30&&
     geo.angle(bearing,a.trueHeading)>=145&&geo.angle(bearing,b.trueHeading)>=145;

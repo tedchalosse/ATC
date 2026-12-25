@@ -38,6 +38,15 @@ async function scenario(cap,crowded=false){
  x.setRows([dep],[...parked,arr]);await x.tick();assert.equal(x.hist.native.unit.f.callsign,arr.callsign);assert(x.hist.count()<=4);
  x=await scenario(4,true);for(let i=0;i<4;i++)await x.tick({nativeEnabled:false});assert.equal(x.hist.units.size,4);
  x.setRows([dep],[...parked,arr]);await x.tick();assert.equal(x.hist.units.size,4);assert.equal(x.hist.stats.nativeStatus,'cap');assert.equal(x.hist.stats.nativeDemand.arrivals,1);assert(!x.commands.some(c=>c[0]==='remove'));
+ // Two future exact historical departure identities are protected from
+ // static non-ATS admission; native and global capacity remain unchanged.
+ x=await scenario(4,true);const futureA=row(21,'dep',30),futureB=row(22,'dep',40);
+ x.setRows([futureA,futureB],parked);
+ await x.tick();assert.equal(x.hist.stats.nativeProtectedDepartures,2);
+ assert.equal(x.hist.stats.nextNativeDeparture,futureA.callsign);
+ assert(!x.hist.units.has(futureA.callsign)&&!x.hist.units.has(futureB.callsign));
+ assert.equal(x.hist.stats.nativeReserve,2);assert(x.hist.count()<=4);assert(!x.commands.some(c=>c[0]==='remove'));
+ assert.equal(x.hist.stats.staticAdmission.protected,2);
  // Only verified taxi geometry, fresh position and no pending clearance.
  const own={...user,gs:8},route={source:'msfs',holdingConfirmed:true,crossings:[]},net={ok:true,points:[{...geo.dest(airport,0,.2),type:2}],mapGeometry:()=>({paths:[{a:geo.dest(own,90,.03),b:geo.dest(own,270,.03),type:1}]})};
  const ctx={phase:'taxi',own,route,net,airport,now:base};

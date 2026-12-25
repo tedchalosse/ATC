@@ -33,20 +33,23 @@ function separated(user, contact, min=9) {
   return Math.hypot(dx+vx*t,dy+vy*t)>=min;
 }
 
-function admitted(row, snapshotTime, user, time, radius) {
-  if (!row || !/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(row.flight || '') ||
-      !finite(row.lat,-90,90) || !finite(row.lon,-180,180) ||
-      !finite(row.alt_baro,18000,46000) || !finite(row.gs,230,650) ||
-      !finite(row.track,0,360) || !finite(row.seen_pos,0,12) ||
-      !finite(row.baro_rate ?? row.geom_rate,-500,500) || !finite(snapshotTime,time-28000,time+10000)) return null;
+function admitted(row, snapshotTime, user, time, radius, onReject=()=>{}) {
+  const reject=why=>{onReject(why);return null;};
+  if(!row||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(row.flight||''))return reject('identite');
+  if(!finite(row.lat,-90,90)||!finite(row.lon,-180,180)||!finite(row.track,0,360))return reject('position');
+  if(!finite(row.alt_baro,18000,46000)||!finite(row.gs,230,650))return reject('niveauVitesse');
+  if(!finite(row.seen_pos,0,12)||!finite(snapshotTime,time-28000,time+10000))return reject('ancien');
+  if(!finite(row.baro_rate??row.geom_rate,-500,500))return reject('vertical');
   const age = Math.max(0,(time-snapshotTime)/1000+row.seen_pos);
-  if (age>30) return null;
+  if (age>30) return reject('ancien');
   const pos = geo.dest(row,row.track,row.gs*age/3600);
   const c = {...pos, callsign:row.flight, hex:/^[0-9a-f]{6}$/i.test(row.hex||'')?row.hex.toLowerCase():null, airline:row.flight.slice(0,3), type:row.t || '',
     alt:finite(row.alt_geom,17500,47000) && Math.abs(row.alt_geom-row.alt_baro)<2000 ? row.alt_geom : row.alt_baro,
     gs:row.gs, track:row.track};
   const dist=geo.nm(user,c);
-  if (dist<12 || dist>radius || Math.abs(c.alt-user.alt)>14000 || !separated(user,c)) return null;
+  if(dist<12||dist>radius)return reject('rayon');
+  if(Math.abs(c.alt-user.alt)>14000)return reject('niveauRelatif');
+  if(!separated(user,c))return reject('separation');
   return {...c,dist};
 }
 
@@ -189,6 +192,7 @@ class CruiseTraffic {
     const frame=finite(user?.at,now-9000,now+1000),clockOk=finite(user?.simTime,now-900000,now+900000);
     const ready=enabled&&airborne&&frame&&clockOk;
     const cap=Math.max(0,Math.min(MAX_AI,Math.ceil(MAX_AI*density/100),maxAi-scheduled));
+    if(this.sampleSummary)this.sampleSummary.capacity=cap;
     const radius=Math.min(60,radiusNm);
     const epoch=this.epoch;
     const entries=[...this.units];
@@ -254,7 +258,8 @@ class CruiseTraffic {
       return;
     }
     for (const [cs, until] of this.tried) if(until<=now)this.tried.delete(cs);
-    const sorted=sample.aircraft.map(a=>admitted(a,sample.observedAt,user,now,radius)).filter(Boolean)
+    const rejected={};
+    const sorted=sample.aircraft.map(a=>admitted(a,sample.observedAt,user,now,radius,why=>{rejected[why]=(rejected[why]||0)+1;})).filter(Boolean)
       .sort((a,b)=>a.dist-b.dist);
     let reconciled=0;
     for(const c of sorted){
@@ -265,18 +270,23 @@ class CruiseTraffic {
         u.lastMatch=now;reconciled++;
       }
     }
-    this.sampleSummary={received:sample.aircraft.length,eligible:sorted.length,reconciled,at:now};
+    const funnel={existing:0,cap:0,perPass:0,context:0,identity:0,cooldown:0,model:0,created:0,refused:0};
+    this.sampleSummary={received:sample.aircraft.length,eligible:sorted.length,reconciled,capacity:cap,rejected,admission:funnel,at:now,observedAt:sample.observedAt};
     if(!sorted.length)this.status='no-match';
     else if(this.units.size>=cap)this.status='cap';
     this.log('Croisière ADS-B : '+sorted.length+' contact(s) compatible(s) sur '+sample.aircraft.length+', '+reconciled+' recoupé(s) avec MSFS');
     let attempts=0, creations=0;
-    for(const c of sorted){
-      if(epoch!==this.epoch || !isCurrent() || this.units.size>=cap || attempts>=MAX_ATTEMPTS_PER_SAMPLE || creations>=MAX_CREATE_PER_SAMPLE)break;
-      if(blocked.has(c.callsign)||this.units.has(c.callsign)||this.tried.has(c.callsign))continue;
+    for(const [index,c] of sorted.entries()){
+      if(epoch!==this.epoch||!isCurrent()){funnel.context=sorted.length-index;break;}
+      if(this.units.size>=cap){funnel.cap=sorted.length-index;break;}
+      if(attempts>=MAX_ATTEMPTS_PER_SAMPLE||creations>=MAX_CREATE_PER_SAMPLE){funnel.perPass=sorted.length-index;break;}
+      if(blocked.has(c.callsign)){funnel.identity++;continue;}
+      if(this.units.has(c.callsign)){funnel.existing++;continue;}
+      if(this.tried.has(c.callsign)){funnel.cooldown++;continue;}
       attempts++;
       this.remember(c,'detected','observation ADS-B compatible',now);
       const model=this.model(c);
-      if(!model){this.tried.set(c.callsign,now+10*60000);this.remember(c,'missing_model','aucun modèle disponible',now);this.log('Croisière ADS-B : '+c.callsign+' sans modèle disponible');continue;}
+      if(!model){funnel.model++;this.tried.set(c.callsign,now+10*60000);this.remember(c,'missing_model','aucun modèle disponible',now);this.log('Croisière ADS-B : '+c.callsign+' sans modèle disponible');continue;}
       let id;
       try {
         id=await this.sim.createGuidedCruise(model.title,c);
@@ -284,10 +294,11 @@ class CruiseTraffic {
         await this.sim.setCruiseWaypoints(id,route(c,c.alt));
         if(epoch!==this.epoch || !isCurrent()){await this.sim.remove(id);break;}
         this.units.set(c.callsign,{id,c,created:now});
-        creations++;
+        creations++;funnel.created++;
         this.remember(c,'awaiting_telemetry','objet créé, télémétrie en attente',now);
         this.log('Croisière ADS-B : '+c.callsign+' créé, télémétrie en attente');
       } catch(e) {
+        funnel.refused++;
         if(id!=null) {
           const u={id,c,created:now-KEEP_MS};
           this.units.set(c.callsign,u);await this.remove(u,'initialisation refusée',now);

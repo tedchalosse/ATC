@@ -43,7 +43,7 @@ async function run(){
   const tick=()=>engine.tick({user:{...apt,onGround:true,at:now,simTime:now},airport:apt,
     enabled:true,now,geometry:()=>geom,maxAi:10,blocked:new Set(['LAT999']),isCurrent:()=>isCurrent});
   await tick();
-  assert.equal(creates.length,1);assert.equal(engine.aircraft().length,0);assert.equal(engine.sampleStats.received,4);
+  assert.equal(creates.length,1);assert.equal(engine.aircraft().length,0);assert.equal(engine.sampleStats.received,4);assert.equal(engine.sampleStats.admission.created,1);assert.equal(engine.sampleStats.admission.identity,1);assert.equal(engine.sampleStats.admission.traffic,1);assert.equal(engine.sampleStats.units,1);assert.equal(engine.sampleStats.confirmed,0);assert.equal(engine.sampleStats.sceneStands,1);
   const closeUser=geo.dest(p,180,0.12);
   await engine.tick({user:{...closeUser,onGround:true,at:now,simTime:now},airport:apt,enabled:true,now,geometry:()=>geom,maxAi:10});
   assert.equal(creates.length,1);assert.equal(engine.aircraft().length,0);assert.deepEqual(removed,[1]);

@@ -9,15 +9,17 @@ app.whenReady().then(async()=>{
  const text=await win.webContents.executeJavaScript(`(() => {
   window.api.testConnection(true);
   S.traffic.diagnostics={enabled:true,connected:true,models:true,totals:{confirmed:2,pending:1,problem:0},rows:[]};
-  S.traffic.ground={enabled:true,status:'ok',icao:'LFPG',confirmed:1,sample:{airport:'LFPG',provider:'adsb.lol',received:4,usable:3,eligible:1,capacity:4,parked:1,rejected:{scene:2}}};
-  S.traffic.terminal={enabled:true,status:'ok',observed:2,confirmed:1};
+  S.traffic.capacity={max:25,density:70,ground:2,terminal:1,cruise:0,history:4};
+  S.traffic.ground={enabled:true,status:'ok',icao:'LFPG',confirmed:1,sample:{airport:'LFPG',provider:'adsb.lol',received:7,usable:6,eligible:4,capacity:14,parked:2,sceneStands:32,scenePaths:110,units:2,rejected:{scene:2},admission:{created:1,model:1,player:1,perPass:1}}};
+  S.traffic.terminal={enabled:true,status:'ok',observed:2,confirmed:1,sample:{received:6,eligible:2,capacity:2,rejected:{incompatible:4},admission:{created:1,perPass:1}}};
+  S.traffic.history={enabled:true,status:'ok',mode:'real',eligible:8,confirmed:3,icao:'LFPG',date:'2026-12-18',stats:{mode:'real',clockUTC:'14:30Z',paired:6,departures:15,arrivals:20,stands:25,cap:12,staticCount:4,staticAdmissionCap:10,nativeProtectedDepartures:2,staticAdmission:{candidates:4,protected:2,created:1,standFree:2,model:1}}};
   S.traffic.sourceSnapshot={sharedAirport:'LFPG',sharedRequests:3,sharedReuses:2,used:3,limit:400,limited:false,sharedPaused:false,lastSharedAt:Date.UTC(2026,11,25,14,30,0),departures:{airport:'LFPG',frameAt:Date.UTC(2026,11,25,14,30,0),transitions:1,active:1,coverageFresh:true,ground:4,lowAir:2,rows:[{callsign:'LAT3146',type:'B38M',runway:'09L',alt:1292,points:2,status:'observed',lastAt:Date.UTC(2026,11,25,14,29,59),msfsConfirmed:false}]}};
   document.querySelector('[data-tab="trafic"]').click();
   document.getElementById('openTrafficDiag').click();
   renderTrafficDiagnostic();
   return {open:document.getElementById('trafficDiag').open,detail:document.getElementById('trafficDiagMode').textContent};
  })()`);
- assert.equal(text.open,true);assert.match(text.detail,/Source publique ADS-B : 3\/400 requêtes \(budget local, session du jour UTC\)/);assert.match(text.detail,/lecture commune LFPG : 3 requêtes, 2 lectures réutilisées \(même horodatage\)/);assert.match(text.detail,/dernier relevé 14:30:00Z/);assert.match(text.detail,/hors poste\/voie/);assert.match(text.detail,/observations seules, aucun avion créé par ce suivi/);assert.match(text.detail,/1 transition\(s\) réelle\(s\) sol → montée/);assert.match(text.detail,/LAT3146 B38M · axe piste compatible 09L/);assert.match(text.detail,/ADS-B seulement, aucune position MSFS recoupée/);
+ assert.equal(text.open,true);assert.match(text.detail,/Source publique ADS-B : 3\/400 requêtes \(budget local, session du jour UTC\)/);assert.match(text.detail,/lecture commune LFPG : 3 requêtes, 2 lectures réutilisées \(même horodatage\)/);assert.match(text.detail,/dernier relevé 14:30:00Z/);assert.match(text.detail,/hors poste\/voie/);assert.match(text.detail,/Objets MSFS 7\/25 · densité 70 %/);assert.match(text.detail,/scène : 32 postes, 110 voies/);assert.match(text.detail,/modèle absent/);assert.match(text.detail,/distance de sécurité joueur/);assert.match(text.detail,/2 départ\(s\) natifs protégés/);assert.match(text.detail,/observations seules, aucun avion créé par ce suivi/);assert.match(text.detail,/1 transition\(s\) réelle\(s\) sol → montée/);assert.match(text.detail,/LAT3146 B38M · axe piste compatible 09L/);assert.match(text.detail,/ADS-B seulement, aucune position MSFS recoupée/);
  const paused=await win.webContents.executeJavaScript(`(() => {
   S.traffic.sourceSnapshot.sharedPaused=true;renderTrafficDiagnostic();const pause=document.getElementById('trafficDiagMode').textContent;
   window.__testDepartures=S.traffic.sourceSnapshot.departures;S.traffic.sourceSnapshot.sharedAirport=null;S.traffic.sourceSnapshot.sharedPaused=false;S.traffic.sourceSnapshot.departures=null;renderTrafficDiagnostic();const disabled=document.getElementById('trafficDiagMode').textContent;

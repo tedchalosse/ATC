@@ -451,8 +451,9 @@ function state() {
       diagnostics:trafficDiag,
       performance: frameStats || null, enabled: settings.traffic,
       sourceSnapshot:liveRunwaySource.diagnostics(visible),
+      capacity:{max:settings.maxAi,density:settings.density,ground:ground?.count()||0,terminal:terminal?.count()||0,cruise:cruise?.count()||0,history:history?.count()||0},
       cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length,sample:cruise?.sampleSummary||null},
-      terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length},
+      terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length,sample:terminal?.sampleStats||null},
       ground:{enabled:settings.liveGroundTraffic,icao:ground?.airportIcao||null,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
       history:{enabled:settings.historyTraffic,mode:settings.historyMode,status:history?.status,icao:history?.airport,date:history?.date,eligible:history?.eligible||0,confirmed:historyRows.length,stats:history?.stats||null},
       fsltl: { found: fsltlInfo.found, count: models.count }, flights: adsbRows.concat(terminalRows,groundRows,historyRows)

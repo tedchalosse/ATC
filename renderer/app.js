@@ -222,7 +222,7 @@ function renderTrafficDiagnostic() {
   if(!dialog.open)return;
   const filter=$('trafficDiagFilter').value;
   const tInfo=S?.traffic;
-  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,tInfo?.ground,tInfo?.history,tInfo?.sourceSnapshot,S?.atc?.plan?.callsign]);
+  const fingerprint=JSON.stringify([d,filter,tInfo?.cruise,tInfo?.terminal,tInfo?.ground,tInfo?.history,tInfo?.sourceSnapshot,tInfo?.capacity,S?.atc?.plan?.callsign]);
   if(fingerprint===trafficDiagKey)return;
   trafficDiagKey=fingerprint;
   const t=d?.totals;
@@ -232,6 +232,11 @@ function renderTrafficDiagnostic() {
   $('trafficDiagSummary').textContent=headline+nearest+(d?.connected&&!d.models?' Modèles FSLTL non détectés.':'');
   if (d?.connected && d?.enabled) {
     const hint=[];
+    const budget=tInfo?.capacity;
+    if(budget)hint.push('Objets MSFS '+(budget.ground+budget.terminal+budget.cruise+budget.history)+'/'+budget.max+' · densité '+budget.density+' % · sol '+budget.ground+', approche '+budget.terminal+', croisière '+budget.cruise+', historique '+budget.history+' (objets demandés/attribués, distincts des positions confirmées)');
+    const reasonLabels={existing:'déjà suivis',cap:'plafond (non examinés)',perPass:'limite par lecture (non examinés)',context:'contexte changé',age:'écho trop ancien',identity:'identité déjà réservée',player:'distance de sécurité joueur',traffic:'distance/autre trafic',cooldown:'nouvel essai différé',model:'modèle absent',refused:'création refusée',incompatible:'axe/altitude/vitesse incompatibles',ambiguous:'piste ambiguë',rayon:'hors rayon',radius:'hors rayon',standSize:'poste trop petit/absent',standFree:'aucun poste libre compatible',excluded:'identité déjà suivie ou réservée',protected:'départ natif protégé',identite:'indicatif non compatible',position:'position/cap incomplet',niveauVitesse:'niveau/vitesse',ancien:'ancien',vertical:'montée/descente',niveauRelatif:'écart de niveau',separation:'séparation'};
+    const counts=(o,skip=[])=>Object.entries(o||{}).filter(([k,n])=>!skip.includes(k)&&Number.isFinite(n)&&n>0).map(([k,n])=>n+' '+(reasonLabels[k]||k)).join(', ');
+    const admission=(s)=>s?.admission?' · '+(s.admission.created||0)+' créé(s) lors de la lecture/du passage'+(counts(s.admission,['created','seen','candidates'])?' · '+counts(s.admission,['created','seen','candidates']):''):'';
     const modes=[
       [tInfo?.cruise,'ADS-B en vol','attend le vol au-dessus de 9 000 ft et l’heure réelle'],
       [tInfo?.terminal,'ADS-B approche','attend un aéroport du plan et l’heure réelle'],
@@ -240,13 +245,14 @@ function renderTrafficDiagnostic() {
     for(const [mode,label,waiting] of modes)if(mode?.enabled) {
       const status={waiting,off:waiting,search:'recherche en cours',cooldown:'nouvelle lecture en attente',
         cap:'plafond atteint',clock:'heure MSFS trop différente de l’heure réelle',telemetry:'position MSFS non disponible', 'no-match':'aucun contact compatible','rate-limited':'quota atteint',rate_limited:'quota atteint',unavailable:'source indisponible','map-missing':'plan de roulage MSFS indisponible',ok:'source ADS-B reçue'};
-      hint.push(label+' : '+(status[mode.status]||'en attente')+(mode===tInfo?.cruise&&mode.sample?' · '+mode.sample.received+' reçu(s), '+mode.sample.eligible+' compatible(s), '+mode.sample.reconciled+' suivi(s) recoupé(s)':''));
+      const detail=mode.sample&&(mode===tInfo?.terminal||mode===tInfo?.cruise)?' · '+mode.sample.received+' échos reçus, '+mode.sample.eligible+' compatibles, '+mode.confirmed+' position(s) confirmée(s)'+(Number.isInteger(mode.sample.capacity)?' / plafond '+mode.sample.capacity:'')+(Number.isInteger(mode.sample.reconciled)?', '+mode.sample.reconciled+' recoupé(s)':'')+(counts(mode.sample.rejected)?' · filtre : '+counts(mode.sample.rejected):'')+admission(mode.sample):'';
+      hint.push(label+' : '+(status[mode.status]||'en attente')+detail);
     }
     const sample=tInfo?.ground?.sample;
     if(tInfo?.ground?.enabled&&sample){
       const labels={position:'position',identite:'indicatif/type',vitesse:'vitesse',ancien:'ancien',precision:'précision',cap:'cap',piste:'sur piste',scene:'hors poste/voie'};
       const reasons=Object.entries(sample.rejected||{}).map(([k,n])=>n+' '+(labels[k]||k)).join(', ');
-      hint.push('Sol '+(sample.airport||'')+' ('+(sample.provider||'adsb.lol')+') : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(Number.isFinite(sample.parked)?', '+sample.parked+' au poste et plafond '+sample.capacity:'')+(sample.headingScene?', '+sample.headingScene+' caps issus des postes MSFS':'')+(reasons?' (écartés : '+reasons+')':''));
+      hint.push('Sol '+(sample.airport||'')+' ('+(sample.provider||'adsb.lol')+') : '+sample.received+' échos reçus, '+sample.usable+' exploitables, '+sample.eligible+' compatibles'+(Number.isFinite(sample.parked)?', '+sample.parked+' au poste et plafond '+sample.capacity:'')+(sample.headingScene?', '+sample.headingScene+' caps issus des postes MSFS':'')+(reasons?' (écartés : '+reasons+')':'')+(Number.isInteger(sample.sceneStands)?' · scène : '+sample.sceneStands+' postes, '+sample.scenePaths+' voies':'')+(Number.isInteger(sample.units)?' · '+sample.units+' objet(s), '+tInfo.ground.confirmed+' position(s) confirmée(s)':'')+admission(sample));
     }
     const q=tInfo?.sourceSnapshot;
     if(q&&(tInfo?.ground?.enabled||tInfo?.terminal?.enabled||tInfo?.cruise?.enabled)){
@@ -262,7 +268,7 @@ function renderTrafficDiagnostic() {
         ' '+new Date(row.lastAt).toISOString().slice(11,19)+'Z · '+(row.msfsConfirmed?'position MSFS live recoupée':'ADS-B seulement, aucune position MSFS recoupée'));
     }
     const h=tInfo?.history;
-    if(h?.enabled)hint.push('Historique FlyItalyADSB : '+(h.icao||'aéroport du plan')+' · '+historyLabel(h));
+    if(h?.enabled){hint.push('Historique FlyItalyADSB : '+(h.icao||'aéroport du plan')+' · '+historyLabel(h));const hs=h.stats;if(hs?.staticAdmission)hint.push('Parking historique : '+hs.staticAdmission.candidates+' candidat(s), '+hs.stands+' postes scène compatibles, '+hs.staticCount+' statique(s) / plafond '+hs.staticAdmissionCap+' · '+(hs.nativeProtectedDepartures||0)+' départ(s) natifs protégés'+admission({admission:hs.staticAdmission}));}
     $('trafficDiagMode').textContent=hint.join(' · ') || (S?.atc?.plan?'Modes ADS-B désactivés. Aucun trafic de remplacement.':
       'Charge un plan SimBrief pour activer les modes de trafic réel.');
   } else $('trafficDiagMode').textContent='';
