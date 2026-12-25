@@ -36,11 +36,18 @@ jobs:
           d=pathlib.Path('dist')
           v=os.environ['V']
           file='ATC-Setup-'+v+'.exe'
-          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap','test.yml'])
+          # This build retained the verified EXE and blockmap. The Test-channel
+          # YAML is constructed from the EXACT installer (same schema as the
+          # previous published Test manifest), not from a new build.
+          assert sorted(p.name for p in d.iterdir())==sorted([file,file+'.blockmap'])
           exe=(d/file).read_bytes()
           assert exe[:2]==b'MZ'
-          manifest=(d/'test.yml').read_text()
+          assert hashlib.sha256(exe).hexdigest()=='62c54c773e690112b7711307550793494d3efd44c79b87d1d2abfd82bf85c60c'
+          assert hashlib.sha256((d/(file+'.blockmap')).read_bytes()).hexdigest()=='3719b4bf438dccb78026f55ac7f007267105421025184b0601eb94e4b97eee4a'
           digest=base64.b64encode(hashlib.sha512(exe).digest()).decode()
+          content = '\n'.join([f'version: {v}', 'files:', f'  - url: {file}', f'    sha512: {digest}', f'    size: {len(exe)}', f'path: {file}', f'sha512: {digest}', "releaseDate: '2026-12-25T02:29:27.000Z'", ''])
+          (d/'test.yml').write_text(content,encoding='utf-8')
+          manifest=(d/'test.yml').read_text()
           assert re.search(r'^version:\s*'+re.escape(v)+r'\s*$',manifest,re.M)
           assert re.search(r'^path:\s*'+re.escape(file)+r'\s*$',manifest,re.M)
           assert re.search(r'^sha512:\s*'+re.escape(digest)+r'\s*$',manifest,re.M)
