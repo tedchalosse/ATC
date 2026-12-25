@@ -1,20 +1,9 @@
 'use strict';
-const {contextBridge} = require('electron');
+const {contextBridge,ipcRenderer} = require('electron');
 let stateListener;
 let runwayState;
 let previewActive=false;
-const previewGeometry=()=>{
-  const paths=[],stands=[];
-  const pt=(lat,lon)=>({lat,lon});
-  for(const [index,lat] of [44.822,44.825,44.828,44.831].entries()){
-    paths.push({a:pt(lat,-.742),b:pt(lat,-.704),name:'T'+(index+1),parking:false});
-    for(const [j,lon] of [-.738,-.731,-.724,-.717,-.710].entries()){
-      paths.push({a:pt(lat,lon),b:pt(lat+.003,lon),name:String.fromCharCode(65+j),parking:false});
-      if(index===1||index===2)stands.push({lat:lat+.001,lon:lon+.0007,name:'P'+(index*5+j+1),radius:25});
-    }
-  }
-  return {paths,stands};
-};
+const previewGeometry=()=>({paths:[],stands:[]}); // uniquement image réelle + télémétrie de démonstration
 const photo = process.argv.find(arg=>arg.startsWith('--lat-test-photo='))?.split('=')[1];
 const state = connected => ({
   sim: {connected, user: connected ? {lat:44.82, lon:-0.72, hdg:90, magHdg:89, alt:3200, ialt:3200, simTime:Date.now()} : null},
@@ -27,6 +16,7 @@ const state = connected => ({
 contextBridge.exposeInMainWorld('api',{
   radioBackground:()=>Promise.resolve(photo ? 'data:image/jpeg;base64,'+photo : null),
   airportMap:()=>Promise.resolve(previewActive?previewGeometry():{paths:[],stands:[]}),
+  airportPhoto:icao=>previewActive&&icao==='LFPG'?ipcRenderer.invoke('test-airport-photo'):Promise.resolve({ok:false,status:'Aucune image test'}),
   weatherRadar:()=>Promise.resolve({ok:false,status:'WX : données non disponibles dans les tests'}),
   onTx:()=>{}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
   state:()=>Promise.resolve(state(true)),
@@ -34,25 +24,23 @@ contextBridge.exposeInMainWorld('api',{
   testCentrePreview:()=>{
     previewActive=true;
     const s=state(true),now=Date.now();
-    Object.assign(s.sim.user,{lat:44.825,lon:-.723,hdg:90,magHdg:89,alt:165,ialt:165,gs:12,onGround:true});
-    s.airports.dep={icao:'LFBD',lat:44.827,lon:-.723,runways:[
-      {lat:44.832,lon:-.723,lengthM:3100,widthM:45,hdg:85,primary:'09',secondary:'27'},
-      {lat:44.821,lon:-.723,lengthM:2400,widthM:45,hdg:85,primary:'09L',secondary:'27R'}
-    ]};
-    s.mapAirports={LFBD:'ready'};
-    Object.assign(s.atc,{phase:'taxi',phaseLabel:'Roulage',station:{freq:121.850,name:'Sol · exemple'},next:{name:'Tour · exemple',freq:118.300},
-      plan:{callsign:'LAT5345',origin:{icao:'LFBD'},dest:{icao:'LFBO'},aircraft:'A320',initialFl:310,steps:[]},
-      depRwy:'09',arrRwy:'32R',clearedFt:31000,clearedLevel:310,squawk:'7246',
-      taxi:{to:'piste 09',points:[{lat:44.825,lon:-.723},{lat:44.825,lon:-.717},{lat:44.832,lon:-.717}]},
-      queue:[{callsign:'AFR327',what:'En attente'},{callsign:'EJU61RU',what:'Roulage'}]});
+    Object.assign(s.sim.user,{lat:49.008,lon:2.536,hdg:90,magHdg:89,alt:390,ialt:390,gs:12,onGround:true});
+    s.airports.dep={icao:'LFPG',lat:49.015,lon:2.56,runways:[]};
+    s.mapAirports={LFPG:'ready'};
+    Object.assign(s.atc,{phase:'taxi',phaseLabel:'Roulage',station:{freq:121.850,name:'Tour · exemple'},next:{name:'Sol · exemple',freq:121.625},
+      plan:{callsign:'LAT5486',origin:{icao:'LFPG'},dest:{icao:'EHAM'},aircraft:'A320',initialFl:310,steps:[]},
+      depRwy:'26R',arrRwy:'27',clearedFt:31000,clearedLevel:310,squawk:'7246',
+      taxi:{to:'piste 26R',points:[{lat:49.008,lon:2.536},{lat:49.008,lon:2.547},{lat:49.021,lon:2.547}]},
+      queue:[{callsign:'AFR1432',what:'En attente'},{callsign:'DLH9PM',what:'En attente'}],
+      suggestions:[{intent:'readback',text:'Reçu'},{intent:'clearance',text:'Demander la clairance'}]});
     s.aircraft=[
-      {lat:44.831,lon:-.711,alt:165,onGround:true,callsign:'AFR327',source:'adsb',seenAt:now},
-      {lat:44.823,lon:-.733,alt:165,onGround:true,callsign:'EJU61RU',source:'adsb',seenAt:now},
-      {lat:44.828,lon:-.717,alt:165,onGround:true,callsign:'DLH98M',source:'adsb',seenAt:now}];
+      {lat:49.023,lon:2.579,hdg:270,alt:390,onGround:true,callsign:'AFR1432',source:'adsb',seenAt:now},
+      {lat:49.005,lon:2.558,hdg:75,alt:390,onGround:true,callsign:'EZY47LT',source:'adsb',seenAt:now},
+      {lat:49.011,lon:2.589,hdg:180,alt:390,onGround:true,callsign:'DLH9PM',source:'adsb-history',historical:true,seenAt:now}];
     s.traffic.flights=[
-      {callsign:'AFR327',type:'A321',source:'adsb-ground',status:'En attente'},
-      {callsign:'EJU61RU',type:'A320',source:'adsb-ground',status:'Roulage'},
-      {callsign:'DLH98M',type:'A320',source:'adsb-history',status:'Historique · roulage simulé'}];
+      {callsign:'AFR1432',type:'A321',source:'adsb-ground',status:'Roulage'},
+      {callsign:'EZY47LT',type:'A320',source:'adsb-ground',status:'Roulage'},
+      {callsign:'DLH9PM',type:'A320',source:'adsb-history',status:'Historique · attente simulée'}];
     s.voice.ready=true;stateListener(s);
   },
   testLiveRunway:(fallback=false)=>{

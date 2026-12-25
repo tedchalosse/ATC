@@ -1,8 +1,9 @@
 'use strict';
-const {app, BrowserWindow} = require('electron');
+const {app, BrowserWindow, ipcMain} = require('electron');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 app.whenReady().then(async () => {
+  ipcMain.handle('test-airport-photo',()=>({ok:true,icao:'LFPG',bounds:{south:48.985,west:2.485,north:49.045,east:2.635},credit:'© IGN BD ORTHO · Licence Ouverte 2.0 · données de vol test',image:'data:image/jpeg;base64,'+require('node:fs').readFileSync(path.join(__dirname,'fixtures/ign-lfpg.jpg')).toString('base64')}));
   const win = new BrowserWindow({show:false,width:1440,height:900,webPreferences:{
     preload:path.join(__dirname,'nd-ui-preload.cjs'),contextIsolation:true,backgroundThrottling:false,
     additionalArguments:['--lat-test-photo='+require('./fond-radio-fixture.cjs').replace(/=+$/,'')]
@@ -151,7 +152,7 @@ app.whenReady().then(async () => {
       layout.tools.every(Boolean), JSON.stringify(layout));
   }
   console.log('Electron : aperçu centre de contrôle');
-  await bounded(viewport(1440,900),'Aperçu dimensions');
+  await bounded(viewport(1672,941),'Aperçu dimensions');
   await win.webContents.executeJavaScript(`(()=>{
     document.getElementById('radioBackdrop').hidden=true;
     document.getElementById('update').hidden=true;
@@ -160,24 +161,24 @@ app.whenReady().then(async () => {
     window.api.testCentrePreview();
     const at=Date.now();
     [
-      {kind:'atc',station:'Sol',at:at-15000,text:'Tricolore 5345, roulez point d’arrêt.'},
-      {kind:'me',station:'Sol',at:at-9000,text:'Reçu, Tricolore 5345.'},
-      {kind:'atc',station:'Sol',at:at-1000,text:'Tricolore 5345, contactez Tour. Bon roulage.'}
+      {kind:'atc',station:'Sol',at:at-15000,text:'Tricolore 5486, roulez point d’arrêt.'},
+      {kind:'me',station:'Sol',at:at-9000,text:'Reçu, Tricolore 5486.'},
+      {kind:'atc',station:'Sol',at:at-1000,text:'Tricolore 5486, contactez Tour CDG sur 121.850, bon roulage.'}
     ].forEach(bubble);
     const badge=document.createElement('span');badge.className='pill strong';badge.id='latTestBadge';badge.textContent='DONNÉES DE TEST';document.querySelector('.top .pills').append(badge);
   })()`);
-  await new Promise(resolve=>setTimeout(resolve,250));
+  await win.webContents.executeJavaScript(`new Promise((resolve,reject)=>{let n=0;const timer=setInterval(()=>{if(photoLayer?.image&&photoLayer.key.startsWith('LFPG:')){clearInterval(timer);resolve(true)}else if(++n>40){clearInterval(timer);reject(new Error('Photo test IGN non chargée'))}},100)})`);
   const wideTaxi=await win.webContents.executeJavaScript(`(()=>{
     const canvas=document.getElementById('groundMini');
     const before=miniMapView.zoom;
     document.getElementById('latGroundZoomIn').click(); const zoom=miniMapView.zoom>before;
     document.getElementById('latGroundFollow').click();const follow=miniMapView.mode==='follow';
     document.getElementById('latGroundAirport').click();const airport=miniMapView.mode==='airport';
-    return !canvas.hidden && canvas.closest('#latRadarHome')!==null && canvas.getBoundingClientRect().height>250 && zoom && follow && airport && document.getElementById('latTrafficCards').textContent.includes('LAT5345') && document.querySelectorAll('#latTrafficCards .lat-contact').length===4 && !!document.querySelector('.top .tabs');
+    return !canvas.hidden && canvas.closest('#latRadarHome')!==null && canvas.getBoundingClientRect().height>250 && zoom && follow && airport && document.getElementById('latTrafficCards').textContent.includes('LAT5486') && document.querySelectorAll('#latTrafficCards .lat-contact').length===4 && !!document.querySelector('.top .tabs');
   })()`);
   assert.ok(wideTaxi,'Carte de roulage centrale réelle (fixture locale)');
   console.log('Electron : carte de roulage centrale validée, capture en cours');
-  const preview=await bounded(devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,fromSurface:true,clip:{x:0,y:0,width:1440,height:900,scale:1}}),'Capture centre de contrôle');
+  const preview=await bounded(devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,fromSurface:true,clip:{x:0,y:0,width:1672,height:941,scale:1}}),'Capture centre de contrôle');
   fs.writeFileSync('dist/preview-radio/centre-test96.png',Buffer.from(preview.data,'base64'));
   await win.webContents.executeJavaScript(`document.getElementById('radioBackdrop').hidden=false; document.getElementById('latTestBadge')?.remove(); window.api.testConnection(true)`);
   await viewport(768,550);

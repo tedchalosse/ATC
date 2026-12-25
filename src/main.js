@@ -36,6 +36,7 @@ const { RunwayEvidence } = require('./live-runway-evidence');
 const { LiveRunwaySource } = require('./live-runway-source');
 const { observe } = require('./live-runway-infer');
 const weatherRadar=require('./weather-radar');
+const loadAirportPhoto=require('./airport-photo').createLoader();
 const { Liaison } = require('./liaison');
 const {makeFrame,readFrame}=require('./tracker-traffic');
 const { ClearanceAudio } = require('./clearance-audio');
@@ -563,6 +564,12 @@ app.whenReady().then(async () => {
     const result=await weatherRadar.load(user.lat,user.lon,Number(range));
     if(!result.ok) log('WX radar : '+result.status);
     return result;
+  });
+  // La vue aérienne est un fond cartographique indépendant, jamais une source de navigation ATC.
+  ipcMain.handle('airport-photo', (_e, icao) => {
+    const apt=ctl?.plan&&[ctl.plan.origin,ctl.plan.dest].find(a=>a.icao===icao);
+    if(!sim?.connected||!apt)return {ok:false,status:'Vue aérienne : chargez un vol MSFS'};
+    return loadAirportPhoto(apt);
   });
   ipcMain.handle('airport-map', (_e, icao) => {
     if (!ctl.plan || ![ctl.plan.origin.icao, ctl.plan.dest.icao].includes(icao)) return null;

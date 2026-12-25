@@ -82,6 +82,30 @@ function mapGeo(x, y) {
 }
 
 let airportLayer = null;
+let photoLayer=null;
+function getPhotoLayer(apt){
+  if(!apt||!S.sim.connected||!S.atc?.plan||!window.api.airportPhoto||typeof document==='undefined'||!document.body.classList.contains('lat-wide'))return null;
+  const key=apt.icao+':'+apt.lat+':'+apt.lon;
+  if(photoLayer?.key!==key){
+    const layer={key,status:'Vue aérienne IGN : chargement…',image:null,bounds:null};
+    photoLayer=layer;
+    window.api.airportPhoto(apt.icao).then(result=>{
+      if(photoLayer!==layer)return;
+      const b=result?.bounds;
+      if(!result?.ok||result.icao!==apt.icao||!b||![b.south,b.west,b.north,b.east].every(Number.isFinite)||b.north<=b.south||b.east<=b.west||apt.lat<b.south||apt.lat>b.north||apt.lon<b.west||apt.lon>b.east||!result.image?.startsWith('data:image/jpeg;base64,')){
+        layer.status=result?.status||'Vue aérienne indisponible';return;
+      }
+      const im=new Image();
+      im.onload=()=>{if(photoLayer!==layer)return;layer.image=im;layer.bounds=b;layer.status=result.credit||'© IGN · BD ORTHO';if(!$('radio').hidden&&!$('groundMini').hidden)drawGround(true);};
+      im.onerror=()=>{layer.status='Vue aérienne indisponible';if(!$('radio').hidden&&!$('groundMini').hidden)drawGround(true);};
+      im.src=result.image;
+    }).catch(()=>{layer.status='Vue aérienne indisponible';}).finally(()=>{
+      if(photoLayer===layer&&!$('radio').hidden&&!$('groundMini').hidden)drawGround(true);
+    });
+  }
+  return photoLayer;
+}
+
 function getAirportLayer(apt) {
   if (!apt || S.mapAirports?.[apt.icao] !== 'ready') {
     airportLayer = null;
@@ -178,6 +202,7 @@ function drawGround(mini = false) {
   const surface = !!apt && view.mode !== 'route' && (view.mode === 'airport' || !user || user.onGround);
   const showRoute = route.length > 1 && (view.mode === 'route' || (!surface && !user?.onGround));
   const layer = surface ? getAirportLayer(apt) : null;
+  const photo=mini&&surface?getPhotoLayer(apt):null;
   const assigned = S.atc?.taxi;
   // Une route de départ peut encore être mémorisée si MSFS ne fournit pas
   // de trajet vers le poste à l’arrivée : ne pas la réafficher dans Radio.
@@ -194,6 +219,10 @@ function drawGround(mini = false) {
     let extent = 1.2;
     for (const r of apt.runways || []) extent = Math.max(extent, distance(r, apt) + r.lengthM / (2 * NM_M));
     view.zoom = (zoom / 2 - 25) / extent;
+    if(mini&&photo?.image&&photo.bounds){
+      const b=photo.bounds, spanX=(b.east-b.west)*60*lonScale(apt.lat),spanY=(b.north-b.south)*60;
+      if(spanX>0&&spanY>0)view.zoom=Math.max(w/spanX,h/spanY)*1.02;
+    }
   }
   if (view.mode === 'route' && view.auto && route.length) fitRoute(route, w, h);
   if (view.lat == null && (apt || route[0])) centerMap(apt || route[0], view);
@@ -203,7 +232,7 @@ function drawGround(mini = false) {
       : layer?.geometry ? localReference(user, layer.geometry) || 'Plan au sol MSFS'
       : layer?.failed || S.mapAirports?.[apt.icao] === 'missing' ? 'Voies et postes indisponibles'
       : 'Chargement du plan au sol MSFS…';
-    const status = [apt?.icao, taxi?.to, hint].filter(Boolean).join(' · ');
+    const status = [apt?.icao, taxi?.to, hint, photo?.status].filter(Boolean).join(' · ');
     const el = $('miniTaxiStatus');
     if (el.textContent !== status) { el.textContent = status; el.title = status; }
   }
@@ -217,6 +246,10 @@ function drawGround(mini = false) {
   if (!hasCenter) return;
 
   const ppn = view.zoom;
+  if(photo?.image&&photo.bounds){
+    const b=photo.bounds,[x,y]=pixel({lat:b.north,lon:b.west}),[x2,y2]=pixel({lat:b.south,lon:b.east});
+    if(x2>x&&y2>y){c.drawImage(photo.image,x,y,x2-x,y2-y);c.fillStyle='rgba(4,17,28,.26)';c.fillRect(x,y,x2-x,y2-y);}
+  }
   const visible = (x, y, margin = 0) => x >= -margin && x <= w + margin && y >= -margin && y <= h + margin;
   const own = user && pixel(user);
   const ownVisible = own && visible(...own, 8);
@@ -270,7 +303,7 @@ function drawGround(mini = false) {
         const x = (ax + bx) / 2, y = (ay + by) / 2, length = Math.hypot(bx - ax, by - ay);
         if (!parking && p.name && visible(x,y) && length > (named.get(p.name)?.length || 0)) named.set(p.name, { x,y,length });
       }
-      c.strokeStyle = parking ? '#56717E' : '#88A9BA';
+      c.strokeStyle = photo?.image ? (parking?'#8aa29a':'#d7c47b') : parking ? '#56717E' : '#88A9BA';
       c.lineWidth = parking ? Math.max(1, Math.min(2, ppn / 300)) : Math.max(1.5, Math.min(8, ppn * 20 / NM_M));
       c.stroke();
     }
@@ -334,7 +367,7 @@ function drawGround(mini = false) {
 
   if (taxi) {
     polyline(taxi.points, '#102C36', 8);
-    polyline(taxi.points, '#54E9D1', 4);
+    polyline(taxi.points, photo?.image?'#ffd43b':'#54E9D1', 4);
     const [x,y] = pixel(taxi.points.at(-1));
     if (taxi.to) label(taxi.to, x + 8, y - 10, '#102C36', '#54E9D1');
   }
@@ -345,12 +378,14 @@ function drawGround(mini = false) {
     if (s.name) label(s.name, s.x + 5, s.y - 10, '#C1D8E3', '#203744', '11px Consolas');
   }
 
+  if(mini&&apt&&photo?.image){const [x,y]=pixel(apt);label(apt.icao,x+11,y-20,'#fff','#102a45','700 16px Segoe UI');}
+  const planeSymbol=(ctx,x,y,heading,color,scale=1)=>{ctx.save();ctx.translate(x,y);ctx.rotate(heading*Math.PI/180);ctx.scale(scale,scale);ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(0,-14);ctx.lineTo(3,-4);ctx.lineTo(13,2);ctx.lineTo(13,5);ctx.lineTo(3,3);ctx.lineTo(3,9);ctx.lineTo(7,12);ctx.lineTo(7,14);ctx.lineTo(0,12);ctx.lineTo(-7,14);ctx.lineTo(-7,12);ctx.lineTo(-3,9);ctx.lineTo(-3,3);ctx.lineTo(-13,5);ctx.lineTo(-13,2);ctx.lineTo(-3,-4);ctx.closePath();ctx.fill();ctx.restore();};
   for (const a of mini ? S.aircraft || [] : tracked) {
     if (a.onGround && ppn < 25 || !validPos(a)) continue;
     const [x,y] = pixel(a);
     if (!visible(x,y,5)) continue;
     const color = a.historical ? '#E6C27B' : a.isLat ? '#FF798A' : '#8CBFFF';
-    c.fillStyle = color; c.beginPath(); c.arc(x,y,4,0,Math.PI * 2); c.fill();
+    if(mini&&photo?.image&&Number.isFinite(a.hdg))planeSymbol(c,x,y,a.hdg,color,.9);else{c.fillStyle = color; c.beginPath(); c.arc(x,y,4,0,Math.PI * 2); c.fill();}
     const key = !mini ? trafficKey(a) : null;
     if (key && key === selectedTraffic) {
       c.lineWidth = 2; c.strokeStyle = '#FFCC56'; c.beginPath(); c.arc(x,y,9,0,Math.PI * 2); c.stroke();
@@ -368,8 +403,10 @@ function drawGround(mini = false) {
     c.fillStyle = '#FFCC56';
     c.beginPath(); c.moveTo(0,-13); c.lineTo(9,9); c.lineTo(0,5); c.lineTo(-9,9); c.closePath(); c.fill();
     c.restore();
-    if (!label('Votre avion', x + 23, y - 10, '#14293B', '#FFCC56', '700 12px Segoe UI', true)) {
-      label('Votre avion', x - 99, y - 10, '#14293B', '#FFCC56', '700 12px Segoe UI', true);
+    if(mini&&photo?.image&&Number.isFinite(user.hdg))planeSymbol(c,x,y,user.hdg,'#36baff',1.25);
+    const ownLabel=mini&&S.atc?.plan?.callsign?S.atc.plan.callsign:'Votre avion';
+    if (!label(ownLabel, x + 23, y - 10, '#14293B', '#FFCC56', '700 12px Segoe UI', true)) {
+      label(ownLabel, x - 99, y - 10, '#14293B', '#FFCC56', '700 12px Segoe UI', true);
     }
   }
 

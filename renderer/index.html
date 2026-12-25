@@ -14,7 +14,7 @@
 <img id="radioBackdrop" alt="" aria-hidden="true" hidden>
 <header class="top">
   <div class="brand">
-    <img class="lat-logo" src="assets/identity-lat.svg" alt="" aria-hidden="true">
+    <span class="lat-logo-large"><svg class="lat-mock-logo" viewBox="0 0 180 56" aria-hidden="true"><g fill="#fff"><path d="M2 5c20 7 31 7 54 10 5 1 9 5 9 9-12-5-23-8-35-9C18 14 9 11 2 5z"/><path d="M8 17c15 6 33 4 51 9 5 2 8 5 8 9-9-5-21-8-32-8C20 26 13 22 8 17z"/><path d="M19 30c11 4 23 0 39 5 5 2 6 5 4 9-12-5-30-5-43-14z"/><text x="66" y="44" font-family="Segoe UI,Arial,sans-serif" font-weight="900" font-style="italic" font-size="47">LAT</text></g><path fill="#156aca" d="M158 9h10l-18 36h-10z"/><path fill="#e71c3a" d="M169 9h9l-18 36h-9z"/></svg></span><img class="lat-logo" src="assets/identity-lat.svg" alt="" aria-hidden="true">
     <div><div class="name">LES AILES TRICOLORES <span class="lat-atc-name">ATC</span></div><div class="sub">CENTRE DE CONTRÔLE · SIMULATION MSFS 2024</div></div>
   </div>
   <div class="pills">
@@ -58,7 +58,7 @@
       </div>
     <div class="main">
       <div class="card">
-        <div class="head"><h1>Échanges radio</h1><span class="small">Vous et le trafic autour de vous, sur la même fréquence</span></div>
+        <div class="head"><h1><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="11" r="2"/><path d="M7 6a7 7 0 0 0 0 10m10-10a7 7 0 0 1 0 10M4 3a11 11 0 0 0 0 16M20 3a11 11 0 0 1 0 16M12 13v8"/></svg>Échanges radio</h1><span class="small">Vous et le trafic autour de vous, sur la même fréquence</span></div>
         <div class="chat" id="chat"><p class="small" id="chatEmpty">Chargez votre plan SimBrief, puis demandez votre clearance.</p></div>
         <div class="pad stack radio-compose">
           <div class="small" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em">Réponses proposées</div>
@@ -67,7 +67,7 @@
             <label class="sr" for="msg" style="position:absolute;left:-9999px">Message au contrôle</label>
             <input type="text" id="msg" placeholder="Écrire au contrôle, ou maintenir « Parler »…" autocomplete="off">
             <button type="submit" class="btn navy">Envoyer</button>
-            <button type="button" class="btn red ptt" id="ptt">Parler</button>
+            <button type="button" class="btn red ptt" id="ptt"><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3" fill="currentColor" stroke="none"/><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v4m-4 0h8"/></svg><span class="lat-ptt-label">Parler<small>Appui maintenu · PTT</small></span></button>
           </form>
           <p class="small" id="pttHint"></p>
           <div class="warn" id="voiceWarn" hidden></div>
@@ -76,12 +76,12 @@
     </div>
     <div id="latCentre" class="lat-centre" hidden>
       <div id="latRadarHome"></div>
-      <section class="card lat-traffic-strip" aria-label="Trafic observé"><div class="lat-traffic-heading"><h2>Trafic observé</h2><span class="small" id="latTrafficCount">En attente du simulateur</span><button type="button" class="btn ghost" id="latTrafficOpen">Voir le trafic →</button></div><div id="latTrafficCards" class="lat-traffic-cards"></div></section>
+      <section class="card lat-traffic-strip" aria-label="Trafic observé"><div class="lat-traffic-heading"><h2><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 16 8-4 4-9 2 1-1 6 6-2 2 2-8 5-2 6-2-1v-5l-7 3z" fill="currentColor" stroke="none"/></svg>Trafic observé</h2><span class="small" id="latTrafficCount">En attente du simulateur</span><button type="button" class="btn ghost" id="latTrafficOpen">Voir le trafic →</button></div><div id="latTrafficCards" class="lat-traffic-cards"></div></section>
     </div>
     <aside class="side">
       <div class="radio-tools" aria-label="Outils radio">
         <details name="radio-tools">
-          <summary class="btn ghost">Votre vol</summary>
+          <summary class="btn ghost"><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 16 8-4 4-9 2 1-1 6 6-2 2 2-8 5-2 6-2-1v-5l-7 3z" fill="currentColor" stroke="none"/></svg>Votre vol</summary>
           <div class="card pad stack radio-tool-panel">
             <div id="planBox" class="small">Aucun plan chargé.</div>
             <div class="inline"><button type="button" class="btn navy" id="loadPlan">Charger le plan SimBrief</button><button type="button" class="btn ghost" id="resync" title="Recaler le contrôle sur la position réelle de l’avion">Recaler</button><button type="button" class="btn ghost" id="cancelFlight" title="Annuler le vol en cours : le contrôle s’arrête et le plan est retiré">Annuler le vol</button></div>
@@ -110,7 +110,7 @@
           </div>
         </details>
         <details name="radio-tools">
-          <summary class="btn ghost">ATIS</summary>
+          <summary class="btn ghost"><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="11" r="2"/><path d="M7 6a7 7 0 0 0 0 10m10-10a7 7 0 0 1 0 10M4 3a11 11 0 0 0 0 16M20 3a11 11 0 0 1 0 16M12 13v8"/></svg>ATIS</summary>
           <div class="card pad stack radio-tool-panel">
             <div class="inline"><button type="button" class="btn ghost" id="atisDep">Départ</button><button type="button" class="btn ghost" id="atisArr">Arrivée</button><button type="button" class="btn ghost" id="atisStop" hidden>Arrêter</button></div>
             <div class="small" id="atisHead">Écoutez l'ATIS avant de demander votre clearance.</div>
@@ -118,7 +118,7 @@
           </div>
         </details>
         <details name="radio-tools">
-          <summary class="btn ghost">File piste</summary>
+          <summary class="btn ghost"><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2 2 22M16 2l6 20M12 2v3m0 4v3m0 4v3"/></svg>File d’attente piste</summary>
           <div class="card pad stack radio-tool-panel">
             <h2 id="qTitle">File d’attente piste</h2>
             <div id="queue" class="q"></div>
@@ -127,7 +127,7 @@
         </details>
       </div>
       <div class="card pad stack radio-clearance">
-        <h2>Clairance</h2>
+        <h2><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="17" rx="2"/><rect x="8" y="2" width="8" height="5" rx="1"/><path d="M8 11h8m-8 4h8m-8 4h6"/></svg>Clairance</h2>
         <div class="kv"><div><span>Piste départ</span><b id="kDep">—</b></div><div><span>Piste arrivée</span><b id="kArr">—</b></div><div><span>Transpondeur</span><b id="kSq">—</b></div><div><span>Niveau autorisé</span><b id="kLvl">—</b></div></div>
         <p id="lastRadioInstruction" class="last-radio" hidden></p>
         <div id="gsxStatus" class="small" role="status"></div>
@@ -135,7 +135,7 @@
         <div class="mono" id="clr">—</div>
       </div>
       <div class="card pad stack nd-card">
-        <div class="row nd-top"><h2><span id="miniRadarTitle">Radar ATC <small>ARC</small></span><span id="miniTaxiTitle" hidden>Radar ATC · Roulage</span></h2>
+        <div class="row nd-top"><h2><span id="miniRadarTitle"><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><path d="M12 12 20 4M12 12h1"/><circle cx="12" cy="12" r="1"/></svg>Radar ATC <small>ARC</small></span><span id="miniTaxiTitle" hidden><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><path d="M12 12 20 4M12 12h1"/><circle cx="12" cy="12" r="1"/></svg>Radar ATC</span></h2>
           <button type="button" class="btn ghost" id="openTaxiMap">Carte de roulage ↗</button>
         </div>
         <div id="miniRadarControls" class="radar-wx-row"><label for="miniRadarMode">Mode</label>
@@ -147,7 +147,7 @@
             <select id="miniRange" aria-label="Portée du mini-radar"><option value="5">5 NM</option><option value="10">10 NM</option><option value="20" selected>20 NM</option><option value="40">40 NM</option><option value="80">80 NM</option><option value="160">160 NM</option><option value="200">200 NM</option></select>
             <button type="button" class="btn ghost" id="miniZoomOut" aria-label="Dézoomer le mini-radar">−</button>
           </div><small id="miniWxAge">WX : en attente</small></div>
-        <div id="latGroundControls" class="lat-ground-controls" hidden role="group" aria-label="Carte sol"><button class="btn ghost" type="button" id="latGroundZoomIn" aria-label="Zoomer la carte sol">+</button><button class="btn ghost" type="button" id="latGroundZoomOut" aria-label="Dézoomer la carte sol">−</button><button class="btn ghost" type="button" id="latGroundAirport">Aéroport</button><button class="btn ghost" type="button" id="latGroundFollow">Suivre l’avion</button></div><p id="miniTaxiHint" class="small" hidden>Votre avion · itinéraire autorisé si disponible</p>
+        <div id="latGroundControls" class="lat-ground-controls" hidden role="group" aria-label="Carte sol"><button class="btn ghost" type="button" id="latGroundZoomIn" aria-label="Zoomer la carte sol">+</button><button class="btn ghost" type="button" id="latGroundZoomOut" aria-label="Dézoomer la carte sol">−</button><button class="btn ghost" type="button" id="latGroundAirport">Aéroport</button><button class="btn ghost" type="button" id="latGroundFollow">◎<span>Suivre l’avion</span></button></div><p id="miniTaxiHint" class="small" hidden>Votre avion · itinéraire autorisé si disponible</p>
         <canvas id="groundMini" width="460" height="185" role="img" aria-label="Carte de roulage centrée sur votre avion" aria-describedby="miniTaxiStatus" hidden></canvas>
         <canvas id="ndMini" width="460" height="185" role="img" aria-describedby="ndMiniStatus" aria-label="Radar de trafic, vue dans le sens du cap"></canvas>
         <p id="ndMiniStatus" class="small">En attente du simulateur</p>

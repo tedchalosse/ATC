@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   weatherRadar: (range) => ipcRenderer.invoke('weather-radar', range),
   state: () => ipcRenderer.invoke('state'),
   airportMap: icao => ipcRenderer.invoke('airport-map', icao),
+  airportPhoto: icao => ipcRenderer.invoke('airport-photo', icao),
   loadPlan: () => ipcRenderer.invoke('load-plan'),
   resendMap: () => ipcRenderer.invoke('map-resend'),
   setRunwayChoice: (role, flight, choice) => ipcRenderer.invoke('runway-choice', role, flight, choice),
