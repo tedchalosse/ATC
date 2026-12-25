@@ -16,6 +16,39 @@ public static class LatIconNative {
   [DllImport("shell32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
   public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
   [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+  [DllImport("user32.dll", EntryPoint="PrivateExtractIconsW", CharSet=CharSet.Unicode, SetLastError=true)]
+  public static extern uint PrivateExtractIcons(string file,int index,int x,int y,IntPtr[] icons,uint[] ids,uint count,uint flags);
+  public delegate bool EnumNames(IntPtr module,IntPtr type,IntPtr name,IntPtr param);
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern IntPtr LoadLibraryEx(string file,IntPtr reserved,uint flags);
+  [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr module);
+  [DllImport("kernel32.dll",EntryPoint="EnumResourceNamesW")] public static extern bool EnumResourceNames(IntPtr module,IntPtr type,EnumNames callback,IntPtr param);
+  [DllImport("kernel32.dll",EntryPoint="FindResourceW")] public static extern IntPtr FindResource(IntPtr module,IntPtr name,IntPtr type);
+  [DllImport("kernel32.dll")] public static extern IntPtr LoadResource(IntPtr module,IntPtr resource);
+  [DllImport("kernel32.dll")] public static extern IntPtr LockResource(IntPtr resource);
+  [DllImport("kernel32.dll")] public static extern uint SizeofResource(IntPtr module,IntPtr resource);
+  [DllImport("user32.dll")] public static extern int LookupIconIdFromDirectoryEx(IntPtr bits,bool icon,int width,int height,uint flags);
+  [DllImport("user32.dll")] public static extern IntPtr CreateIconFromResourceEx(IntPtr bits,uint size,bool icon,uint version,int width,int height,uint flags);
+  public static IntPtr ReadPEIcon(string file,int size) {
+    IntPtr result=IntPtr.Zero,module=LoadLibraryEx(file,IntPtr.Zero,0x22);
+    if(module==IntPtr.Zero)return result;
+    try {
+      EnumNames cb=(m,t,n,p)=>{
+        IntPtr g=FindResource(m,n,(IntPtr)14);
+        if(g==IntPtr.Zero)return true;
+        IntPtr group=LockResource(LoadResource(m,g));
+        if(group==IntPtr.Zero)return true;
+        int id=LookupIconIdFromDirectoryEx(group,true,size,size,0);
+        if(id<=0)return true;
+        IntPtr r=FindResource(m,(IntPtr)id,(IntPtr)3);
+        if(r==IntPtr.Zero)return true;
+        IntPtr data=LockResource(LoadResource(m,r));uint len=SizeofResource(m,r);
+        if(data==IntPtr.Zero||len==0)return true;
+        result=CreateIconFromResourceEx(data,len,true,0x30000,size,size,0);
+        return result==IntPtr.Zero;
+      };
+      EnumResourceNames(module,(IntPtr)14,cb,IntPtr.Zero);GC.KeepAlive(cb);return result;
+    }finally{FreeLibrary(module);}
+  }
   [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll", EntryPoint="GetClassLongPtrW")] public static extern IntPtr GetClassLongPtr(IntPtr hwnd, int index);
 }
@@ -26,10 +59,28 @@ function Copy-Icon([IntPtr]$h) {
   try { return $icon.ToBitmap() } finally { $icon.Dispose() }
 }
 function Read-Icons([string]$Path) {
+  $resolved=(Resolve-Path $Path).Path
   $large = New-Object IntPtr[] 1
   $small = New-Object IntPtr[] 1
-  $got = [LatIconNative]::ExtractIconEx((Resolve-Path $Path).Path,0,$large,$small,1)
-  if ($got -ne 1 -or $large[0] -eq [IntPtr]::Zero -or $small[0] -eq [IntPtr]::Zero) { throw "Windows cannot extract both sizes: $Path" }
+  $got = [LatIconNative]::ExtractIconEx($resolved,0,$large,$small,1)
+  $method='ExtractIconEx'
+  if ($got -ne 1 -or $large[0] -eq [IntPtr]::Zero -or $small[0] -eq [IntPtr]::Zero) {
+    foreach($h in @($large[0],$small[0])){if($h -ne [IntPtr]::Zero){[void][LatIconNative]::DestroyIcon($h)}}
+    $large[0]=[IntPtr]::Zero;$small[0]=[IntPtr]::Zero
+    $ids=New-Object UInt32[] 1
+    [void][LatIconNative]::PrivateExtractIcons($resolved,0,32,32,$large,$ids,1,0)
+    [void][LatIconNative]::PrivateExtractIcons($resolved,0,16,16,$small,$ids,1,0)
+    $method='PrivateExtractIcons 32/16'
+  }
+  if($large[0] -eq [IntPtr]::Zero -or $small[0] -eq [IntPtr]::Zero){
+    foreach($h in @($large[0],$small[0])){if($h -ne [IntPtr]::Zero){[void][LatIconNative]::DestroyIcon($h)}}
+    # Read actual RT_GROUP_ICON / RT_ICON data, never a generic file-type icon.
+    $large[0]=[LatIconNative]::ReadPEIcon($resolved,32)
+    $small[0]=[LatIconNative]::ReadPEIcon($resolved,16)
+    $method='direct PE RT_GROUP_ICON / RT_ICON'
+  }
+  if($large[0] -eq [IntPtr]::Zero -or $small[0] -eq [IntPtr]::Zero){throw "Windows cannot extract both sizes: $Path (method $method)"}
+  Write-Host "Extracted $Path via $method"
   try { return @{large=(Copy-Icon $large[0]);small=(Copy-Icon $small[0])} }
   finally { [void][LatIconNative]::DestroyIcon($large[0]);[void][LatIconNative]::DestroyIcon($small[0]) }
 }

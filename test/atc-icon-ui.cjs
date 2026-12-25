@@ -9,7 +9,8 @@ assert(source.includes("icon: path.join(__dirname, '..', 'build-res', 'icon.png'
 const bytes=fs.readFileSync(ico);assert.equal(bytes.readUInt16LE(0),0);assert.equal(bytes.readUInt16LE(2),1);
 const sizes=[];for(let i=0;i<bytes.readUInt16LE(4);i++){
  const off=6+i*16,n=bytes[off]||256,m=bytes[off+1]||256,len=bytes.readUInt32LE(off+8),start=bytes.readUInt32LE(off+12);
- assert.equal(n,m);assert.equal(bytes.readUInt16LE(off+6),32);assert(start+len<=bytes.length);assert.equal(bytes.subarray(start,start+8).toString('hex'),'89504e470d0a1a0a');assert.equal(bytes.readUInt32BE(start+16),n);assert.equal(bytes.readUInt32BE(start+20),n);sizes.push(n);
+ assert.equal(n,m);assert.equal(bytes.readUInt16LE(off+6),32);assert(start+len<=bytes.length);if(n===256){assert.equal(bytes.subarray(start,start+8).toString('hex'),'89504e470d0a1a0a');assert.equal(bytes.readUInt32BE(start+16),n);assert.equal(bytes.readUInt32BE(start+20),n);}
+ else{assert.equal(bytes.readUInt32LE(start),40);assert.equal(bytes.readInt32LE(start+4),n);assert.equal(bytes.readInt32LE(start+8),n*2);assert.equal(bytes.readUInt16LE(start+14),32);}sizes.push(n);
 }
 assert.deepEqual(sizes,[16,20,24,32,40,48,64,96,128,256]);
 app.whenReady().then(async()=>{

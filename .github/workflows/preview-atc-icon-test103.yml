@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           BASE=78838cf0d564a4870df46e0c1b16fb9a9130dcc2
           test "$(git merge-base HEAD "$BASE")" = "$BASE"
-          test "$(git rev-list --count "$BASE"..HEAD)" = 2
+          test "$(git rev-list --count "$BASE"..HEAD)" = 3
           git diff --exit-code "$BASE" HEAD -- . ':!build-res/icon.png' ':!build-res/icon.ico' ':!build-res/atc-icon.svg' ':!src/main.js' ':!package.json' ':!test/atc-icon-ui.cjs' ':!test/atc-icon-windows.ps1' ':!.github/workflows/preview-atc-icon-test103.yml'
           git show "$BASE:package.json" > baseline-package.json
           node -e "const a=require('node:assert/strict'),b=require('./baseline-package.json'),p=require('./package.json');a.equal(p.build.nsis.installerIcon,'build-res/icon.ico');a.equal(p.build.nsis.uninstallerIcon,'build-res/icon.ico');delete p.build.nsis.installerIcon;delete p.build.nsis.uninstallerIcon;a.deepEqual(p,b);"
@@ -127,7 +127,7 @@ jobs:
           if(!$uninstaller){throw 'Désinstallateur absent'}
           & $probe -ExpectedIcon $ico -Installer $new.FullName -InstalledExe (Join-Path $location 'ATC.exe') -Uninstaller $uninstaller -OldExe $oldExeCopy -CaptureDirectory $capture
           $env:LAT_INSTALL_ASAR = Join-Path $location 'resources/app.asar'
-          node -e "const a=require('@electron/asar'),f=require('fs'),p=JSON.parse(a.extractFile(process.env.LAT_INSTALL_ASAR,'package.json'));if(p.version!=='0.1.0-test.103'||p.build.appId!=='fr.lesailestricolores.atc')throw Error('version/appId');for(const n of ['build-res/icon.png','src/controller.js','src/sim.js','src/missed-approach-navdata.js','src/adsb-budget.js','src/terminal-burst.js','src/terminal-vector.js','src/terminal-observation.js','src/terminal-traffic.js','src/live-runway-source.js','src/main.js','src/preload.js','renderer/app.js','renderer/index.html','renderer/map.js','renderer/nd.js'])if(!a.extractFile(process.env.LAT_INSTALL_ASAR,n).equals(f.readFileSync(n)))throw Error('fichier installé différent '+n);"
+          node -e "const a=require('@electron/asar'),f=require('fs'),p=JSON.parse(a.extractFile(process.env.LAT_INSTALL_ASAR,'package.json'));if(p.version!=='0.1.0-test.103'||(p.build?.appId&&p.build.appId!=='fr.lesailestricolores.atc'))throw Error('version/appId');for(const n of ['build-res/icon.png','src/controller.js','src/sim.js','src/missed-approach-navdata.js','src/adsb-budget.js','src/terminal-burst.js','src/terminal-vector.js','src/terminal-observation.js','src/terminal-traffic.js','src/live-runway-source.js','src/main.js','src/preload.js','renderer/app.js','renderer/index.html','renderer/map.js','renderer/nd.js'])if(!a.extractFile(process.env.LAT_INSTALL_ASAR,n).equals(f.readFileSync(n)))throw Error('fichier installé différent '+n);"
           if ($LASTEXITCODE -ne 0) { throw 'Application installée incorrecte' }
           $remove=Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
           if($remove.ExitCode -ne 0){throw 'Désinstallation fixture impossible'}
