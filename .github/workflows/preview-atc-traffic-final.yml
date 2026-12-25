@@ -12,14 +12,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Vérifier base et invariants
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^1)" = '1ed613568457118dc14775b0673f919020ee3c73'
-          test "$(git rev-parse HEAD~3)" = 'fae40cfa23f511be4da94c6bb55fbd889c9707ad'
-          git diff --exit-code HEAD~3 HEAD -- src/controller.js src/sim.js src/history-native.js src/history-motion.js src/observed-traffic.js src/flyitaly-source.js src/traffic-radio.js src/runways.js renderer/index.html renderer/map.js package.json package-lock.json
+          test "$(git rev-parse HEAD^1)" = 'd1535cfbf261143f3f084b30f7ccaced1aa901d7'
+          test "$(git rev-parse HEAD~4)" = 'fae40cfa23f511be4da94c6bb55fbd889c9707ad'
+          git diff --exit-code HEAD~4 HEAD -- src/controller.js src/sim.js src/history-native.js src/history-motion.js src/observed-traffic.js src/flyitaly-source.js src/traffic-radio.js src/runways.js renderer/index.html renderer/map.js package.json package-lock.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
