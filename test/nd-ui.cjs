@@ -88,7 +88,7 @@ app.whenReady().then(async () => {
     new Promise((_,reject)=>setTimeout(()=>reject(new Error('Capture Radio en attente après 10 s')),10000))
   ]);
   assert.ok(!screenshot.isEmpty(),'Capture Radio vide');
-  fs.writeFileSync('dist/preview-radio/radio-test95.png',screenshot.toPNG());
+  fs.writeFileSync('dist/preview-radio/radio-test96-compact.png',screenshot.toPNG());
   console.log('Electron : capture Radio enregistrée.');
   await win.webContents.executeJavaScript(`(() => {
     document.querySelector('[data-tab="radio"]').click();
@@ -105,7 +105,7 @@ app.whenReady().then(async () => {
     document.getElementById('update').hidden = false;
     document.getElementById('copPill').hidden = false;
   })()`);
-  for (const [width,height] of [[1440,900],[1280,720],[920,590],[768,550]]) {
+  for (const [width,height] of [[1920,1080],[1440,900],[1280,720],[920,590],[768,550]]) {
     await viewport(width,height);
     const layout = await win.webContents.executeJavaScript(`new Promise(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -117,14 +117,24 @@ app.whenReady().then(async () => {
         const fit = () => document.scrollingElement.scrollHeight <= innerHeight &&
           document.scrollingElement.scrollWidth <= innerWidth && scrollY === 0;
         const summaries = Array.from(document.querySelectorAll('.radio-tools summary'));
+        const wide = innerWidth >=1320 && innerHeight >=780;
         const tools = ['loadPlan','atisDep','qTitle'].map((id,i) => {
+          if(wide) {
+            const control=document.getElementById(id);
+            return control.checkVisibility() && document.querySelectorAll('.radio-tools details[open]').length === 3 && fit();
+          }
           summaries[i].click();
           const control = document.getElementById(id);
           return fullyVisible(id) && control.checkVisibility() &&
             document.querySelectorAll('.radio-tools details[open]').length === 1 && fit();
         });
-        summaries[2].click();
+        if(!wide) summaries[2].click();
+        const radar=document.getElementById('ndMini');
+        const main=document.querySelector('#radio .main').getBoundingClientRect();
+        const centre=document.getElementById('latCentre').getBoundingClientRect();
+        const side=document.querySelector('#radio .side').getBoundingClientRect();
         resolve({
+          wideLayout:wide ? document.body.classList.contains('lat-wide') && radar.closest('#latRadarHome')!==null && centre.width>main.width && centre.x>=main.right && side.x>=centre.right && fullyVisible('latTrafficCards') : radar.closest('.side')!==null && document.getElementById('latCentre').hidden,
           fit:fit(), actual:[innerWidth,innerHeight], tools,
           visible:['fMhz','kLvl','ptt','ndMini','ndMiniStatus','openTaxiMap'].every(fullyVisible),
           radarHeight:document.getElementById('ndMini').getBoundingClientRect().height,
@@ -132,9 +142,27 @@ app.whenReady().then(async () => {
         });
       })))`);
     assert.deepEqual(layout.actual,[width,height]);
-    assert.ok(layout.fit && layout.visible && layout.radarHeight >= 95 && layout.chatScrolls &&
+    assert.ok(layout.fit && layout.wideLayout && layout.visible && layout.radarHeight >= 95 && layout.chatScrolls &&
       layout.tools.every(Boolean), JSON.stringify(layout));
   }
+  await viewport(1440,900);
+  await win.webContents.executeJavaScript(`new Promise(resolve=>requestAnimationFrame(()=>{
+    document.getElementById('radioBackdrop').hidden=true;
+    document.getElementById('update').hidden=true;
+    document.getElementById('copPill').hidden=true;
+    document.getElementById('chat').querySelectorAll('p.bub').forEach(e=>e.remove());
+    window.api.testConnection(true);
+    window.api.testPhase('taxi',12,true);
+    requestAnimationFrame(resolve);
+  }))`);
+  const wideTaxi=await win.webContents.executeJavaScript(`(()=>{
+    const canvas=document.getElementById('groundMini');
+    return !canvas.hidden && canvas.closest('#latRadarHome')!==null && canvas.getBoundingClientRect().height>250;
+  })()`);
+  assert.ok(wideTaxi,'Carte de roulage centrale réelle (fixture locale)');
+  const preview=await devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:1440,height:900,scale:1}});
+  fs.writeFileSync('dist/preview-radio/centre-test96.png',Buffer.from(preview.data,'base64'));
+  await win.webContents.executeJavaScript(`document.getElementById('radioBackdrop').hidden=false; window.api.testConnection(true)`);
   await viewport(768,550);
   const automatic = await win.webContents.executeJavaScript(`(() => {
     const e = id => document.getElementById(id);
@@ -183,8 +211,12 @@ app.whenReady().then(async () => {
     const active=toulouse && e('scheduleSummary').textContent.includes('Trafic live + historique observé') && e('scheduleSummary').textContent.includes('2026-12-14') && e('tTraffic').textContent.includes('Historique observé') && e('tTraffic').textContent.includes('AFR327') &&
       e('tTraffic').textContent.includes('CCA161') && e('tTraffic').textContent.includes('Observation ADS-B') &&
       !e('tTraffic').textContent.includes('ZQA');
+    const cards=e('latTrafficCards').textContent;
+    const cardSources=cards.includes('Historique observé') && cards.includes('AFR327') && !cards.includes('ZQA');
+    window.api.testConnection(false);
+    const disconnected=e('latTrafficCount').textContent==='En attente du simulateur' && !e('latTrafficCards').textContent.includes('AFR327');
     window.api.testConnection(true);
-    return active;
+    return active && cardSources && disconnected;
   })()`);
   assert.ok(onlyObserved,'Seuls les modes ADS-B et les vols observés figurent dans les réglages et la liste');
   const adbDiagnostic=await win.webContents.executeJavaScript(`(async ()=>{

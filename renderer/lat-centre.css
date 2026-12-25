@@ -1,0 +1,66 @@
+/* LAT Centre de contrôle — identité Tracker, aucun changement des données ATC. */
+:root{--flight-bg:#0a172a;--flight-top:#0b172a;--flight-panel:rgba(15,35,60,.94);--flight-field:#102b48;--flight-line:#405d7c;--flight-text:#f2f7ff;--flight-muted:#b4cbe0;--flight-accent:#83d7f0;--flight-amber:#ffd28a}
+body,body:has(#radio:not([hidden])),body:has(#radar:not([hidden])){background:linear-gradient(180deg,rgba(8,19,37,.58),rgba(8,19,37,.86)),url('assets/identity-tour-controle.webp') center 54%/cover no-repeat fixed,var(--flight-bg)}
+body:has(#radioBackdrop:not([hidden])){background:var(--flight-bg)}
+.top{background:rgba(9,22,40,.94);border-bottom:1px solid #385575;gap:8px;padding:8px 18px}
+.brand{gap:9px;min-width:0}.lat-logo{width:37px;height:37px;object-fit:contain;flex:none}
+.brand .name{font-size:16px;letter-spacing:.045em;font-weight:800;white-space:nowrap;line-height:1.2}
+.brand .sub{font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+.lat-atc-name{font-size:12px;color:#a6d9fc;letter-spacing:.11em;border-left:1px solid #4f6788;margin-left:6px;padding-left:9px}
+.top .pill{background:#142c49;border:1px solid #2c4867}
+.tabs{background:rgba(11,28,49,.97);border-color:#3a5774}
+.tabs .tab{font-weight:600}.tabs .tab.on{background:#132943;color:white;border-bottom-color:#ee163e}
+#radio .freq,.radio-layout>.main>.card,#radio .radio-clearance,#radio .nd-card{border:1px solid #405d7c;border-radius:8px;box-shadow:0 6px 16px #04102145}
+#radio .freq{border-left:3px solid #e71942}
+#radio .radio-display{background:#071526;border-color:#446c91}
+#radio .freq .mhz{color:#d9f5ff;text-shadow:0 0 8px #6ccaf852}
+:is(#radio,#radar) .ptt:not(.rec){background:#d30d36;color:white;border:1px solid #ec3655}
+:is(#radio,#radar) :is(.btn.navy,.sugg button){background:#1b3c63;border-color:#41688e}
+#radio .bub[data-role="controller"]{background:#26374d}
+#radio .bub[data-role="pilot"]{background:#142f4b}
+#radio .head h1,#radio .nd-top h2{font-size:18px}
+#radio .lat-flight-box{display:none}
+#radio .lat-centre{min-width:0;min-height:0}
+@media(min-width:1320px) and (min-height:780px){
+ body.lat-wide #radio .radio-layout{grid-template-columns:minmax(0,29fr) minmax(0,45fr) minmax(0,26fr);gap:10px}
+ body.lat-wide #radio .lat-flight-box{display:block;max-width:290px}
+ body.lat-wide #radio .freq .pills{gap:6px;flex-wrap:nowrap}
+ body.lat-wide #radio .freq .box b{font-size:13px}
+ body.lat-wide #radio .radio-layout>.main{gap:0}
+ body.lat-wide #radio .radio-layout>.main>.card{height:100%;overflow:hidden}
+ body.lat-wide #radio .radio-compose{gap:8px}
+ body.lat-wide #radio .send{flex-wrap:wrap}
+ body.lat-wide #radio .send input{flex:1 1 100%}
+ body.lat-wide #radio .send button{flex:1 1 0}
+ body.lat-wide #radio .send #ptt{flex:2 1 0;justify-content:center;min-height:36px}
+ body.lat-wide #radio .radio-layout>.side{display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin}
+ body.lat-wide #radio .radio-tools{display:flex;flex-direction:column;flex:none;gap:8px}
+ body.lat-wide #radio .radio-tools>details{flex:none;background:var(--flight-panel);border:1px solid var(--flight-line);border-radius:8px;overflow:hidden}
+ body.lat-wide #radio .radio-tools summary{text-align:left;padding:8px 10px;background:#142d4b;border:0;border-radius:0;color:#e8f4ff;font-size:13px}
+ body.lat-wide #radio .radio-tools summary::after{float:right}
+ body.lat-wide #radio .radio-tools .radio-tool-panel{position:static;inset:auto;box-shadow:none;border:0;border-top:1px solid #3b5877;border-radius:0;max-height:144px;overflow:auto;scrollbar-width:thin;background:transparent}
+ body.lat-wide #radio .radio-tools details:nth-of-type(2) .radio-tool-panel{max-height:97px}
+ body.lat-wide #radio .radio-tools details:nth-of-type(3) .radio-tool-panel{max-height:95px}
+ body.lat-wide #radio .radio-tools .radio-tool-panel .btn{font-size:11px;padding:5px 7px}
+ body.lat-wide #radio .radio-clearance{flex:none;max-height:200px;overflow:auto;scrollbar-width:thin}
+ body.lat-wide #radio .radio-clearance .kv{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body.lat-wide #radio .radio-clearance h2,body.lat-wide #radio #qTitle{font-size:14px}
+ body.lat-wide #radio .lat-centre{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:10px;overflow:hidden}
+ body.lat-wide #radio #latRadarHome{display:flex;min-width:0;min-height:0}
+ body.lat-wide #radio #latRadarHome>.nd-card{display:flex;flex:1;min-width:0;min-height:0;gap:8px;overflow:hidden;padding:11px;background:rgba(10,26,44,.96)}
+ body.lat-wide #radio #latRadarHome .nd-top{flex:none}
+ body.lat-wide #radio #latRadarHome canvas:not([hidden]){flex:1 1 0;min-height:0;height:0;width:100%;display:block}
+ body.lat-wide #radio #latRadarHome :is(#ndMiniStatus,#miniTaxiStatus,#miniTaxiHint){flex:none}
+ body.lat-wide #radio .lat-traffic-strip{padding:9px 10px;min-width:0;overflow:hidden}
+ .lat-traffic-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+ .lat-traffic-heading h2{font-size:15px;flex:1}
+ .lat-traffic-heading .small{font-size:11px}
+ .lat-traffic-heading .btn{font-size:10px}
+ .lat-traffic-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px}
+ .lat-contact{display:flex;flex-direction:column;gap:3px;padding:8px;background:#122e4b;border:1px solid #365c81;border-top:2px solid #7ec9e9;border-radius:6px;min-width:0}
+ .lat-contact b{color:#eaf6ff;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .lat-contact span,.lat-contact small{color:#bfd4e8;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .lat-traffic-empty{grid-column:1/-1;padding:12px;background:#102b48;border-radius:6px}
+}
+@media(max-width:1050px){.brand .name{font-size:13px}.lat-logo{width:29px;height:29px}.lat-atc-name{font-size:10px;margin-left:3px;padding-left:5px}.brand .sub{font-size:9px}.top .pill{padding:4px 6px}}
+@media(max-width:850px){.brand .name{font-size:12px}.brand{gap:5px}.top .pills{gap:4px}.lat-logo{width:25px;height:25px}.top .pill{font-size:10px}}

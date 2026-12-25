@@ -22,6 +22,12 @@ jobs:
       - name: Vérifier Radio et Radar dans Electron
         timeout-minutes: 2
         run: npx --no-install electron test/nd-ui.cjs
+      - name: Ranger les captures du centre de contrôle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-centre-controle-preview
+          path: dist/preview-radio/*.png
+          retention-days: 30
       - name: Fabriquer l'installateur
         run: npm run dist
       - name: Vérifier la copie du fond local par l’installateur

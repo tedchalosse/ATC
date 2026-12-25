@@ -8,13 +8,14 @@
 <link rel="stylesheet" href="avionics.css">
 <link rel="stylesheet" href="unified-layout.css">
 <link rel="stylesheet" href="radar-wx.css">
+<link rel="stylesheet" href="lat-centre.css">
 </head>
 <body>
 <img id="radioBackdrop" alt="" aria-hidden="true" hidden>
 <header class="top">
   <div class="brand">
-    <div class="flag" aria-hidden="true"><span></span><span></span><span></span></div>
-    <div><div class="name">ATC</div><div class="sub">Les Ailes Tricolores · contrôle aérien et trafic pour MSFS 2024</div></div>
+    <img class="lat-logo" src="assets/identity-lat.svg" alt="" aria-hidden="true">
+    <div><div class="name">LES AILES TRICOLORES <span class="lat-atc-name">ATC</span></div><div class="sub">CENTRE DE CONTRÔLE · SIMULATION MSFS 2024</div></div>
   </div>
   <div class="pills">
     <span class="pill"><span class="dot" id="simDot"></span><span id="simText">MSFS 2024 : en attente…</span></span>
@@ -50,6 +51,7 @@
       <div class="freq">
         <div class="radio-active"><div class="lbl">Fréquence active</div><div class="radio-active-line"><div class="radio-display"><span class="mhz" id="fMhz">---.---</span><span class="radio-unit" aria-hidden="true">MHz</span></div><span class="nm" id="fName">—</span></div></div>
         <div class="pills">
+          <div class="box lat-flight-box"><div class="lbl">Mon vol</div><b id="latFlightBrief">Aucun plan chargé</b></div>
           <div class="box"><div class="lbl">Suivante</div><b id="fNext">—</b></div>
           <div class="box"><div class="lbl">Votre phase</div><b id="fPhase">—</b></div>
         </div>
@@ -71,6 +73,10 @@
           <div class="warn" id="voiceWarn" hidden></div>
         </div>
       </div>
+    </div>
+    <div id="latCentre" class="lat-centre" hidden>
+      <div id="latRadarHome"></div>
+      <section class="card lat-traffic-strip" aria-label="Trafic observé"><div class="lat-traffic-heading"><h2>Trafic observé</h2><span class="small" id="latTrafficCount">En attente du simulateur</span><button type="button" class="btn ghost" id="latTrafficOpen">Voir le trafic →</button></div><div id="latTrafficCards" class="lat-traffic-cards"></div></section>
     </div>
     <aside class="side">
       <div class="radio-tools" aria-label="Outils radio">

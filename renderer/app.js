@@ -48,6 +48,33 @@ $('miniRange').addEventListener('change',renderND);
 $('ndRange').addEventListener('change',renderND);
 $('miniRadarMode').addEventListener('change',renderND);
 $('fullRadarMode').addEventListener('change',renderND);
+// Le tableau de bord conserve les mêmes éléments et les mêmes flux de données.
+const latAside = document.querySelector('#radio .side');
+const latTools = latAside.querySelector('.radio-tools');
+const latClearance = latAside.querySelector('.radio-clearance');
+const latRadar = latAside.querySelector('.nd-card');
+const latDetails = [...latTools.querySelectorAll('details')];
+const latWideViewport = matchMedia('(min-width:1320px) and (min-height:780px)');
+let latWide = null;
+function applyLatLayout() {
+  const wide = latWideViewport.matches;
+  if (latWide === wide) return;
+  latWide = wide;
+  document.body.classList.toggle('lat-wide',wide);
+  if(wide) {
+    $('latCentre').hidden = false;
+    $('latRadarHome').append(latRadar);
+    latDetails.forEach(detail => { detail.removeAttribute('name'); detail.open = true; });
+    latTools.insertBefore(latClearance, latDetails[2]);
+  } else {
+    latAside.append(latClearance,latRadar);
+    $('latCentre').hidden = true;
+    latDetails.forEach(detail => { detail.open = false; detail.setAttribute('name','radio-tools'); });
+  }
+}
+applyLatLayout();
+latWideViewport.addEventListener('change',()=> { applyLatLayout(); requestAnimationFrame(renderND); });
+$('latTrafficOpen').addEventListener('click',()=>document.querySelector('[data-tab="trafic"]').click());
 window.addEventListener('resize', renderND);
 window.addEventListener('resize', () => {
   if (!$('trafic').hidden) requestAnimationFrame(() => { renderTrafficPage(); drawGround(); });
@@ -104,6 +131,22 @@ function trafficPageSize() {
   const panel = $('trafficTable');
   const h = panel.clientHeight || 180;
   return Math.max(2, Math.floor((h - 28) / 28));
+}
+let latTrafficKey = '';
+function renderLatTraffic(s) {
+  const observed = s.sim.connected ? (s.traffic.flights || []) : [];
+  const cards = observed.slice(0,3).map(f=>({
+    callsign:f.callsign || 'Indicatif non renseigné',
+    type:f.typeName || f.type || 'Type non renseigné',
+    source:f.source==='adsb-history'?'Historique observé':f.source==='adsb-ground'?'Sol ADS-B':f.source==='adsb-terminal'?'Approche ADS-B':'Observation ADS-B',
+    status:f.status || 'État non renseigné'
+  }));
+  const label = !s.sim.connected ? 'En attente du simulateur' : !s.traffic.enabled ? 'Trafic désactivé' : observed.length+' avion(s) observé(s)';
+  $('latTrafficCount').textContent=label;
+  const key=JSON.stringify([label,cards]);
+  if(key===latTrafficKey)return;
+  latTrafficKey=key;
+  $('latTrafficCards').innerHTML=cards.length ? cards.map(f=>'<article class="lat-contact"><b>'+esc(f.callsign)+'</b><span>'+esc(f.type)+'</span><small>'+esc(f.source)+' · '+esc(f.status)+'</small></article>').join(''):'<p class="small lat-traffic-empty">'+esc(label)+'</p>';
 }
 function renderTrafficPage() {
   if (!S || !S.traffic) return;
@@ -434,6 +477,8 @@ function render(s) {
     $('lastRadioInstruction').textContent = '';
   }
   $('planPill').textContent = p ? `Plan SimBrief · ${p.callsign} ${p.origin.icao} → ${p.dest.icao}` : 'Pas de plan SimBrief';
+  $('latFlightBrief').textContent = p ? p.callsign+' · '+p.origin.icao+' → '+p.dest.icao : 'Aucun plan chargé';
+  renderLatTraffic(s);
   $('planErr').textContent = s.planErr || '';
   $('cancelFlight').hidden = !p;
   $('atisDep').textContent = p ? 'Départ ' + p.origin.icao : 'Départ';
