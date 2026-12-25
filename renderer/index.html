@@ -26,8 +26,8 @@
 </header>
 <div class="update" id="update" hidden>Une nouvelle version est prête. <button type="button" id="updBtn">Redémarrer et installer</button></div>
 <nav class="tabs" aria-label="Onglets">
-  <button type="button" class="tab on" data-tab="radio">Radio</button>
-  <button type="button" class="tab" data-tab="trafic">Trafic contrôlé</button>
+  <button type="button" class="tab on" data-tab="radio">Contrôle</button>
+  <button type="button" class="tab" data-tab="trafic">Trafic</button>
   <button type="button" class="tab" data-tab="radar">Radar</button>
   <button type="button" class="tab" data-tab="reglages">Réglages</button>
   <div class="sound-strip" role="group" aria-label="Volume ATC">
@@ -51,7 +51,7 @@
       <div class="freq">
         <div class="radio-active"><div class="lbl">Fréquence active</div><div class="radio-active-line"><div class="radio-display"><span class="mhz" id="fMhz">---.---</span><span class="radio-unit" aria-hidden="true">MHz</span></div><span class="nm" id="fName">—</span></div></div>
         <div class="pills">
-          <div class="box lat-flight-box"><div class="lbl">Mon vol</div><b id="latFlightBrief">Aucun plan chargé</b></div>
+          <div class="box lat-flight-box"><div class="lbl">Mon vol · SimBrief</div><b id="latFlightBrief">Aucun plan chargé</b><span id="latFlightType" class="lat-flight-type" hidden></span></div>
           <div class="box"><div class="lbl">Suivante</div><b id="fNext">—</b></div>
           <div class="box"><div class="lbl">Votre phase</div><b id="fPhase">—</b></div>
         </div>
@@ -135,7 +135,7 @@
         <div class="mono" id="clr">—</div>
       </div>
       <div class="card pad stack nd-card">
-        <div class="row nd-top"><h2><span id="miniRadarTitle">Mini-radar <small>ARC</small></span><span id="miniTaxiTitle" hidden>Carte de roulage</span></h2>
+        <div class="row nd-top"><h2><span id="miniRadarTitle">Radar ATC <small>ARC</small></span><span id="miniTaxiTitle" hidden>Radar ATC · Roulage</span></h2>
           <button type="button" class="btn ghost" id="openTaxiMap">Carte de roulage ↗</button>
         </div>
         <div id="miniRadarControls" class="radar-wx-row"><label for="miniRadarMode">Mode</label>
@@ -147,7 +147,7 @@
             <select id="miniRange" aria-label="Portée du mini-radar"><option value="5">5 NM</option><option value="10">10 NM</option><option value="20" selected>20 NM</option><option value="40">40 NM</option><option value="80">80 NM</option><option value="160">160 NM</option><option value="200">200 NM</option></select>
             <button type="button" class="btn ghost" id="miniZoomOut" aria-label="Dézoomer le mini-radar">−</button>
           </div><small id="miniWxAge">WX : en attente</small></div>
-        <p id="miniTaxiHint" class="small" hidden>Votre avion · itinéraire autorisé si disponible</p>
+        <div id="latGroundControls" class="lat-ground-controls" hidden role="group" aria-label="Carte sol"><button class="btn ghost" type="button" id="latGroundZoomIn" aria-label="Zoomer la carte sol">+</button><button class="btn ghost" type="button" id="latGroundZoomOut" aria-label="Dézoomer la carte sol">−</button><button class="btn ghost" type="button" id="latGroundAirport">Aéroport</button><button class="btn ghost" type="button" id="latGroundFollow">Suivre l’avion</button></div><p id="miniTaxiHint" class="small" hidden>Votre avion · itinéraire autorisé si disponible</p>
         <canvas id="groundMini" width="460" height="185" role="img" aria-label="Carte de roulage centrée sur votre avion" aria-describedby="miniTaxiStatus" hidden></canvas>
         <canvas id="ndMini" width="460" height="185" role="img" aria-describedby="ndMiniStatus" aria-label="Radar de trafic, vue dans le sens du cap"></canvas>
         <p id="ndMiniStatus" class="small">En attente du simulateur</p>

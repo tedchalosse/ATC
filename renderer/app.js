@@ -49,6 +49,10 @@ $('ndRange').addEventListener('change',renderND);
 $('miniRadarMode').addEventListener('change',renderND);
 $('fullRadarMode').addEventListener('change',renderND);
 // Le tableau de bord conserve les mêmes éléments et les mêmes flux de données.
+const latHeader=document.querySelector('header.top');
+const latNav=document.querySelector('nav.tabs');
+const latSound=latNav.querySelector('.sound-strip');
+const latHeaderPills=latHeader.querySelector('.pills');
 const latAside = document.querySelector('#radio .side');
 const latTools = latAside.querySelector('.radio-tools');
 const latClearance = latAside.querySelector('.radio-clearance');
@@ -62,18 +66,31 @@ function applyLatLayout() {
   latWide = wide;
   document.body.classList.toggle('lat-wide',wide);
   if(wide) {
+    latHeader.insertBefore(latNav,latHeaderPills);
+    latHeaderPills.append(latSound);
+    miniMapView.mode='airport'; miniMapView.auto=true;
     $('latCentre').hidden = false;
     $('latRadarHome').append(latRadar);
     latDetails.forEach(detail => { detail.removeAttribute('name'); detail.open = true; });
     latTools.insertBefore(latClearance, latDetails[2]);
   } else {
+    document.body.insertBefore(latNav,document.querySelector('main'));
+    latNav.append(latSound);
+    miniMapView.mode='follow'; miniMapView.auto=true;
     latAside.append(latClearance,latRadar);
     $('latCentre').hidden = true;
     latDetails.forEach(detail => { detail.open = false; detail.setAttribute('name','radio-tools'); });
   }
+  $('latGroundControls').hidden = !wide || !showTaxiMini;
 }
 applyLatLayout();
 latWideViewport.addEventListener('change',()=> { applyLatLayout(); requestAnimationFrame(renderND); });
+for(const [id,factor] of [['latGroundZoomIn',1.5],['latGroundZoomOut',1/1.5]]) {
+  $(id).addEventListener('click',()=> {if(!showTaxiMini)return;miniMapView.zoom=clampZoom(miniMapView.zoom*factor);miniMapView.auto=false;drawGround(true);});
+}
+for(const [id,mode] of [['latGroundAirport','airport'],['latGroundFollow','follow']]) {
+  $(id).addEventListener('click',()=> {if(!showTaxiMini)return;miniMapView.mode=mode;miniMapView.auto=true;drawGround(true);});
+}
 $('latTrafficOpen').addEventListener('click',()=>document.querySelector('[data-tab="trafic"]').click());
 window.addEventListener('resize', renderND);
 window.addEventListener('resize', () => {
@@ -141,12 +158,14 @@ function renderLatTraffic(s) {
     source:f.source==='adsb-history'?'Historique observé':f.source==='adsb-ground'?'Sol ADS-B':f.source==='adsb-terminal'?'Approche ADS-B':'Observation ADS-B',
     status:f.status || 'État non renseigné'
   }));
+  const plan=s.atc?.plan;
+  if(s.sim.connected && plan)cards.unshift({callsign:plan.callsign || 'Votre avion',type:plan.aircraft || 'Type non renseigné',source:'Votre vol · SimBrief',status:plan.origin.icao+' → '+plan.dest.icao,own:true});
   const label = !s.sim.connected ? 'En attente du simulateur' : !s.traffic.enabled ? 'Trafic désactivé' : observed.length+' avion(s) observé(s)';
   $('latTrafficCount').textContent=label;
   const key=JSON.stringify([label,cards]);
   if(key===latTrafficKey)return;
   latTrafficKey=key;
-  $('latTrafficCards').innerHTML=cards.length ? cards.map(f=>'<article class="lat-contact"><b>'+esc(f.callsign)+'</b><span>'+esc(f.type)+'</span><small>'+esc(f.source)+' · '+esc(f.status)+'</small></article>').join(''):'<p class="small lat-traffic-empty">'+esc(label)+'</p>';
+  $('latTrafficCards').innerHTML=cards.length ? cards.map(f=>'<article class="lat-contact'+(f.own?' lat-own-contact':'')+'"><b>'+esc(f.callsign)+'</b><span>'+esc(f.type)+'</span><small>'+esc(f.source)+' · '+esc(f.status)+'</small></article>').join(''):'<p class="small lat-traffic-empty">'+esc(label)+'</p>';
 }
 function renderTrafficPage() {
   if (!S || !S.traffic) return;
@@ -477,13 +496,16 @@ function render(s) {
     $('lastRadioInstruction').textContent = '';
   }
   $('planPill').textContent = p ? `Plan SimBrief · ${p.callsign} ${p.origin.icao} → ${p.dest.icao}` : 'Pas de plan SimBrief';
-  $('latFlightBrief').textContent = p ? p.callsign+' · '+p.origin.icao+' → '+p.dest.icao : 'Aucun plan chargé';
+  $('latFlightBrief').textContent = p ? p.callsign+'  |  '+p.origin.icao+' → '+p.dest.icao : 'Aucun plan chargé';
+  $('latFlightType').textContent = p?.aircraft || '';
+  $('latFlightType').hidden = !p?.aircraft;
+  $('latGroundControls').hidden = !latWide || !showTaxiMini;
   renderLatTraffic(s);
   $('planErr').textContent = s.planErr || '';
   $('cancelFlight').hidden = !p;
   $('atisDep').textContent = p ? 'Départ ' + p.origin.icao : 'Départ';
   $('atisArr').textContent = p ? 'Arrivée ' + p.dest.icao : 'Arrivée';
-  $('planBox').innerHTML = p ? `<b>${esc(p.callsign)}</b> · ${esc(p.origin.icao)} → ${esc(p.dest.icao)}<br>${p.sid ? 'SID ' + esc(p.sid) + ' · ' : ''}${p.star ? 'STAR ' + esc(p.star) + ' · ' : ''}croisière FL${esc(p.initialFl)}` : 'Aucun plan chargé.';
+  $('planBox').innerHTML = p ? `<strong class="lat-route">${esc(p.origin.icao)} → ${esc(p.dest.icao)}</strong><br><span class="lat-plan-id">${esc(p.callsign)}${p.aircraft?' · '+esc(p.aircraft):''}</span><br><span class="lat-plan-details">${p.sid ? 'SID ' + esc(p.sid) + ' · ' : ''}${p.star ? 'STAR ' + esc(p.star) + ' · ' : ''}${Number.isFinite(p.initialFl)?'croisière FL'+esc(p.initialFl):''}</span>` : 'Aucun plan chargé.';
 
   renderRunwayChoices(a.runwayChoices);
   const dep = a.departureInfo || {};

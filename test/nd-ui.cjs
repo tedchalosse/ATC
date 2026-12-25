@@ -156,20 +156,30 @@ app.whenReady().then(async () => {
     document.getElementById('radioBackdrop').hidden=true;
     document.getElementById('update').hidden=true;
     document.getElementById('copPill').hidden=true;
-    document.getElementById('chat').querySelectorAll('p.bub').forEach(e=>e.remove());
-    window.api.testConnection(true);
-    window.api.testPhase('taxi',12,true);
+    document.getElementById('chat').querySelectorAll('.bub').forEach(e=>e.remove());
+    window.api.testCentrePreview();
+    const at=Date.now();
+    [
+      {kind:'atc',station:'Sol',at:at-15000,text:'Tricolore 5345, roulez point d’arrêt.'},
+      {kind:'me',station:'Sol',at:at-9000,text:'Reçu, Tricolore 5345.'},
+      {kind:'atc',station:'Sol',at:at-1000,text:'Tricolore 5345, contactez Tour. Bon roulage.'}
+    ].forEach(bubble);
+    const badge=document.createElement('span');badge.className='pill strong';badge.id='latTestBadge';badge.textContent='DONNÉES DE TEST';document.querySelector('.top .pills').append(badge);
   })()`);
   await new Promise(resolve=>setTimeout(resolve,250));
   const wideTaxi=await win.webContents.executeJavaScript(`(()=>{
     const canvas=document.getElementById('groundMini');
-    return !canvas.hidden && canvas.closest('#latRadarHome')!==null && canvas.getBoundingClientRect().height>250;
+    const before=miniMapView.zoom;
+    document.getElementById('latGroundZoomIn').click(); const zoom=miniMapView.zoom>before;
+    document.getElementById('latGroundFollow').click();const follow=miniMapView.mode==='follow';
+    document.getElementById('latGroundAirport').click();const airport=miniMapView.mode==='airport';
+    return !canvas.hidden && canvas.closest('#latRadarHome')!==null && canvas.getBoundingClientRect().height>250 && zoom && follow && airport && document.getElementById('latTrafficCards').textContent.includes('LAT5345') && document.querySelectorAll('#latTrafficCards .lat-contact').length===4 && !!document.querySelector('.top .tabs');
   })()`);
   assert.ok(wideTaxi,'Carte de roulage centrale réelle (fixture locale)');
   console.log('Electron : carte de roulage centrale validée, capture en cours');
   const preview=await bounded(devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,fromSurface:true,clip:{x:0,y:0,width:1440,height:900,scale:1}}),'Capture centre de contrôle');
   fs.writeFileSync('dist/preview-radio/centre-test96.png',Buffer.from(preview.data,'base64'));
-  await win.webContents.executeJavaScript(`document.getElementById('radioBackdrop').hidden=false; window.api.testConnection(true)`);
+  await win.webContents.executeJavaScript(`document.getElementById('radioBackdrop').hidden=false; document.getElementById('latTestBadge')?.remove(); window.api.testConnection(true)`);
   await viewport(768,550);
   const automatic = await win.webContents.executeJavaScript(`(() => {
     const e = id => document.getElementById(id);
