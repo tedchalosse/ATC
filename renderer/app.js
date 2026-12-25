@@ -351,6 +351,7 @@ function pttMessage(text){$('pttHint').textContent=text;$('radarPttHint').textCo
 function pttLevel(level){
  const peak=Number.isFinite(level?.peak)?level.peak:0,ratio=peak>0?Math.max(0,Math.min(1,(20*Math.log10(peak)+60)/60)):0;
  for(const id of ['pttMeter','radarPttMeter'])$(id).value=ratio;
+ if(recording&&Number.isFinite(level?.duration))for(const id of ['pttCaptureStats','radarPttCaptureStats'])$(id).textContent='Capture : '+level.duration.toFixed(1)+' s';
 }
 function pttStats(q){
  let value='Aucune capture';

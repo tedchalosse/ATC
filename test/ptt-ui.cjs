@@ -36,7 +36,7 @@ app.whenReady().then(async()=>{
  assert.equal(await run("api.testPttCalls().length"),0);
  // A real PTT gesture waits for a ready signal. Captured PCM and status are tested, no actual Azure/microphone used.
  await pointer('mousePressed');await wait("document.getElementById('pttHint').textContent.includes('Micro prêt')");
- await run("micFixture.emit(.2)");await wait("document.getElementById('pttMeter').value>0");assert.equal(await run("micFixture.requests.at(-1).audio.deviceId.exact"),'fixture-mic');
+ await run("micFixture.emit(.2)");await wait("document.getElementById('pttMeter').value>0&&document.getElementById('pttCaptureStats').textContent.includes('Capture :')");assert.equal(await run("micFixture.requests.at(-1).audio.deviceId.exact"),'fixture-mic');
  await snap('radio-micro-pret.png');await pointer('mouseReleased');
  await wait("document.getElementById('pttHint').textContent.includes('Azure a détecté de la parole')");
  assert.match(await run("document.getElementById('pttHint').textContent"),/Anglais/);assert.equal(await run("api.testPttCalls().filter(x=>x.kind==='listen').length"),1);assert.equal(await run("api.testPttCalls().filter(x=>x.kind==='say').length"),0);
