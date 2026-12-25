@@ -597,7 +597,6 @@ function render(s) {
   $('latFlightBrief').textContent = p ? p.callsign+'  |  '+p.origin.icao+' → '+p.dest.icao : 'Aucun plan chargé';
   $('latFlightType').textContent = p?.aircraft || '';
   $('latFlightType').hidden = !p?.aircraft;
-  $('latGroundControls').hidden = !latWide || !showTaxiMini;
   renderLatTraffic(s);
   $('planErr').textContent = s.planErr || '';
   $('cancelFlight').hidden = !p;
