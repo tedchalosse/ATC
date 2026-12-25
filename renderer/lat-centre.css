@@ -64,3 +64,25 @@ body:has(#radioBackdrop:not([hidden])){background:var(--flight-bg)}
 }
 @media(max-width:1050px){.brand .name{font-size:13px}.lat-logo{width:29px;height:29px}.lat-atc-name{font-size:10px;margin-left:3px;padding-left:5px}.brand .sub{font-size:9px}.top .pill{padding:4px 6px}}
 @media(max-width:850px){.brand .name{font-size:12px}.brand{gap:5px}.top .pills{gap:4px}.lat-logo{width:25px;height:25px}.top .pill{font-size:10px}}
+
+
+
+/* La vue de la tour est un bandeau panoramique identifiable, pas seulement
+   une image derrière les panneaux opaques. Le texte garde son propre contraste. */
+body > .top {
+  min-height:64px;
+  background:
+    linear-gradient(90deg,rgba(6,17,33,.93) 0%,rgba(6,17,33,.65) 24%,rgba(6,17,33,.05) 43%,rgba(6,17,33,.07) 65%,rgba(6,17,33,.66) 88%,rgba(6,17,33,.89) 100%),
+    url('assets/identity-tour-controle.webp') center 53% / cover no-repeat;
+  border-bottom:1px solid #587798;
+}
+body > .top .brand {text-shadow:0 2px 6px #000}
+body > .top .pill {background:rgba(13,36,61,.93)}
+@media(min-width:1320px) and (min-height:780px){
+  body.lat-wide > .top { min-height:clamp(86px,12.5vh,132px);padding:13px 22px; }
+  body.lat-wide > .top .brand { align-self:center; }
+  body.lat-wide > .top .lat-logo {width:47px;height:47px}
+  body.lat-wide > .top .brand .name {font-size:18px}
+  body.lat-wide > .tabs {background:rgba(11,28,49,.96)}
+}
+@media(max-height:700px){body > .top{min-height:44px}}
