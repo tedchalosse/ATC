@@ -510,6 +510,8 @@ function state() {
 }
 
 function createWindow() {
+  // Match the existing NSIS AppUserModelID so Windows uses the ATC shortcut/icon, not a generic grouping.
+  if (process.platform === 'win32') app.setAppUserModelId('fr.lesailestricolores.atc');
   win = new BrowserWindow({
     width: 1300, height: 880, minWidth: 920, minHeight: 620, title: 'ATC', backgroundColor: '#EEF1F6',
     icon: path.join(__dirname, '..', 'build-res', 'icon.png'),

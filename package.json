@@ -61,6 +61,8 @@
     },
     "nsis": {
       "include": "build-res/fond-radio.nsh",
+      "installerIcon": "build-res/icon.ico",
+      "uninstallerIcon": "build-res/icon.ico",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

@@ -1,0 +1,190 @@
+name: Vérifier ATC Test.103 combiné et icône Windows
+on:
+  push:
+    branches: ['preview-atc-icon-test103']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-atc-icon-test103'
+    runs-on: windows-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vérifier base et surface de modification
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=78838cf0d564a4870df46e0c1b16fb9a9130dcc2
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          git diff --exit-code "$BASE" HEAD -- . ':!build-res/icon.png' ':!build-res/icon.ico' ':!build-res/atc-icon.svg' ':!src/main.js' ':!package.json' ':!test/atc-icon-ui.cjs' ':!test/atc-icon-windows.ps1' ':!.github/workflows/preview-atc-icon-test103.yml'
+          git show "$BASE:package.json" > baseline-package.json
+          node -e "const a=require('node:assert/strict'),b=require('./baseline-package.json'),p=require('./package.json');a.equal(p.build.nsis.installerIcon,'build-res/icon.ico');a.equal(p.build.nsis.uninstallerIcon,'build-res/icon.ico');delete p.build.nsis.installerIcon;delete p.build.nsis.uninstallerIcon;a.deepEqual(p,b);"
+          rm baseline-package.json
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.103'
+      - run: npm ci
+      - name: Vérifier icône native BrowserWindow Windows
+        timeout-minutes: 3
+        run: npx --no-install electron test/atc-icon-ui.cjs
+      - name: Vérifier remise de gaz ENGM et demande de données MSFS facultative
+        shell: bash
+        run: |
+          set -euo pipefail
+          node test/missed-approach-navdata.js
+          node test/missed-approach-simconnect.js
+      - name: Vérifier confirmation FMC et remise de gaz dans Electron
+        timeout-minutes: 3
+        run: npx --no-install electron test/missed-approach-ui.cjs
+      - name: Vérifier trajectoire 3D et quota du terminal (fixtures)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node test/terminal-burst.js
+          node test/terminal-vector.js
+          node test/terminal-vector-simconnect.js
+      - name: Vérifier activation et arrêt explicites dans Electron
+        timeout-minutes: 3
+        run: npx --no-install electron test/terminal-vector-ui.cjs
+      - name: Vérifier positions mesurées au terminal Oslo (fixture)
+        run: node test/terminal-observation.js
+      - name: Vérifier radar et diagnostic dans Electron
+        timeout-minutes: 3
+        run: npx --no-install electron test/terminal-observation-ui.cjs
+      - name: Régression diagnostic ADS-B partagé
+        timeout-minutes: 3
+        run: npx --no-install electron test/shared-traffic-ui.cjs
+      - name: Régression agencement file piste
+        timeout-minutes: 3
+        run: npx --no-install electron test/runway-queue-layout.cjs
+      - run: npm test
+      - name: Régression Radio Radar et mini-carte
+        timeout-minutes: 3
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Régression mini-carte interactive
+        timeout-minutes: 3
+        run: npx --no-install electron test/mini-map-ui.cjs
+      - name: Régression PTT
+        timeout-minutes: 3
+        run: npx --no-install electron test/ptt-ui.cjs
+      - name: Fabriquer l'installateur sans publication
+        run: npm run dist
+      - name: Télécharger candidat combiné précédent pour l'essai de mise à jour
+        uses: actions/download-artifact@v4
+        with:
+          name: ATC-Combined-0.1.0-test.103
+          path: baseline-test103
+          run-id: 51818060101
+          github-token: ${{ github.token }}
+      - name: Vérifier réinstallation Windows, icône EXE et raccourcis
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Get-Item 'baseline-test103/ATC-Setup-0.1.0-test.103.exe'
+          if((Get-FileHash $old.FullName -Algorithm SHA256).Hash -ne 'b347b404cacd3e00da6c25dc4bc649c065c1eeaea9cd6b6e9e5666a27ebe5260'){throw 'Candidat de référence différent'}
+          $new = Get-Item 'dist/ATC-Setup-0.1.0-test.103.exe'
+          $location = Join-Path $env:RUNNER_TEMP 'atc-icon-upgrade'
+          $oldExeCopy = Join-Path $env:RUNNER_TEMP 'atc-icon-old.exe'
+          $probe = Join-Path $PWD 'test/atc-icon-windows.ps1'
+          $ico = Join-Path $PWD 'build-res/icon.ico'
+          $capture = Join-Path $PWD 'dist/preview-icon'
+          function Install-Atc($setup,$destination) {
+            $proc=Start-Process -FilePath $setup -ArgumentList @('/S',"/D=$destination") -Wait -PassThru
+            if($proc.ExitCode -ne 0){throw "Installation $($proc.ExitCode)"}
+            if(!(Test-Path (Join-Path $destination 'ATC.exe'))){throw 'EXE absent'}
+          }
+          function Check-Shortcuts($destination) {
+            $ws=New-Object -ComObject WScript.Shell
+            $expected=Join-Path $destination 'ATC.exe'
+            $desktop=Join-Path ([Environment]::GetFolderPath('Desktop')) 'ATC.lnk'
+            $start=Join-Path ([Environment]::GetFolderPath('Programs')) 'ATC.lnk'
+            foreach($p in @($desktop,$start)){
+              if(!(Test-Path $p)){throw "Raccourci absent: $p"}
+              $link=$ws.CreateShortcut($p)
+              if($link.TargetPath -ne $expected){throw "Cible raccourci différente: $($link.TargetPath)"}
+              if($link.IconLocation -and $link.IconLocation -notmatch 'ATC\.exe|^,0$'){throw "Icône raccourci inattendue: $($link.IconLocation)"}
+              Write-Host "Raccourci ATC -> $($link.TargetPath) ; icon=$($link.IconLocation)"
+            }
+          }
+          Install-Atc $old.FullName $location
+          Check-Shortcuts $location
+          Copy-Item (Join-Path $location 'ATC.exe') $oldExeCopy
+          $markerDir=Join-Path $env:APPDATA 'ATC'
+          New-Item -ItemType Directory -Force $markerDir | Out-Null
+          $marker=Join-Path $markerDir 'lat-icon-upgrade-fixture.txt'
+          Set-Content -Path $marker -Value 'preserved-user-settings-fixture'
+          Install-Atc $new.FullName $location
+          Check-Shortcuts $location
+          if((Get-Content $marker) -ne 'preserved-user-settings-fixture'){throw 'Empreinte utilisateur non conservée'}
+          $uninstaller=(Get-ChildItem -Path $location -Filter 'Uninstall*.exe' | Select-Object -First 1).FullName
+          if(!$uninstaller){throw 'Désinstallateur absent'}
+          & $probe -ExpectedIcon $ico -Installer $new.FullName -InstalledExe (Join-Path $location 'ATC.exe') -Uninstaller $uninstaller -OldExe $oldExeCopy -CaptureDirectory $capture
+          $env:LAT_INSTALL_ASAR = Join-Path $location 'resources/app.asar'
+          node -e "const a=require('@electron/asar'),f=require('fs'),p=JSON.parse(a.extractFile(process.env.LAT_INSTALL_ASAR,'package.json'));if(p.version!=='0.1.0-test.103'||p.build.appId!=='fr.lesailestricolores.atc')throw Error('version/appId');for(const n of ['build-res/icon.png','src/controller.js','src/sim.js','src/missed-approach-navdata.js','src/adsb-budget.js','src/terminal-burst.js','src/terminal-vector.js','src/terminal-observation.js','src/terminal-traffic.js','src/live-runway-source.js','src/main.js','src/preload.js','renderer/app.js','renderer/index.html','renderer/map.js','renderer/nd.js'])if(!a.extractFile(process.env.LAT_INSTALL_ASAR,n).equals(f.readFileSync(n)))throw Error('fichier installé différent '+n);"
+          if ($LASTEXITCODE -ne 0) { throw 'Application installée incorrecte' }
+          $remove=Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+          if($remove.ExitCode -ne 0){throw 'Désinstallation fixture impossible'}
+          $clean=Join-Path $env:RUNNER_TEMP 'atc-icon-clean'
+          Install-Atc $new.FullName $clean
+          Check-Shortcuts $clean
+          & $probe -ExpectedIcon $ico -InstalledExe (Join-Path $clean 'ATC.exe') -CaptureDirectory (Join-Path $capture 'fresh')
+          $env:LAT_INSTALL_ASAR=Join-Path $clean 'resources/app.asar'
+          node -e "const a=require('@electron/asar'),f=require('fs');if(!a.extractFile(process.env.LAT_INSTALL_ASAR,'build-res/icon.png').equals(f.readFileSync('build-res/icon.png')))throw Error('icône installée différente');"
+          if($LASTEXITCODE -ne 0){throw 'Icône installation propre incorrecte'}
+          Write-Host 'Same-version fixture upgrade and fresh install validated. User-data marker and ATC shortcut identity preserved during upgrade.'
+      - name: Vérifier manifeste et blockmap du canal Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+          const file='ATC-Setup-'+require('./package.json').version+'.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=require('js-yaml').load(fs.readFileSync('dist/test.yml','utf8'));
+          assert.equal(manifest.version,require('./package.json').version);assert.equal(manifest.path,file);
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          assert.equal(manifest.sha512,hash);
+          assert(manifest.files.some(f=>f.url===file&&f.size===exe.length&&f.sha512===hash));
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          for(const name of [file,file+'.blockmap','test.yml']){const bytes=fs.readFileSync('dist/'+name);console.log(name,bytes.length,crypto.createHash('sha256').update(bytes).digest('hex'));}
+          NODE
+      - name: Ranger l'installateur si quota disponible
+        id: upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Combined-Icon-0.1.0-test.103
+          path: |
+            dist/ATC-Setup-*.exe
+            dist/ATC-Setup-*.exe.blockmap
+            dist/test.yml
+          if-no-files-found: error
+          retention-days: 7
+      - name: Etat du stockage (distinct de la validation Windows)
+        if: always()
+        shell: bash
+        run: |
+          echo "Upload artifact outcome: ${{ steps.upload.outcome }}"
+          if [ "${{ steps.upload.outcome }}" = failure ]; then echo "::warning::Stockage des artefacts indisponible; validation Windows distincte, aucun ancien artefact supprimé."; fi
+      - name: Conserver captures UI si stockage disponible
+        if: steps.upload.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Icon-Test103-Visuals
+          path: |
+            dist/preview-vector/*.png
+            dist/preview-terminal/*.png
+            dist/preview-missed/*.png
+            dist/preview-icon/**/*.png
+          retention-days: 7
+          if-no-files-found: error
