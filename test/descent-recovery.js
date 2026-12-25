@@ -59,3 +59,60 @@ assert.deepEqual(approach.extensionOffer('ZZZZ','24R',profile,{ahead:12,cross:.5
 assert.equal(approach.extensionOffer('ZZZZ','24R',profile,{ahead:12,cross:5,heading:8},{ialt:10000}),null);
 assert.equal(approach.extensionOffer('ZZZZ','24R',{...profile,source:null},{ahead:12,cross:.5,heading:8},{ialt:10000}),null);
 console.log('Descente récupération : écart Fenix, échantillons distincts, FL autorisé conservé, T/D, rappel après retour en haut, télémétrie périmée, demande hors phase, prolongement ILS MSFS OK.');
+
+/* Regression: actual center climb clearance, acceleration briefly reduces VS,
+   then verified progress, sustained no-progress, and excursions after level-off.
+   Use the same onCheckin/tick/readback path as live radio, not just a helper. */
+function climbFixture(){
+  let at=100000;
+  const ctrl=new Controller({now:()=>at,delay:0,settings:{lang:'fr',hearOthers:false}});
+  ctrl.setPlan({...plan,initialFl:370,fixes:[],steps:[]});ctrl.setAirports(orig,airport);
+  ctrl.phase='climb';ctrl.station='center';ctrl.clearedLevel=150;ctrl.clearedFt=15000;
+  ctrl.centerHandoff=()=>false;ctrl.descentTarget=()=>null;
+  const radio=[],calls=[];
+  ctrl.on('tx',m=>{if(m.kind==='atc')radio.push(m.text)});ctrl.on('descentDiagnostic',m=>calls.push(m));
+  const frame=(ft,vs=0,delta=2000)=>{at+=delta;const u={...p(130),at,ialt:ft,alt:ft,
+    pressureAlt:ft,agl:ft-airport.alt,gs:420,vs,hdg:240,magHdg:240,onGround:false};ctrl.tick(u,[]);return u;};
+  frame(30000,1100);ctrl.onCheckin();
+  assert.equal(ctrl.phase,'cruise');assert.equal(ctrl.clearedFt,37000);
+  assert.match(radio.at(-1),/montez.*370/);
+  const readback=()=>{const r=ctrl.suggestions().find(x=>x.intent==='readback');assert(r);ctrl.pilotSays(r.text,r.intent);at+=2000;};
+  readback();
+  const reminders=()=>radio.filter(x=>/vérifiez votre altitude/.test(x));
+  return {ctrl,frame,readback,radio,calls,reminders};
+}
+{
+ const f=climbFixture();
+ f.frame(30060,900);f.frame(30090,150);f.frame(30105,90);
+ assert.equal(f.reminders().length,0,'accelerating in a valid ongoing climb must not yield an altitude reminder');
+ f.frame(30120,0);f.frame(30140,180);
+ assert.equal(f.reminders().length,0,'actual slow pressure-altitude gain establishes progress');
+ for(let i=0;i<32;i++)f.frame(30140,800);
+ assert.equal(f.reminders().length,1,'no sustained observed gain must be detected even when reported VS is positive');
+ assert.match(f.reminders()[0],/rejoignez.*370/);assert.equal(f.ctrl.clearedFt,37000);
+ f.readback();f.ctrl.reset();
+}
+{
+ const f=climbFixture();f.frame(30200,1000);f.frame(30100,100);f.frame(29880,-900);f.frame(29830,-900);
+ assert.equal(f.reminders().length,1,'a material actual altitude reversal is not excused by the climb grace');
+ f.ctrl.reset();
+}
+{
+ const f=climbFixture();
+ // Confirm acquisition DURING occupied radio (observation must precede busy).
+ f.ctrl.lastUserTx=f.ctrl.now();
+ f.frame(36900,400,500);f.frame(37000,0);
+ assert(f.ctrl.flags.climbAssignment.reached);
+ f.frame(35900,-900);f.frame(35800,-900);
+ assert.equal(f.reminders().length,1,'after acquisition, routine altitude deviation protection is unchanged');
+ assert.equal(f.ctrl.clearedFt,37000);f.ctrl.reset();
+}
+{
+ const f=climbFixture();f.frame(30200,1000);
+ // Fresh telemetry can start a step climb, and a subsequent explicit
+ // descending level request must not inherit the previous climb grace.
+ f.ctrl.onLevelRequest(390);f.readback();assert.equal(f.ctrl.flags.climbAssignment.ft,39000);
+ f.frame(30300,150);f.frame(30320,150);assert.equal(f.reminders().length,0);
+ f.ctrl.onLevelRequest(290);assert.equal(f.ctrl.flags.climbAssignment,undefined);f.ctrl.reset();
+}
+console.log('Clairance de montée : accélération/VS faible, stagnation réelle, inversion, acquisition et nouvelle clairance vérifiées via radio et tick.');
