@@ -1,0 +1,145 @@
+# Version de test : fabrique l'installateur SANS rien publier (personne ne la reçoit en mise à jour).
+# Se lance quand on pousse une branche « test-… ». L'installateur est dans les fichiers du lancement (onglet Actions).
+name: Vérifier ATC complet Test.100
+on:
+  push:
+    branches: ['preview-atc-combined-test100']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-atc-combined-test100'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Vérifier sources exactes et invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 453894894d9a53a2aab397b6e9a6269d61d404da HEAD
+          git merge-base --is-ancestor 6677b5f7d711c384520486de580178f73dfb120d HEAD
+          git merge-base --is-ancestor fc9a4162f42e407a6fb80a9e53acde3bf6190299 HEAD
+          test "$(git merge-base 453894894d9a53a2aab397b6e9a6269d61d404da fc9a4162f42e407a6fb80a9e53acde3bf6190299)" = 'fae40cfa23f511be4da94c6bb55fbd889c9707ad'
+          test "$(git merge-base 6677b5f7d711c384520486de580178f73dfb120d fc9a4162f42e407a6fb80a9e53acde3bf6190299)" = 'fae40cfa23f511be4da94c6bb55fbd889c9707ad'
+          git diff --exit-code fc9a4162f42e407a6fb80a9e53acde3bf6190299 HEAD -- .github/workflows/preview-atc-climb-recovery.yml src/controller.js test/descent-recovery.js
+          test "$(git merge-base 453894894d9a53a2aab397b6e9a6269d61d404da 6677b5f7d711c384520486de580178f73dfb120d)" = 'fae40cfa23f511be4da94c6bb55fbd889c9707ad'
+          git diff --exit-code 453894894d9a53a2aab397b6e9a6269d61d404da HEAD -- renderer/audio.js renderer/index.html renderer/map.js renderer/microphone.js renderer/ptt-microphone.css src/preload.js src/ptt-recognition.js src/voice.js test/mini-map-ui.cjs test/nd-ui-preload.cjs test/ptt-microphone.test.js test/ptt-ui.cjs
+          git diff --exit-code 6677b5f7d711c384520486de580178f73dfb120d HEAD -- .github/workflows/preview-atc-departure-observed.yml .github/workflows/preview-atc-traffic-final.yml .github/workflows/preview-atc-traffic-shared.yml src/cruise-traffic.js src/departure-observation.js src/fsltl.js src/ground-motion.js src/ground-traffic.js src/history-traffic.js src/live-runway-source.js src/terminal-traffic.js test/cruise-traffic.js test/departure-observation.test.js test/ground-motion.js test/ground-traffic.js test/history-native.js test/independent-traffic.js test/live-runway-source.test.js test/observed-traffic.js test/shared-traffic-ui.cjs test/terminal-traffic.js test/trafic.js
+          git diff --exit-code fae40cfa23f511be4da94c6bb55fbd889c9707ad HEAD -- src/sim.js src/history-ifr.js src/history-native.js src/history-motion.js src/observed-traffic.js src/flyitaly-source.js src/runways.js src/traffic-radio.js src/plan.js renderer/lat-centre.css renderer/unified-layout.css renderer/nd.js renderer/volume.js
+          test "$(node -p "require('./package.json').version")" = '0.1.0-test.100'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Vérifier Radio et Radar dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Ranger les captures du centre de contrôle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Test100-Visuels
+          path: dist/preview-radio/*.png
+          retention-days: 30
+      - name: Vérifier l’audio dans Electron
+        timeout-minutes: 2
+        run: npx --no-install electron test/volume.cjs
+      - name: Vérifier PTT réel dans Electron (micro et Azure simulés)
+        timeout-minutes: 3
+        run: npx --no-install electron test/ptt-ui.cjs
+      - name: Captures réelles du diagnostic PTT
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Test100-PTT
+          path: dist/preview-ptt/*.png
+          if-no-files-found: error
+          retention-days: 30
+      - name: Vérifier mini-carte interactive dans Electron
+        timeout-minutes: 3
+        run: npx --no-install electron test/mini-map-ui.cjs
+      - name: Captures réelles de la mini-carte
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Test100-Mini-Carte
+          path: dist/preview-mini-map/*.png
+          if-no-files-found: error
+          retention-days: 30
+      - name: Diagnostic trafic réel dans Electron (fixture sans réseau)
+        timeout-minutes: 3
+        run: npx --no-install electron test/shared-traffic-ui.cjs
+      - name: Captures réelles du trafic
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Test100-Trafic
+          path: dist/preview-traffic-shared/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Fabriquer l'installateur
+        run: npm run dist
+      - name: Récupérer l’installateur Test.98 exact
+        uses: actions/download-artifact@v4
+        with:
+          name: ATC-Clairance-IA-0.1.0-test.98
+          path: old-test98
+          run-id: 51792062185
+          github-token: ${{ github.token }}
+      - name: Vérifier mise à niveau Windows Test.98 vers Test.100
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $old = Get-Item 'old-test98/ATC-Setup-0.1.0-test.98.exe'
+          if ($old.Length -ne 103986951 -or (Get-FileHash $old -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'cd1df17e1fbb20781b6de836ebc5b8108e1379bef23aef78609f0953b17345b6') { throw 'Installateur Test.98 différent du candidat validé' }
+          $location = Join-Path $env:RUNNER_TEMP 'atc-upgrade-test98-test100'
+          $env:LAT_INSTALL_ASAR = Join-Path $location 'resources/app.asar'
+          $env:LAT_EXPECT_VERSION = '0.1.0-test.98'
+          $proc = Start-Process -FilePath $old.FullName -ArgumentList @('/S', "/D=$location") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installation Test.98 : $($proc.ExitCode)" }
+          node -e "const a=require('@electron/asar'),p=JSON.parse(a.extractFile(process.env.LAT_INSTALL_ASAR,'package.json'));if(p.version!==process.env.LAT_EXPECT_VERSION)throw Error('version '+p.version);console.log('Version installée',p.version)"
+          if ($LASTEXITCODE -ne 0) { throw 'Version Test.98 installée incorrecte' }
+          node -e "require('fs').writeFileSync('dist/Fond-Radio.jpg',Buffer.from(require('./test/fond-radio-fixture.cjs'),'base64'))"
+          $new = Get-Item 'dist/ATC-Setup-0.1.0-test.100.exe'
+          $env:LAT_EXPECT_VERSION = '0.1.0-test.100'
+          $proc = Start-Process -FilePath $new.FullName -ArgumentList @('/S', "/D=$location") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Mise à niveau Test.100 : $($proc.ExitCode)" }
+          node -e "const a=require('@electron/asar'),p=JSON.parse(a.extractFile(process.env.LAT_INSTALL_ASAR,'package.json'));if(p.version!==process.env.LAT_EXPECT_VERSION)throw Error('version '+p.version);console.log('Version installée',p.version);for(const n of ['renderer/microphone.js','renderer/map.js','src/departure-observation.js'])if(!a.extractFile(process.env.LAT_INSTALL_ASAR,n).length)throw Error(n)"
+          if ($LASTEXITCODE -ne 0) { throw 'Version Test.100 installée incorrecte' }
+          $installedPhoto = Join-Path $location 'resources/Fond-Radio.jpg'
+          if (!(Test-Path -LiteralPath $installedPhoto)) { throw 'Fond de radio non installé' }
+          if ((Get-FileHash $installedPhoto).Hash -ne (Get-FileHash 'dist/Fond-Radio.jpg').Hash) { throw 'Fond de radio différent de la source' }
+          Remove-Item -LiteralPath 'dist/Fond-Radio.jpg'
+      - name: Vérifier manifeste et blockmap du canal Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f dist/test.yml ] || cp dist/latest.yml dist/test.yml
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+          const file='ATC-Setup-'+require('./package.json').version+'.exe';
+          const exe=fs.readFileSync('dist/'+file);
+          assert.equal(exe.subarray(0,2).toString(),'MZ');
+          const manifest=require('js-yaml').load(fs.readFileSync('dist/test.yml','utf8'));
+          assert.equal(manifest.version,require('./package.json').version);assert.equal(manifest.path,file);
+          const hash=crypto.createHash('sha512').update(exe).digest('base64');
+          assert.equal(manifest.sha512,hash);
+          assert(manifest.files.some(f=>f.url===file&&f.size===exe.length&&f.sha512===hash));
+          const map=JSON.parse(require('node:zlib').gunzipSync(fs.readFileSync('dist/'+file+'.blockmap')));
+          assert.equal(map.version,'2');assert.equal(map.files[0].sizes.reduce((sum,n)=>sum+n,0),exe.length);
+          for(const name of [file,file+'.blockmap','test.yml']){const bytes=fs.readFileSync('dist/'+name);console.log(name,bytes.length,crypto.createHash('sha256').update(bytes).digest('hex'));}
+          NODE
+      - name: Ranger l'installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Complet-0.1.0-test.100
+          path: |
+            dist/ATC-Setup-*.exe
+            dist/ATC-Setup-*.exe.blockmap
+            dist/test.yml
+          if-no-files-found: error
+          retention-days: 30

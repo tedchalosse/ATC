@@ -20,6 +20,7 @@ assert.deepEqual(observedTraffic(false,contacts),[]);
 const root = path.join(__dirname,'..');
 const main = fs.readFileSync(path.join(root,'src/main.js'),'utf8');
 assert.doesNotMatch(main,/require\('\.\/(?:engine|airport-traffic|company)'\)|engine\.tick|setFlights\(/);
+assert.match(main,/sourceSnapshot:liveRunwaySource\.diagnostics\(visible\)/,'diagnostic partagé diffusé par le véritable état du renderer');
 const loop = main.slice(main.indexOf('async function trafficLoop()'),main.indexOf('async function refreshLiveRunways()'));
 const settings = {traffic:true, airportTraffic:true, others:true, liveCruiseTraffic:true, liveTerminalTraffic:true, liveTerminalNative:true, density:100, radiusNm:100, maxAi:20};
 const seen = {};
@@ -29,6 +30,7 @@ const airport = fixture('LFPG');
 const end = RW.ends(airport.runways).find(e=>e.name==='27R');
 const ctx = {
   ticking:false, quitting:false, settings, sim:{user:{onGround:false},connected:true}, ctl:{plan:flight,arr:airport,arrRwy:end},
+  liveRunwaySource:{setSharedAirport(icao){seen.shared=icao;}},
   airports:{LFPG:airport}, geo:{nm:()=>3}, initialSchedules:[contacts[1]], importedSchedules:[contacts[2]],
   RW, playerAdmission:require("../src/history-native").playerAdmission, mergeFlights:(a,b)=>a.concat(b), observedTraffic, supportsTerminalTraffic, supportsGroundAirport:a=>!!a?.icao, canUseCruiseRadio:()=>false,
   cruise:{async tick(x){seen.cruise=x;},count:()=>0,claimed:()=>new Set(),aircraft:()=>contacts},
@@ -39,7 +41,7 @@ const ctx = {
 };
 async function run(){
   await vm.runInNewContext(loop+'; trafficLoop()',ctx);
-  assert.equal(seen.cruise.enabled,true);
+  assert.equal(seen.cruise.enabled,true);assert.equal(seen.shared,null);
   assert.equal(seen.terminal.enabled,true);
   assert.equal(seen.cruise.scheduled,0);
   assert.equal(seen.terminal.scheduled,0);
@@ -61,15 +63,15 @@ async function run(){
   ctx.ground.count=()=>3; ctx.ground.claimed=()=>new Set(['AFR777']);
   ctx.ground.aircraft=()=>[contacts.at(-1)];
   await vm.runInNewContext(loop+'; trafficLoop()',ctx);
-  assert.equal(seen.ground.enabled,true); assert.equal(seen.ground.airport.icao,'LFPG');
+  assert.equal(seen.ground.enabled,true); assert.equal(seen.ground.airport.icao,'LFPG');assert.equal(seen.shared,'LFPG');
   ctx.ctl.arr={icao:'LFBD'};
   await vm.runInNewContext(loop+'; trafficLoop()',ctx);
-  assert.equal(seen.ground.airport.icao,'LFBD'); assert.equal(seen.terminal.airport,null);
+  assert.equal(seen.ground.airport.icao,'LFBD'); assert.equal(seen.terminal.airport,null);assert.equal(seen.shared,null);
   assert.equal(seen.cruise.scheduled,3); assert.ok(seen.terminal.blocked.has('AFR777'));
   settings.traffic=false;
   ctx.ctl.arr=airport;
   await vm.runInNewContext(loop+'; trafficLoop()',ctx);
-  assert.equal(seen.cruise.enabled,false);
+  assert.equal(seen.cruise.enabled,false);assert.equal(seen.shared,null);
   assert.equal(seen.terminal.enabled,false);
   assert.equal(seen.terminal.contacts.length,0);
   console.log('Trafic ADS-B uniquement : circuit principal sans injection fictive, même avec anciens réglages.');

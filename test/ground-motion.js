@@ -16,6 +16,15 @@ assert.equal(observedMove(a,{...b,seenAt:base+500},geometry,apt),null);
 assert.equal(observedMove(a,{...b,gs:0},geometry,apt),null);
 assert.equal(observedMove(a,{...b,...geo.dest(origin,90,5/1852)},geometry,apt),null);
 assert.equal(observedMove(a,b,{paths:[{a:origin,b:geo.along(origin,target,0.4)},{a:geo.along(origin,target,0.4),b:target}]},apt),null,'no unverified chord');
+const join=geo.dest(origin,90,40/1852);
+const split={paths:[{a:origin,b:join,name:'D',type:1,parking:false},{a:join,b:geo.dest(origin,90,150/1852),name:'D',type:1,parking:false}],stands:[]};
+assert.equal(observedMove(a,b,split,apt).kind,'taxi','exact named typed straight connected split supported');
+assert.equal(observedMove(a,b,{...split,paths:[split.paths[0],{...split.paths[1],name:'E'}]},apt),null);
+assert.equal(observedMove(a,b,{...split,paths:[split.paths[0],{...split.paths[1],a:geo.dest(join,90,2/1852)}]},apt),null,'gap rejected');
+assert.equal(observedMove(a,b,{...split,paths:[...split.paths,{a:join,b:geo.dest(join,0,.03),name:'E',type:1,parking:false}]},apt),null,'ambiguous junction rejected');
+const bend=geo.dest(join,15,50/1852),bent={...b,...bend,track:15};
+assert.equal(observedMove(a,bent,{paths:[split.paths[0],{...split.paths[1],b:bend}]},apt),null,'turn not reconstructed');
+assert.equal(observedMove(a,b,split,{...apt,runways:[{...apt.runways[0],lat:origin.lat,lon:origin.lon,hdg:90}]}),null);
 assert.equal(observedMove(a,b,{paths:[]},apt),null);
 assert.equal(observedMove(a,b,geometry,{...apt,runways:[{...apt.runways[0],lat:origin.lat,lon:origin.lon,hdg:90}]}),null);
 const pa={...a,track:270,trueHeading:270},pb={...b,...backTarget,track:270,trueHeading:270,gs:3};
@@ -23,9 +32,9 @@ const parking={paths:[{...geometry.paths[0],parking:true}],stands:[{...origin,ra
 assert.equal(observedMove(pa,pb,parking,apt).kind,'pushback');
 assert.equal(observedMove({...pa,trueHeading:null},{...pb,trueHeading:null},parking,apt),null);
 assert.equal(observedMove(pa,pb,geometry,apt),null);
-async function simulate(reverse){
+async function simulate(reverse,sceneOverride){
  let now=base;
- const from=reverse?pa:a,to=reverse?pb:b,g=reverse?parking:geometry;
+ const from=reverse?pa:a,to=reverse?pb:b,g=sceneOverride||(reverse?parking:geometry);
  const raw=c=>({...c,flight:c.callsign,t:c.type,alt_baro:'ground',true_heading:c.trueHeading,seen_pos:0,rc:186});
  let rows=[raw(from)],created=0;const moves=[],removed=[],objects=new Map();
  const sim={objects:()=>objects,createGroundObserved:async()=>++created,
@@ -44,7 +53,7 @@ async function simulate(reverse){
  assert.deepEqual(removed,[1]);assert.equal(e.aircraft().length,0);
 }
 (async()=>{
- await simulate(false);await simulate(true);
+ await simulate(false);await simulate(true);await simulate(false,split);
  const {Sim}=require('../src/sim');const {SimConnectConstants:flags}=require('node-simconnect');
  const sim=new Sim(),sent=[];sim.handle={addToDataDefinition(){},setDataOnSimObject(def,id,items){sent.push({id,items});return 1;}};
  sim.wait=()=>Promise.resolve(true);sim.groundObservedIds.add(42);sim.objReq.set(42,1);

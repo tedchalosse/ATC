@@ -91,7 +91,8 @@ function fixture(events){
  own.at=now;own.simTime=now;await hist.tick({enabled:true,airport,user:own,geometry:()=>({stands:[stand],paths:[]}),maxAi:4,mode:'real',nativeEnabled:true,airportDb:airports,nativeEnds:ends,now});
  assert.equal(hist.count(),1);assert.equal(staticCreations,0);assert(hist.claimed().has(dep.callsign));assert(!hist.reservation());
  await hist.clear();assert.equal(hist.count(),0);
- const futureRow={...histRow,from:{...histRow.from,time:future.eventAt/1000}};
+ // The future record must retain a real ordered endpoint pair; move both observed timestamps together.
+ const futureRow={...histRow,from:{...histRow.from,time:future.eventAt/1000},to:{...histRow.to,time:(future.eventAt+45*60000)/1000}};
  const early=new HistoryTraffic({sim,source:{history:async()=>({status:'ok',flights:[futureRow]}),arrivals:async()=>({status:'ok',flights:[]})},model:f=>({title:'AFR',type:f.type,livery:true}),nativePlan:(f,c)=>writeHistoryNative(temp,f,c),clock:()=>now});
  await early.tick({enabled:true,airport,user:own,geometry:()=>({stands:[stand],paths:[]}),maxAi:4,mode:'real',nativeEnabled:true,airportDb:airports,nativeEnds:ends,now});
  assert.equal(early.count(),0);assert.equal(staticCreations,0,'future native candidate must not become static');

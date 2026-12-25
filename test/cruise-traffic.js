@@ -21,7 +21,7 @@ const {Engine}=require('../src/engine');
   assert(admitted(low,t,climb,t,60),'contact haut compatible pendant la montée');
   for (const bad of [sample('AFR92A',4),sample('N123AB'),{...valid,seen_pos:15},{...valid,baro_rate:901},
     {...valid,alt_baro:'ground'},{...valid,gs:999}]) assert(!admitted(bad,t,user(),t,60));
-  assert(!admitted(valid,t-29000,user(),t,60));
+  let rejectedReason;assert(!admitted(valid,t-29000,user(),t,60,why=>rejectedReason=why));assert.equal(rejectedReason,'ancien');
 
   const trackStart=t;
   let moment=trackStart, available=true, spawn=0, drop=0;

@@ -1,0 +1,45 @@
+name: Vérifier ATC observations partagées et départs ADS-B suivis
+on:
+  push:
+    branches: ['preview-atc-departure-observed']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-atc-departure-observed'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - name: Vérifier base et invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = 'ab3ffcabc88de6a3c5cf6b456e4154f91d526aee'
+          test "$(git rev-parse HEAD~2)" = 'fae40cfa23f511be4da94c6bb55fbd889c9707ad'
+          git diff --exit-code HEAD~2 HEAD -- src/controller.js src/sim.js src/history-traffic.js src/history-native.js src/history-motion.js src/cruise-traffic.js src/ground-motion.js src/observed-traffic.js src/flyitaly-source.js renderer/index.html renderer/map.js package.json package-lock.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Suite complète des régressions
+        run: npm test
+      - name: Suivi au départ observé sans injection
+        run: node --test test/departure-observation.test.js
+      - name: Diagnostic réel Electron (fixture sans réseau)
+        timeout-minutes: 2
+        run: npx --no-install electron test/shared-traffic-ui.cjs
+      - name: Contrôler Radio et Radar
+        timeout-minutes: 3
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Ranger les captures
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Trafic-Observations-Depart
+          path: |
+            dist/preview-traffic-shared/*.png
+            dist/preview-radio/*.png
+          retention-days: 30

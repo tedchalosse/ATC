@@ -1,0 +1,46 @@
+name: Vérifier rappel altitude ATC — montée
+on:
+  push:
+    branches: ['preview-atc-climb-recovery-fix']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-atc-climb-recovery-fix'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Base exacte et surface limitée
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=fae40cfa23f511be4da94c6bb55fbd889c9707ad
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          git diff --exit-code "$BASE" HEAD -- . ':!src/controller.js' ':!test/descent-recovery.js' ':!.github/workflows/preview-atc-climb-recovery.yml'
+      - run: npm ci
+      - name: Reproduire sur la base Test98 sans modifier le dépôt
+        shell: bash
+        run: |
+          set -euo pipefail
+          git cat-file blob HEAD^1:src/controller.js > src/controller.js
+          if node test/descent-recovery.js > repro.log 2>&1; then
+            cat repro.log
+            echo "La régression attendue n'a pas été reproduite" >&2
+            exit 1
+          fi
+          cat repro.log
+          grep -F 'accelerating in a valid ongoing climb must not yield an altitude reminder' repro.log
+          git cat-file blob HEAD:src/controller.js > src/controller.js
+      - name: Vérifier la régression corrigée et la récupération normale
+        run: node test/descent-recovery.js
+      - name: Toute la suite ATC
+        run: npm test
+      - name: Interface Radio et Radar existante
+        timeout-minutes: 2
+        run: npx --no-install electron test/nd-ui.cjs

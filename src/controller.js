@@ -1265,12 +1265,13 @@ class Controller extends EventEmitter {
     if (this.phaseIs('departure')) {
       const fl = Math.min(this.plan.initialFl || 150, 150);
       this.phase = 'climb'; this.clearedLevel = fl; this.clearedFt = fl * 100;
+      this.beginClimbClearance(this.clearedFt, u);
       return this.say('departure', 'dep', [fr ? 'identifié, montez' : 'radar contact, climb', P.level(fl, lang)], [String(fl)]);
     }
     if (this.phaseIs('climb', 'cruise') && this.station === 'center') {
       this.phase = 'cruise';
       const fl = this.plan.initialFl;
-      if (u.ialt != null && u.ialt < fl * 100 - 300 && this.clearedLevel !== fl) { this.clearedLevel = fl; this.clearedFt = fl * 100; return this.say('center', null, [fr ? 'identifié, montez' : 'radar contact, climb', P.level(fl, lang)], [String(fl)]); }
+      if (u.ialt != null && u.ialt < fl * 100 - 300 && this.clearedLevel !== fl) { this.clearedLevel = fl; this.clearedFt = fl * 100; this.beginClimbClearance(this.clearedFt,u); return this.say('center', null, [fr ? 'identifié, montez' : 'radar contact, climb', P.level(fl, lang)], [String(fl)]); }
       return this.say('center', null, [fr ? 'identifié' : 'radar contact']);
     }
     if (this.phaseIs('descent') && this.station === 'center') return this.say('center', null, [fr ? 'identifié' : 'radar contact']);
@@ -1351,6 +1352,8 @@ class Controller extends EventEmitter {
       return this.say(role, role === 'center' ? null : 'dep', [fr ? `maintenez, trafic ${P.callsign(conflict.callsign, lang).text}, rappel dans quelques minutes` : `maintain present level, traffic ${P.callsign(conflict.callsign, lang).text}, expect higher shortly`]);
     }
     this.flags.levelWanted = null; this.clearedLevel = fl; this.clearedFt = fl * 100;
+    if(this.clearedFt>(u.ialt||0))this.beginClimbClearance(this.clearedFt,u);
+    else delete this.flags.climbAssignment;
     const s = this.plan.steps[this.stepIdx];
     if (s && fl >= s.fl) this.stepIdx++;
     return this.say(role, role === 'center' ? null : 'dep', [fl * 100 > (u.ialt || 0) ? (fr ? 'montez' : 'climb') : (fr ? 'descendez' : 'descend'), P.level(fl, lang)], [String(fl)]);
@@ -1518,6 +1521,7 @@ class Controller extends EventEmitter {
     const asAltitude = target.unit === 'alt' || /^K/.test(this.plan.dest.icao) && ft < 18000;
     this.clearedLevel = asAltitude ? null : target.fl;
     this.clearedFt = ft;
+    delete this.flags.climbAssignment;
     if(target.cdgBridge&&ft===4000)this.cdgFinalClearance=cdgInitial.routeKey(this.plan,this.arrRwy);
     this.flags.descentAt = this.now();
     if (target.fallback) this.flags.estimatedDescent = true;
@@ -1589,6 +1593,41 @@ class Controller extends EventEmitter {
     return true;
   }
 
+  // A center check-in changes the radio phase to 'cruise' even while
+  // the aircraft is still climbing. Remember an ACTUAL climb instruction
+  // separately from the last cleared level, which may instead be a hold
+  // or descent clearance. Use only fresh pressure-altitude observations.
+  beginClimbClearance(ft, user) {
+    this.flags.climbAssignment={ft,reached:false,peakFt:null,progressFt:null,progressAt:null,sampleAt:null};
+    this.observeClimbClearance(user);
+  }
+
+  observeClimbClearance(user) {
+    const a=this.flags.climbAssignment, now=this.now();
+    if(!a||a.ft!==this.clearedFt||a.reached||user?.onGround!==false||
+       !Number.isInteger(this.clearedLevel)||!Number.isFinite(user.pressureAlt)||
+       !Number.isFinite(user.at)||user.at>now+1000||now-user.at>6000||
+       (a.sampleAt!==null&&user.at<=a.sampleAt))return;
+    const ft=user.pressureAlt;
+    a.sampleAt=user.at;
+    // Once the assigned level has actually been acquired (including an
+    // overshoot), no subsequent climb grace may protect an excursion.
+    if(ft>=a.ft-600){a.reached=true;return;}
+    a.peakFt=a.peakFt===null?ft:Math.max(a.peakFt,ft);
+    // Cumulative real gain, not the instantaneous VS: accelerating the
+    // aircraft can briefly reduce the climb rate, or even level it off.
+    if(a.progressFt===null||ft>=a.progressFt+75){a.progressFt=ft;a.progressAt=user.at;}
+  }
+
+  activeClimbProgress(user, altitude) {
+    const a=this.flags.climbAssignment;
+    if(!this.phaseIs('cruise')||a?.ft!==this.clearedFt||a.reached||
+       a.sampleAt!==user.at||a.progressAt===null)return null;
+    // A material reversal or sixty seconds without sustained gain ends
+    // the grace; two distinct fresh deviations still need confirmation.
+    return a.peakFt-altitude<=250 && user.at-a.progressAt<60000;
+  }
+
   // Keep the last assigned level across Fenix altitude excursions/recovery.
   // Never infer a new clearance from an altitude sample or assume an actual
   // descent is completed. Two distinct fresh simulator measurements are
@@ -1603,6 +1642,14 @@ class Controller extends EventEmitter {
     if (!Number.isFinite(altitude)) return false;
     const diff=altitude-this.clearedFt;
     const earlyLow=diff< -900;
+    this.observeClimbClearance(user);
+    const climbProgress=earlyLow?this.activeClimbProgress(user,altitude):null;
+    if(earlyLow&&climbProgress===true&&!asked){
+      // Do not turn samples of lawful progress into evidence of a deviation.
+      if(this.flags.descentRecovery?.ft===this.clearedFt)
+        delete this.flags.descentRecovery;
+      return true;
+    }
     if(earlyLow&&this.phase==='approach'&&this.station==='approach'&&this.arrRwy&&this.matchesArrivalProcedure()){
       const profile=approach.ilsProfile(this.plan.dest.icao,this.arrRwy.name,this.arr,this.plan.dest.approach);
       const starFloor=this.descentProfile?descent.minimumAhead(this.descentProfile,user):null;
@@ -1635,7 +1682,7 @@ class Controller extends EventEmitter {
     } else if(user.at>r.at) {r.at=user.at;r.count++;}
     if(r.count<2)return true; // do not send new descent based on an anomalous altitude
     // Pilot already climbing back towards the assigned level: no unsolicited repeat.
-    if(direction==='low'&&user.vs>=300&&!asked)return true;
+    if(direction==='low'&&user.vs>=300&&!asked&&climbProgress!==false)return true;
     const notice=this.flags.descentRecoveryNotice;
     // The automatic collationnement may take more than eight seconds;
     // reset evidence on a long gap, but NEVER reset the radio cooldown.
@@ -2033,6 +2080,7 @@ class Controller extends EventEmitter {
   tick(user, aircraft) {
     this.lastUser = user; this.aircraft = aircraft || [];
     if (!this.plan || !user) { this.cdgArrival=null; return; }
+    this.observeClimbClearance(user);
     const fr = this.lang() === 'fr';
     const busy = this.now() - this.lastUserTx < this.delay + 1500;
     // calage au démarrage : en vol ou loin de l'aéroport de départ

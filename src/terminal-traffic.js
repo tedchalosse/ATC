@@ -56,10 +56,10 @@ function aligned(end,a,offset=600,angle=21) {
   return Math.abs(RW.project(end,a).cross)<=offset&&finite(a.track??a.hdg,0,360)&&geo.angle(end.hdg,a.track??a.hdg)<=angle;
 }
 class TerminalTraffic {
-  constructor({sim,source,model,nativePlan=()=>null,log=()=>{},clock=Date.now}){Object.assign(this,{sim,source,model,nativePlan,log,clock});this.units=new Map();this.tried=new Map();this.epoch=0;this.next=0;this.key=null;this.status='off';this.observed=0;this.diagnosticLog=new Diagnostics();this.diagnosticDetected=[];}
+  constructor({sim,source,model,nativePlan=()=>null,log=()=>{},clock=Date.now}){Object.assign(this,{sim,source,model,nativePlan,log,clock});this.units=new Map();this.tried=new Map();this.epoch=0;this.next=0;this.key=null;this.status='off';this.observed=0;this.sampleStats=null;this.diagnosticLog=new Diagnostics();this.diagnosticDetected=[];}
   count(){return this.units.size;}
   claimed(){return new Set(this.units.keys());}
-  reset(){this.epoch++;this.units.clear();this.tried.clear();this.next=0;this.status='off';this.observed=0;this.diagnosticLog.clear();this.diagnosticDetected=[];}
+  reset(){this.epoch++;this.units.clear();this.tried.clear();this.next=0;this.status='off';this.observed=0;this.sampleStats=null;this.diagnosticLog.clear();this.diagnosticDetected=[];}
   diagnostics(user, now=this.clock()) {
     const current=this.diagnosticDetected.slice();
     const live=this.sim.objects?.()||new Map();
@@ -147,15 +147,16 @@ class TerminalTraffic {
       if(why&&u.native)this.log('Approche ATS '+u.c.to+' : '+u.c.callsign+' retiré ('+why+')');
     }catch(e){this.log('Approche ADS-B : retrait non confirmé ('+e.message+')');}
   }
-  async clear(){this.epoch++;this.status='off';this.observed=0;for(const u of this.units.values())await this.remove(u);this.diagnosticDetected=[];}
+  async clear(){this.epoch++;this.status='off';this.observed=0;this.sampleStats=null;for(const u of this.units.values())await this.remove(u);this.diagnosticDetected=[];}
   async tick({user,airport,end,ends,enabled,now,maxAi,scheduled=0,blocked=new Set(),contacts=[],density,radiusNm=25,nativeEnabled=false,scheduledFlights=[],airportDb={},nativeAllowed=()=>nativeEnabled,isCurrent=()=>true,currentUser=()=>user}) {
     const runwayEnds=(Array.isArray(ends)?ends:[end]).filter(validEnd);
     const ready=enabled&&supportsTerminalTraffic(airport)&&runwayEnds.length>0&&position(user)&&
       finite(user.at,now-9000,now+1000)&&finite(user.simTime,now-900000,now+900000)&&geo.nm(user,airport)<=32&&
       (user.onGround||finite(user.alt,Math.max(-1000,airport.alt-1000),airport.alt+12000));
     const key=ready?airport.icao+'/'+runwayEnds.map(e=>e.name).sort().join(','):null;
-    if(this.key!==key){this.key=key;this.observed=0;this.next=0;this.diagnosticDetected=[];}
+    if(this.key!==key){this.key=key;this.observed=0;this.next=0;this.diagnosticDetected=[];this.sampleStats=null;}
     const cap=Math.max(0,Math.min(CAP,Math.ceil(CAP*density/100),maxAi-scheduled));
+    if(this.sampleStats)this.sampleStats.capacity=cap;
     for(const u of this.units.values()){
       const a=this.check(u,now);
       const timeLimit=u.native?600000:260000;
@@ -176,25 +177,42 @@ class TerminalTraffic {
     const epoch=this.epoch, sample=await this.source.sampleTerminal(airport);
     if(epoch!==this.epoch||!isCurrent())return;
     this.status=sample.status;
-    if(sample.status!=='ok'){this.observed=0;this.diagnosticDetected=[];if(sample.status==='cooldown')this.next=now+15000;return;}
+    if(sample.status!=='ok'){
+      if(sample.status==='cooldown'){
+        this.diagnosticDetected=this.diagnosticDetected.filter(c=>now-c.at>=-1000&&now-c.at<=105000);
+        this.observed=new Set(this.diagnosticDetected.map(c=>c.hex)).size;
+      }else{this.observed=0;this.diagnosticDetected=[];this.sampleStats=null;}
+      if(sample.status==='cooldown'||sample.status==='unavailable'&&sample.shared)this.next=now+15000;return;
+    }
     const t=this.clock(), own=currentUser();
     if(!position(own)||!finite(own.at,t-9000,t+1000))return;
+    const rejected={incompatible:0,ambiguous:0};
     const inbound=sample.aircraft.flatMap(a=>{
       const matches=runwayEnds.map(r=>({c:candidate(a,sample.observedAt,t,airport,r),runway:r})).filter(x=>x.c);
-      return matches.length===1 ? matches : []; // ne pas deviner une piste en cas d’ambiguïté
+      if(matches.length!==1){rejected[matches.length?'ambiguous':'incompatible']++;return [];}
+      return matches;
     });
     this.observed=new Set(inbound.map(x=>x.c.hex)).size;
     this.diagnosticDetected=inbound.slice(0,40).map(({c})=>({...c,id:c.callsign,source:'adsb-terminal',
       status:'detected',reason:'Écho ADS-B, sans position confirmée dans MSFS',at:sample.observedAt}));
     for(const [hex,until] of this.tried)if(t>=until)this.tried.delete(hex);
-    for(const {c,runway:end} of inbound.sort((a,b)=>a.c.n-b.c.n)){
-      if(!isCurrent()||this.units.size>=cap)break;
-      if(blocked.has(c.callsign)||this.units.has(c.callsign)||this.tried.has(c.hex)||near(own,c)||geo.nm(own,c)>radiusNm||
-        contacts.some(a=>position(a)&&!a.onGround&&Math.abs(a.alt-c.alt)<1400&&geo.nm(a,c)<4)||
-        this.aircraft(t).some(a=>geo.nm(a,c)<6))continue;
+    const funnel={existing:0,cap:0,perPass:0,context:0,identity:0,cooldown:0,player:0,radius:0,traffic:0,model:0,created:0,refused:0};
+    this.sampleStats={airport:airport.icao,received:sample.aircraft.length,eligible:this.observed,capacity:cap,
+      rejected,admission:funnel,observedAt:sample.observedAt,shared:sample.shared===true,reused:sample.reused===true};
+    const queue=inbound.sort((a,b)=>a.c.n-b.c.n);
+    for(const [index,{c,runway:end}] of queue.entries()){
+      if(!isCurrent()){funnel.context=queue.length-index;break;}
+      if(this.units.size>=cap){funnel.cap=queue.length-index;break;}
+      if(blocked.has(c.callsign)){funnel.identity++;continue;}
+      if(this.units.has(c.callsign)){funnel.existing++;continue;}
+      if(this.tried.has(c.hex)){funnel.cooldown++;continue;}
+      if(near(own,c)){funnel.player++;continue;}
+      if(geo.nm(own,c)>radiusNm){funnel.radius++;continue;}
+      if(contacts.some(a=>position(a)&&!a.onGround&&Math.abs(a.alt-c.alt)<1400&&geo.nm(a,c)<4)||
+        this.aircraft(t).some(a=>geo.nm(a,c)<6)){funnel.traffic++;continue;}
       this.tried.set(c.hex,t+8*60000);
       const model=this.model(c);
-      if(!model){this.diagnose(c,'missing_model','Aucun modèle compatible',t);this.log('Approche ADS-B : '+c.callsign+' sans modèle disponible');continue;}
+      if(!model){funnel.model++;this.diagnose(c,'missing_model','Aucun modèle compatible',t);this.log('Approche ADS-B : '+c.callsign+' sans modèle disponible');continue;}
       let id;
       try{
         const origin=nativeEnabled&&![...this.units.values()].some(u=>u.native)?
@@ -210,12 +228,13 @@ class TerminalTraffic {
         if(epoch!==this.epoch||!isCurrent()||(native&&!nativeAllowed())){unit.bad='option arrêtée';await this.remove(unit,unit.bad);return;}
         if(!native)await this.sim.setTerminalWaypoints(id,route(c,airport,end));
         if(epoch!==this.epoch||!isCurrent()||(native&&!nativeAllowed())){await this.remove(unit);return;}
-        unit.ready=true;
+        unit.ready=true;funnel.created++;
         this.diagnosticLog.forget(c.callsign);
         this.log((native?'Approche ATS '+airport.icao+' : ':'Approche ADS-B : ')+c.callsign+' créé, télémétrie en attente');
+        funnel.perPass=queue.length-index-1;
         break; // une seule introduction par lecture pour conserver une marge
       }catch(e){
-        const u=this.units.get(c.callsign);
+        funnel.refused++;const u=this.units.get(c.callsign);
         if(u){u.bad='initialisation refusée';await this.remove(u,u.bad,t,false);}
         this.diagnose(c,/pas de réponse|timeout/i.test(e.message)?'no_telemetry':'refused',e.message,t);
         this.log('Approche ADS-B : '+c.callsign+' non injecté ('+e.message+')');

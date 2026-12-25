@@ -1,0 +1,45 @@
+name: Vérifier ATC trafic aéroport, réservations et diagnostics
+on:
+  push:
+    branches: ['preview-atc-traffic-final']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'tedchalosse/ATC' && github.ref == 'refs/heads/preview-atc-traffic-final'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - name: Vérifier base et invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = 'd1535cfbf261143f3f084b30f7ccaced1aa901d7'
+          test "$(git rev-parse HEAD~4)" = 'fae40cfa23f511be4da94c6bb55fbd889c9707ad'
+          git diff --exit-code HEAD~4 HEAD -- src/controller.js src/sim.js src/history-native.js src/history-motion.js src/observed-traffic.js src/flyitaly-source.js src/traffic-radio.js src/runways.js renderer/index.html renderer/map.js package.json package-lock.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Suite complète des régressions
+        run: npm test
+      - name: Suivi au départ observé sans injection
+        run: node --test test/departure-observation.test.js
+      - name: Diagnostic réel Electron (fixture sans réseau)
+        timeout-minutes: 2
+        run: npx --no-install electron test/shared-traffic-ui.cjs
+      - name: Contrôler Radio et Radar
+        timeout-minutes: 3
+        run: npx --no-install electron test/nd-ui.cjs
+      - name: Ranger les captures
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Trafic-Aeroport-Final
+          path: |
+            dist/preview-traffic-shared/*.png
+            dist/preview-radio/*.png
+          retention-days: 30

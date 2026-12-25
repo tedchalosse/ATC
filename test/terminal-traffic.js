@@ -48,7 +48,7 @@ assert(!candidate({...contact,geom_rate:300},now,now,airport,end));
   const input=(extra={})=>({user:{...airport,at:now,simTime:now,onGround:true,gs:0},airport,end,enabled:true,
     now,maxAi:20,density:100,contacts:[],...extra});
   await terminal.tick(input({enabled:false}));assert.equal(sampleCount,0);
-  await terminal.tick(input({blocked:new Set([contact.flight])}));assert.equal(spawnCount,0);
+  await terminal.tick(input({blocked:new Set([contact.flight])}));assert.equal(spawnCount,0);assert.equal(terminal.sampleStats.received,1);assert.equal(terminal.sampleStats.eligible,1);assert.equal(terminal.sampleStats.admission.identity,1);assert.equal(terminal.sampleStats.capacity,2);
   now+=90001;
   await terminal.tick(input({scheduled:20}));assert.equal(spawnCount,0);
   await terminal.tick(input());assert.deepEqual(events,['create','route']);
