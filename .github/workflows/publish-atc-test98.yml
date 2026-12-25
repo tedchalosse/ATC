@@ -73,11 +73,21 @@ jobs:
           - Publication exclusivement sur le canal Test, aucune autre version modifiée.
           NOTES
           MAIN_BEFORE=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
-          LATEST_BEFORE=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          latest_checked() {
+            local result
+            if result=$(gh api "repos/$REPO/releases/latest" 2>latest-error.txt); then
+              jq -er .tag_name <<< "$result"
+            else
+              if ! grep -Fq 'HTTP 404' latest-error.txt; then cat latest-error.txt >&2; return 1; fi
+              echo none
+            fi
+          }
+          LATEST_BEFORE=$(latest_checked)
           snapshot() {
             gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s --arg t "v$V" 'add | map(select(.tag_name!=$t) | {id,tag_name,target_commitish,name,body,draft,prerelease,created_at,published_at,assets:(.assets | map({id,name,size,digest}) | sort_by(.id))}) | sort_by(.id)'
           }
           snapshot > releases-before.json
+          printf 'Main avant : %s ; releases précédentes : %s ; latest : %s\n' "$MAIN_BEFORE" "$(jq length releases-before.json)" "$LATEST_BEFORE"
           test "$MAIN_BEFORE" = "a8b3607525e8bbe86fbd9adb25f9f1cdffcfffc9"
           test "$(jq length releases-before.json)" -eq 79
           test "$LATEST_BEFORE" = none
@@ -105,7 +115,7 @@ jobs:
           gh api "repos/$REPO/git/ref/tags/v$V" | jq -e --arg sha "$TARGET" '.object.type=="commit" and .object.sha==$sha'
           gh api "repos/$REPO/releases/tags/v$V" | jq -e --arg sha "$TARGET" '.prerelease==true and .draft==false and .target_commitish==$sha and (.assets|length)==3 and (.assets|any(.name=="ATC-Setup-0.1.0-test.98.exe" and .size==103986951 and .digest=="sha256:cd1df17e1fbb20781b6de836ebc5b8108e1379bef23aef78609f0953b17345b6")) and (.assets|any(.name=="ATC-Setup-0.1.0-test.98.exe.blockmap" and .size==108250 and .digest=="sha256:d04e3382e6942d95f8446b04b8164b0b1e990f21b7c16e60cf8e016e71d6244b")) and (.assets|any(.name=="test.yml" and .size==359 and .digest=="sha256:8bfc427e3ab58e6365581d245791a9bda8592d87a701fb8cd3563b36711ecafd"))'
           test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$MAIN_BEFORE"
-          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)" = "$LATEST_BEFORE"
+          test "$(latest_checked)" = "$LATEST_BEFORE"
           snapshot > releases-after.json
           cmp releases-before.json releases-after.json
           gh api --paginate "repos/$REPO/tags?per_page=100" | jq -s --arg t "v$V" 'add|map(select(.name!=$t)|{name,sha:.commit.sha})|sort_by(.name)' > tags-after.json
@@ -120,5 +130,5 @@ jobs:
           gh api --paginate "repos/$REPO/tags?per_page=100" | jq -s --arg t "v$V" 'add|map(select(.name!=$t)|{name,sha:.commit.sha})|sort_by(.name)' > tags-final.json
           cmp tags-before.json tags-final.json
           test "$(gh api "repos/$REPO/branches/main" --jq .commit.sha)" = "$MAIN_BEFORE"
-          test "$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)" = "$LATEST_BEFORE"
+          test "$(latest_checked)" = "$LATEST_BEFORE"
           echo "Release Test publiée, fichiers téléversés et téléchargés identiques, tag et main vérifiés."
