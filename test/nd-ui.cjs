@@ -105,10 +105,14 @@ app.whenReady().then(async () => {
     document.getElementById('update').hidden = false;
     document.getElementById('copPill').hidden = false;
   })()`);
+  // Une fenêtre non visible peut suspendre les frames après capturePage sous Windows CI.
+  win.showInactive();
+  const bounded = (promise,label) => Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error(label+' : délai dépassé')),12000))]);
   for (const [width,height] of [[1920,1080],[1440,900],[1280,720],[920,590],[768,550]]) {
-    await viewport(width,height);
-    const layout = await win.webContents.executeJavaScript(`new Promise(resolve =>
-      requestAnimationFrame(() => requestAnimationFrame(() => {
+    console.log('Electron : validation '+width+'×'+height);
+    await bounded(viewport(width,height),'Dimensions CSS '+width);
+    await new Promise(resolve=>setTimeout(resolve,150));
+    const layout = await bounded(win.webContents.executeJavaScript(`(() => {
         const fullyVisible = id => {
           const box = document.getElementById(id).getBoundingClientRect();
           return box.height > 0 && box.top >= 0 && box.bottom <= innerHeight && box.right <= innerWidth;
@@ -133,34 +137,37 @@ app.whenReady().then(async () => {
         const main=document.querySelector('#radio .main').getBoundingClientRect();
         const centre=document.getElementById('latCentre').getBoundingClientRect();
         const side=document.querySelector('#radio .side').getBoundingClientRect();
-        resolve({
+        return {
           wideLayout:wide ? document.body.classList.contains('lat-wide') && radar.closest('#latRadarHome')!==null && centre.width>main.width && centre.x>=main.right && side.x>=centre.right && fullyVisible('latTrafficCards') : radar.closest('.side')!==null && document.getElementById('latCentre').hidden,
           fit:fit(), actual:[innerWidth,innerHeight], tools,
           visible:['fMhz','kLvl','ptt','ndMini','ndMiniStatus','openTaxiMap'].every(fullyVisible),
           radarHeight:document.getElementById('ndMini').getBoundingClientRect().height,
           chatScrolls:chat.scrollHeight > chat.clientHeight && chat.clientHeight > 30
-        });
-      })))`);
+        };
+      })()`),'Disposition '+width);
+    console.log('Disposition : '+JSON.stringify(layout));
     assert.deepEqual(layout.actual,[width,height]);
     assert.ok(layout.fit && layout.wideLayout && layout.visible && layout.radarHeight >= 95 && layout.chatScrolls &&
       layout.tools.every(Boolean), JSON.stringify(layout));
   }
-  await viewport(1440,900);
-  await win.webContents.executeJavaScript(`new Promise(resolve=>requestAnimationFrame(()=>{
+  console.log('Electron : aperçu centre de contrôle');
+  await bounded(viewport(1440,900),'Aperçu dimensions');
+  await win.webContents.executeJavaScript(`(()=>{
     document.getElementById('radioBackdrop').hidden=true;
     document.getElementById('update').hidden=true;
     document.getElementById('copPill').hidden=true;
     document.getElementById('chat').querySelectorAll('p.bub').forEach(e=>e.remove());
     window.api.testConnection(true);
     window.api.testPhase('taxi',12,true);
-    requestAnimationFrame(resolve);
-  }))`);
+  })()`);
+  await new Promise(resolve=>setTimeout(resolve,250));
   const wideTaxi=await win.webContents.executeJavaScript(`(()=>{
     const canvas=document.getElementById('groundMini');
     return !canvas.hidden && canvas.closest('#latRadarHome')!==null && canvas.getBoundingClientRect().height>250;
   })()`);
   assert.ok(wideTaxi,'Carte de roulage centrale réelle (fixture locale)');
-  const preview=await devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:1440,height:900,scale:1}});
+  console.log('Electron : carte de roulage centrale validée, capture en cours');
+  const preview=await bounded(devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,fromSurface:true,clip:{x:0,y:0,width:1440,height:900,scale:1}}),'Capture centre de contrôle');
   fs.writeFileSync('dist/preview-radio/centre-test96.png',Buffer.from(preview.data,'base64'));
   await win.webContents.executeJavaScript(`document.getElementById('radioBackdrop').hidden=false; window.api.testConnection(true)`);
   await viewport(768,550);
