@@ -19,6 +19,6 @@ body.lat-wide #radio .radio-compose .ptt-diagnostic{font-size:10px}
 #groundMini.dragging{cursor:grabbing}
 #latGroundControls button[aria-pressed="true"]{outline:2px solid #8ad4f7;outline-offset:-3px}
 body:not(.lat-wide) #radio .nd-card{position:relative}
-body:not(.lat-wide) #radio #latGroundControls:not([hidden]){display:flex;position:absolute;z-index:2;right:9px;top:44px;gap:3px;align-items:center}
+body:not(.lat-wide) #radio #latGroundControls:not([hidden]){display:flex;position:absolute;z-index:2;right:9px;bottom:26px;gap:3px;align-items:center}
 body:not(.lat-wide) #radio #latGroundControls .btn{font-size:10px;padding:3px 5px;min-height:23px;background:#102d48;border:1px solid #a4c7e5}
 body:not(.lat-wide) #radio #latGroundControls #latGroundFollow span{display:none}
