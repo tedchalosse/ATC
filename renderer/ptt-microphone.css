@@ -1,0 +1,11 @@
+/* Only the controls used for PTT diagnostics; preserve the radio layout. */
+.ptt-diagnostic{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-size:12px;line-height:1.35;padding:5px 0}
+.ptt-diagnostic .ptt-language{font-weight:650;min-width:0;overflow-wrap:anywhere}
+.ptt-diagnostic .ptt-meter{display:flex;align-items:center;gap:6px;white-space:nowrap;margin:0}
+.ptt-diagnostic meter{width:80px;height:12px;accent-color:#58d69c}
+.ptt-diagnostic meter::-webkit-meter-optimum-value{background:#56c78f}
+.ptt-diagnostic meter::-webkit-meter-bar{background:#3a5369;border:1px solid #6f8395;border-radius:4px}
+.ptt-diagnostic .ptt-stats{font-size:11px;opacity:.92}
+#pttHint,#radarPttHint{min-height:1.25em;overflow-wrap:anywhere;margin-top:3px}
+#sMicrophone{max-width:100%}
+#ptt[aria-busy="true"],#radarPtt[aria-busy="true"]{opacity:.85}

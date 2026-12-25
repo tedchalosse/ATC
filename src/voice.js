@@ -70,19 +70,37 @@ class Voice {
     } catch (e) { /* rien */ }
   }
 
-  // wav (Buffer PCM 16 bits, 16 kHz, mono) → texte
-  async listen(wav, lang) {
-    if (!this.key) throw new Error('Ajoutez votre clé Azure dans les Réglages pour parler au contrôle.');
-    const language = lang === 'fr' ? 'fr-FR' : 'en-US';
-    const r = await this.fetch(`https://${this.region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${language}&format=simple&profanity=raw`, {
-      method: 'POST',
-      headers: { 'Ocp-Apim-Subscription-Key': this.key, 'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000', Accept: 'application/json' },
-      body: wav
-    });
-    if (!r.ok) throw new Error(r.status === 401 ? 'Clé Azure refusée : vérifiez la clé et la région dans les Réglages.' : 'Reconnaissance vocale indisponible (' + r.status + ').');
-    const j = await r.json();
-    if (j.RecognitionStatus !== 'Success') return '';
-    return String(j.DisplayText || '').trim();
+  // WAV PCM 16 bits, mono, 16 kHz. No audio cache or other recipient.
+  async listenDetailed(wav, lang) {
+    const language=lang==='fr'?'fr-FR':'en-US';
+    if (!this.key) return {status:'key-missing',language};
+    let r;
+    try {
+      r=await this.fetch(`https://${this.region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${language}&format=simple&profanity=raw`,{
+        method:'POST',
+        headers:{'Ocp-Apim-Subscription-Key':this.key,'Content-Type':'audio/wav; codecs=audio/pcm; samplerate=16000',Accept:'application/json'},
+        body:wav,signal:AbortSignal.timeout(20000)
+      });
+    } catch {return {status:'network',language};}
+    if(!r.ok)return {status:r.status===401||r.status===403?'key-refused':r.status===429?'quota':'http-error',language,httpStatus:Number.isInteger(r.status)?r.status:null};
+    let j;try{j=await r.json();}catch{return {status:'invalid-response',language};}
+    const status=j?.RecognitionStatus;
+    if(status==='Success'){
+      const text=typeof j.DisplayText==='string'?j.DisplayText.trim():'';
+      return text?{status:'success',language,text}:{status:'no-match',language};
+    }
+    const known={NoMatch:'no-match',InitialSilenceTimeout:'initial-silence',BabbleTimeout:'noise',Error:'service-error',EndOfDictation:'no-match'};
+    return {status:Object.hasOwn(known,status)?known[status]:'invalid-response',language};
+  }
+
+  // Compatibility with callers that only need the recognized text.
+  async listen(wav,lang){
+    const r=await this.listenDetailed(wav,lang);
+    if(r.status==='success')return r.text;
+    if(r.status==='key-missing')throw Error('Ajoutez votre clé Azure dans les Réglages pour parler au contrôle.');
+    if(r.status==='key-refused')throw Error('Clé Azure refusée : vérifiez la clé et la région dans les Réglages.');
+    if(['quota','network','http-error','invalid-response','service-error'].includes(r.status))throw Error('Reconnaissance vocale indisponible.');
+    return '';
   }
 }
 

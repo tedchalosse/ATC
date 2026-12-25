@@ -110,35 +110,16 @@ window.Radio = (() => {
   }
 
   // ---------- micro ----------
-  let stream = null, recNode = null, recSrc = null, chunks = [], recRate = 48000;
-  async function startRec() {
-    const c = ac();
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
-    recSrc = c.createMediaStreamSource(stream);
-    recNode = c.createScriptProcessor(4096, 1, 1);
-    recRate = c.sampleRate; chunks = [];
-    recNode.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-    recSrc.connect(recNode); recNode.connect(c.destination);
-    click(c, c.currentTime, 0.15);
+  const capture=window.PttMicrophone.createCapture({
+    getContext:()=>ac(),getMedia:options=>navigator.mediaDevices.getUserMedia(options)
+  });
+  async function startRec(device,onLevel,onLimit){
+    const r=await capture.start(device,onLevel,onLimit);
+    if(r.ok){try{const c=ac();click(c,c.currentTime,.12);}catch(_){}}
+    return r;
   }
-  function stopRec() {
-    if (!recNode) return null;
-    recNode.disconnect(); recSrc.disconnect(); stream.getTracks().forEach((t) => t.stop());
-    recNode = null;
-    const len = chunks.reduce((a, b) => a + b.length, 0);
-    if (len < recRate * 0.3) return null; // trop court
-    const all = new Float32Array(len); let o = 0; for (const ch of chunks) { all.set(ch, o); o += ch.length; }
-    // rééchantillonnage simple vers 16 kHz
-    const ratio = recRate / 16000, outLen = Math.floor(len / ratio), pcm = new Int16Array(outLen);
-    for (let i = 0; i < outLen; i++) { const s = all[Math.floor(i * ratio)]; pcm[i] = Math.max(-1, Math.min(1, s)) * 0x7fff; }
-    const wav = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(wav);
-    const w = (p, s) => { for (let i = 0; i < s.length; i++) v.setUint8(p + i, s.charCodeAt(i)); };
-    w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
-    v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-    w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
-    new Int16Array(wav, 44).set(pcm);
-    return new Uint8Array(wav);
-  }
+  function stopRec(){return capture.stop();}
+  function cancelRec(){capture.cancel();}
 
   // ATIS : joué en boucle sur son propre canal (comme une deuxième radio), jusqu'à l'arrêt
   let atisSrc = null, atisGain = null;
@@ -183,7 +164,7 @@ window.Radio = (() => {
     beginPtt:()=>{pttPriority=true;pttCapture=true;cancelAmbient();duck(true);},
     endPttCapture:()=>{pttCapture=false;if(!playing)duck(false);pump();},
     releasePtt:()=>{pttPriority=false;pttCapture=false;if(!playing)duck(false);pump();},
-    startRec, stopRec,
+    startRec, stopRec, cancelRec,
     get busy() { return playing; }
   };
 })();

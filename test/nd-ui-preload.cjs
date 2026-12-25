@@ -3,6 +3,7 @@ const {contextBridge,ipcRenderer} = require('electron');
 let stateListener,txListener;
 let runwayState;
 let previewActive=false;
+let pttFixture=null,pttResponse='no-match',pttCalls=[];
 const previewGeometry=()=>({paths:[],stands:[]}); // uniquement image réelle + télémétrie de démonstration
 const photo = process.argv.find(arg=>arg.startsWith('--lat-test-photo='))?.split('=')[1];
 const state = connected => ({
@@ -20,6 +21,11 @@ contextBridge.exposeInMainWorld('api',{
   weatherRadar:()=>Promise.resolve({ok:false,status:'WX : données non disponibles dans les tests'}),
   onTx:fn=>{txListener=fn;}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
   state:()=>Promise.resolve(state(true)),
+  testPttSetup:(locale='en-US',scope='oslo',mic='')=>{const s=state(true);s.atc.plan={callsign:'LAT3146',origin:{icao:'LFPG'},dest:{icao:'ENGM'},steps:[]};s.atc.station={name:locale==='fr-FR'?'De Gaulle Tour':'Oslo Approach',freq:119.275};s.voice={ready:true,recognition:{hasFlight:true,scope,locale,station:s.atc.station.name,mode:'auto'}};s.settings.microphoneId=mic;pttFixture=s;stateListener(s);},
+  testPttReply:status=>{pttResponse=status;},
+  testPttCalls:()=>pttCalls.slice(),
+  listen:async(wav,scope)=>{pttCalls.push({kind:'listen',bytes:wav.byteLength,scope});return {status:pttResponse,scope,language:pttFixture?.voice.recognition.locale,text:pttResponse==='success'?'Tricolore three one four six, ready for approach':''};},
+  say:async(text,intent,byVoice,scope)=>{pttCalls.push({kind:'say',text,byVoice,scope});return {ok:true};},
   testConnection:connected=>{previewActive=false;stateListener(state(connected));},
   testAiClearancePreview:messages=>{
     previewActive=true;
@@ -88,7 +94,7 @@ contextBridge.exposeInMainWorld('api',{
     return {ok:true};
   },
   save:async settings=>{
-    const s=state(true);
+    const s=pttFixture?{...pttFixture,settings:{...pttFixture.settings}}:state(true);
     Object.assign(s.settings,settings);
     s.traffic.cruise={enabled:settings.liveCruiseTraffic,confirmed:settings.liveCruiseTraffic ? 1 : 0,status:'ok'};
     if (settings.liveCruiseTraffic) s.traffic.flights=[{callsign:'CCA161',source:'adsb',status:'Issu d’ADS-B',kind:'ai'}];

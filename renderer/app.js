@@ -324,83 +324,159 @@ Radio.onStart(item => {
   p.el.classList.add('playing');
 });
 
-async function say(text, intent, byVoice) {
+async function say(text, intent, byVoice, scope) {
   const t = String(text || '').trim();
   if (!t) return;
-  const r = await window.api.say(t, intent, byVoice);
-  if (r && r.error) $('pttHint').textContent = r.error;
+  const r = await window.api.say(t, intent, byVoice, scope);
+  if (r && r.error) pttMessage(r.error);
 }
 $('sendForm').addEventListener('submit', (e) => { e.preventDefault(); say($('msg').value); $('msg').value = ''; });
 
 // ---------- bouton « Parler » ----------
-let recording = false, pttBusy = false, startingMic = null;
-async function pttDown() {
-  if (recording || pttBusy) return;
-  recording = true; pttBusy = true; showPtt(true);
-  Radio.beginPtt();
-  startingMic=Radio.startRec();
-  try { await startingMic; }
-  catch (e) {
-    if (recording) {
-      recording=false; pttBusy=false; startingMic=null; showPtt(false); Radio.releasePtt();
-      $('pttHint').textContent='Micro inaccessible : '+e.message;
-    }
+// The same press owns its capture. Early release/cancel closes a late stream;
+// failed recognition never calls the ATC engine.
+let recording=false,pttBusy=false,pttSession=null,detectingMics=false;
+const pttErrors={
+ permission:'Accès au microphone refusé. Autorisez le micro dans Windows (Confidentialité et sécurité → Microphone).',
+ missing:'Microphone sélectionné indisponible. Choisissez un autre micro dans Réglages → Voix, puis Enregistrer.',
+ busy:'Microphone inaccessible ou occupé. Vérifiez le périphérique et réessayez.',
+ unavailable:'Microphone indisponible. Vérifiez sa connexion et les autorisations Windows.',
+ 'not-ready':'Le bouton a été relâché avant l’ouverture du micro. Maintenez jusqu’à « Micro prêt », puis parlez.',
+ short:'Message trop court : maintenez le bouton pendant que vous parlez.',
+ silent:'Aucun signal audio exploitable. Vérifiez le micro sélectionné, sa sourdine et son niveau dans Windows.',
+ limit:'Message trop long (30 secondes maximum). Aucun message transmis ; recommencez avec un message plus court.'
+};
+const languageLabel=locale=>locale==='fr-FR'?'Français (fr-FR)':locale==='en-US'?'Anglais (en-US)':'Langue en attente';
+function pttMessage(text){$('pttHint').textContent=text;$('radarPttHint').textContent=text;}
+function pttLevel(level){
+ const peak=Number.isFinite(level?.peak)?level.peak:0,ratio=peak>0?Math.max(0,Math.min(1,(20*Math.log10(peak)+60)/60)):0;
+ for(const id of ['pttMeter','radarPttMeter'])$(id).value=ratio;
+}
+function pttStats(q){
+ let value='Aucune capture';
+ if(q&&Number.isFinite(q.duration)&&Number.isFinite(q.peak)){
+  const level=q.quality==='silent'?'signal nul ou très faible':q.quality==='low'?'niveau faible':q.quality==='clipped'?'signal saturé':q.quality==='short'?'capture trop courte':'signal détecté';
+  value=q.duration.toFixed(1)+' s · '+level;
+ }
+ for(const id of ['pttCaptureStats','radarPttCaptureStats'])$(id).textContent=value;
+}
+function renderPttLanguage(s){
+ const c=s?.voice?.recognition;
+ const label=c?languageLabel(c.locale)+' · '+(c.station||'Aucun poste établi'):'Langue en attente';
+ for(const id of ['pttLanguage','radarPttLanguage','sRecognitionLanguage'])$(id).textContent=label;
+}
+function showPtt(state){
+ const active=state==='opening'||state==='ready';
+ for(const id of ['ptt','radarPtt']){
+  const b=$(id);b.classList.toggle('rec',active);b.setAttribute('aria-pressed',String(active));b.setAttribute('aria-busy',String(state==='transcribing'));
+  const label=state==='opening'?'Ouverture micro…':state==='ready'?'Micro prêt · parlez':state==='transcribing'?'Transcription…':'Parler';
+  const span=b.querySelector('.lat-ptt-label');
+  if(span){span.replaceChildren(document.createTextNode(label));const small=document.createElement('small');small.textContent=state==='ready'?'Relâchez pour transmettre':state==='opening'?'Gardez le bouton appuyé':'Appui maintenu · PTT';span.append(small);}
+  else b.textContent=label;
+ }
+}
+function releaseSession(x){
+ if(pttSession!==x)return;
+ recording=false;pttBusy=false;pttSession=null;showPtt('idle');pttLevel(null);Radio.releasePtt();
+}
+function cancelPtt(owner,diagnostic='Appui interrompu. Aucun message transmis.'){
+ const x=pttSession;if(!x||!recording||owner!=null&&x.owner!==owner)return;
+ recording=false;Radio.cancelRec();pttStats(null);pttMessage(diagnostic);releaseSession(x);
+}
+async function pttDown(owner='manual'){
+ if(recording||pttBusy||detectingMics)return;
+ const c=S?.voice?.recognition;
+ if(!c?.hasFlight){pttMessage('Chargez un plan SimBrief avant de parler au contrôle.');return;}
+ if(!S?.voice?.ready){pttMessage('Configurez votre clé Azure dans Réglages → Voix.');return;}
+ const x={owner,scope:c.scope,locale:c.locale};pttSession=x;recording=true;pttBusy=true;showPtt('opening');pttLevel(null);pttStats(null);
+ pttMessage('Ouverture du micro. Gardez le bouton appuyé…');Radio.beginPtt();
+ let opened;try{opened=await Radio.startRec(S.settings.microphoneId||'',level=>{if(pttSession===x&&recording)pttLevel(level);},()=>cancelPtt(owner,pttErrors.limit));}catch(_){opened={ok:false,code:'unavailable'};}
+ if(pttSession!==x||!recording)return;
+ if(!opened?.ok){Radio.cancelRec();pttMessage(pttErrors[opened?.code]||pttErrors.unavailable);releaseSession(x);return;}
+ showPtt('ready');pttMessage('Micro prêt. Parlez en '+(x.locale==='fr-FR'?'français':'anglais')+', puis relâchez le bouton.');
+}
+function recognitionHint(r,q,locale){
+ const l=languageLabel(r?.language||locale),low=q?.quality==='low'?' Niveau micro faible : augmentez le gain ou rapprochez le micro.':q?.quality==='clipped'?' Signal saturé : réduisez le gain du micro.':'';
+ switch(r?.status){
+ case 'no-match':return 'Azure a détecté de la parole mais n’a pas reconnu les mots. Langue attendue : '+l+'. Vérifiez Réglages → Contrôle.'+low;
+ case 'initial-silence':return 'Azure n’a pas détecté de parole. Attendez « Micro prêt », puis parlez avant de relâcher.'+low;
+ case 'noise':return 'Azure a détecté du bruit mais pas de parole exploitable. Vérifiez le micro.'+low;
+ case 'key-missing':return 'Configurez votre clé Azure dans Réglages → Voix.';
+ case 'key-refused':return 'Clé ou région Azure refusée. Vérifiez Réglages → Voix.';
+ case 'quota':return 'Quota Azure atteint. Réessayez plus tard.';
+ case 'network':return 'Connexion Azure indisponible ou délai dépassé. Aucun message transmis.';
+ case 'http-error':case 'invalid-response':case 'service-error':return 'Reconnaissance Azure indisponible. Aucun message transmis.';
+ case 'scope-changed':return 'Le poste ou la langue a changé. Aucun message transmis ; recommencez.';
+ case 'invalid-audio':return 'Format ou durée de capture audio invalide. Aucun message transmis.';
+ default:return 'Reconnaissance non confirmée. Aucun message transmis.'+low;
+ }
+}
+async function pttUp(owner=null){
+ const x=pttSession;if(!x||!recording||owner!=null&&x.owner!==owner)return;
+ recording=false;
+ try{
+  const result=Radio.stopRec();Radio.endPttCapture();pttLevel(null);pttStats(result?.stats);
+  if(!result?.ok){pttMessage(pttErrors[result?.code]||pttErrors.unavailable);return;}
+  if(S?.voice?.recognition?.scope!==x.scope){pttMessage(recognitionHint({status:'scope-changed'},result.stats,x.locale));return;}
+  showPtt('transcribing');pttMessage('Transcription '+languageLabel(x.locale)+'…');
+  const r=await window.api.listen(result.wav,x.scope);
+  if(pttSession!==x)return;
+  if(r?.status!=='success'||!r.text||r.scope!==x.scope||S?.voice?.recognition?.scope!==x.scope){
+   pttMessage(recognitionHint(r?.status==='success'?{status:'scope-changed'}:r,result.stats,x.locale));return;
   }
+  pttMessage('');await say(r.text,null,true,x.scope);
+ }catch(_){pttMessage('Reconnaissance indisponible. Aucun message confirmé.');}
+ finally{releaseSession(x);}
 }
-async function pttUp() {
-  if (!recording) return;
-  recording=false; showPtt(false);
-  try {
-    await startingMic;
-    const wav=Radio.stopRec();
-    Radio.endPttCapture();
-    if (!wav) { $('pttHint').textContent='Message trop court : maintenez le bouton pendant que vous parlez.'; return; }
-    $('pttHint').textContent='Transcription…';
-    const r=await window.api.listen(wav);
-    if (r.error) { $('pttHint').textContent=r.error; return; }
-    if (!r.text) { $('pttHint').textContent='Je n’ai pas compris, recommencez.'; return; }
-    $('pttHint').textContent='';
-    await say(r.text,null,true);
-  } catch (e) {
-    $('pttHint').textContent='Radio : '+e.message;
-  } finally {
-    pttBusy=false; startingMic=null; Radio.releasePtt();
-  }
+for(const id of ['ptt','radarPtt']){
+ const b=$(id);
+ b.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();try{b.setPointerCapture(e.pointerId);}catch(_){}void pttDown('pointer:'+id+':'+e.pointerId);});
+ b.addEventListener('pointerup',e=>void pttUp('pointer:'+id+':'+e.pointerId));
+ b.addEventListener('pointercancel',e=>cancelPtt('pointer:'+id+':'+e.pointerId));
+ b.addEventListener('lostpointercapture',e=>cancelPtt('pointer:'+id+':'+e.pointerId));
 }
-function showPtt(active) {
-  for (const id of ['ptt', 'radarPtt']) {
-    $(id).classList.toggle('rec', active);
-    $(id).textContent = active ? 'Je vous écoute…' : 'Parler';
-  }
-}
-for (const id of ['ptt', 'radarPtt']) {
-  $(id).addEventListener('pointerdown', pttDown);
-  for (const event of ['pointerup', 'pointerleave', 'pointercancel']) $(id).addEventListener(event, pttUp);
-}
-const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'); };
-let learning = false;
-document.addEventListener('keydown', (e) => {
-  if (learning) { e.preventDefault(); learnDone({ kind: 'key', code: e.code, pad: -1, button: -1 }); return; }
-  if (ptt.kind === 'key' && e.code === ptt.code && !typing() && !e.repeat) { e.preventDefault(); pttDown(); }
+const typing=()=>{const a=document.activeElement;return a&&['INPUT','SELECT','TEXTAREA'].includes(a.tagName);};
+let learning=false;
+document.addEventListener('keydown',e=>{
+ if(learning){e.preventDefault();learnDone({kind:'key',code:e.code,pad:-1,button:-1});return;}
+ if(ptt.kind==='key'&&e.code===ptt.code&&!typing()&&!e.repeat){e.preventDefault();void pttDown('key:'+e.code);}
 });
-document.addEventListener('keyup', (e) => { if (ptt.kind === 'key' && e.code === ptt.code && recording) { e.preventDefault(); pttUp(); } });
-window.addEventListener('blur',pttUp);
-// bouton du joystick (lu quand la fenêtre d'ATC est au premier plan)
-let padPrev = {};
-function pollPads() {
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  for (const p of pads) {
-    if (!p) continue;
-    p.buttons.forEach((b, i) => {
-      const k = p.index + ':' + i, was = padPrev[k];
-      if (b.pressed && !was && learning) learnDone({ kind: 'pad', code: '', pad: p.index, button: i });
-      if (ptt.kind === 'pad' && p.index === ptt.pad && i === ptt.button) { if (b.pressed && !was) pttDown(); if (!b.pressed && was) pttUp(); }
-      padPrev[k] = b.pressed;
-    });
-  }
-  requestAnimationFrame(pollPads);
+document.addEventListener('keyup',e=>{if(pttSession?.owner==='key:'+e.code){e.preventDefault();void pttUp('key:'+e.code);}});
+window.addEventListener('blur',()=>cancelPtt(null));
+window.addEventListener('pagehide',()=>cancelPtt(null));
+window.addEventListener('gamepaddisconnected',e=>{if(pttSession?.owner?.startsWith('pad:'+e.gamepad.index+':'))cancelPtt(null);});
+let padPrev={};
+function pollPads(){
+ const pads=navigator.getGamepads?navigator.getGamepads():[];
+ for(const p of pads){if(!p)continue;p.buttons.forEach((b,i)=>{
+  const k=p.index+':'+i,was=padPrev[k],owner='pad:'+k;
+  if(b.pressed&&!was&&learning){learnDone({kind:'pad',code:'',pad:p.index,button:i});padPrev[k]=b.pressed;return;}
+  if(ptt.kind==='pad'&&p.index===ptt.pad&&i===ptt.button){if(b.pressed&&!was)void pttDown(owner);if(!b.pressed&&was)void pttUp(owner);}
+  padPrev[k]=b.pressed;
+ });}
+ requestAnimationFrame(pollPads);
 }
 requestAnimationFrame(pollPads);
+async function listMics(prompt=false){
+ if(detectingMics||pttBusy)return;
+ const select=$('sMicrophone');
+ detectingMics=true;$('refreshMics').disabled=true;
+ let stream=null;
+ try{
+  if(!navigator.mediaDevices?.enumerateDevices)throw Error('Micro indisponible');
+  if(prompt){$('micListStatus').textContent='Autorisation du microphone…';stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});}
+  const items=await navigator.mediaDevices.enumerateDevices();
+  const valid=items.filter(x=>x.kind==='audioinput'&&x.deviceId&&window.PttMicrophone.deviceId(x.deviceId)&&x.deviceId!=='default');
+  const desired=select.value;select.replaceChildren(new Option('Périphérique par défaut (Windows)',''));
+  const seen=new Set();for(const x of valid){if(seen.has(x.deviceId))continue;seen.add(x.deviceId);select.add(new Option(x.label||'Microphone '+(seen.size),x.deviceId));}
+  if(desired&&!seen.has(desired))select.add(new Option('Micro sélectionné · non détecté',desired));
+  select.value=desired;
+  $('micListStatus').textContent=prompt?valid.length+' microphone(s) détecté(s). Choisissez puis Enregistrer.':valid.length?'Choisissez puis Enregistrer.':'Cliquez sur Détecter les microphones pour afficher les périphériques.';
+ }catch(e){if(prompt)$('micListStatus').textContent=pttErrors[window.PttMicrophone.errorCode(e)]||pttErrors.unavailable;}
+ finally{for(const t of stream?.getTracks?.()||[])try{t.stop();}catch(_){}detectingMics=false;$('refreshMics').disabled=false;}
+}
+$('refreshMics').addEventListener('click',()=>void listMics(true));
+navigator.mediaDevices?.addEventListener?.('devicechange',()=>void listMics(false));
 const pttLabel = (p) => (p.kind === 'pad' ? `Joystick ${p.pad + 1}, bouton ${p.button + 1}` : (p.code === 'Space' ? 'Espace' : p.code.replace(/^Key/, '').replace(/^Digit/, '')));
 $('pttLearn').addEventListener('click', () => { learning = true; $('pttName').textContent = 'Appuyez sur une touche ou un bouton…'; });
 async function learnDone(p) {
@@ -491,6 +567,7 @@ function render(s) {
   $('mapTools').hidden = !s.mapAvailable;
   if (!s.mapAvailable) $('mapResult').textContent = '';
   S = s;
+  renderPttLanguage(s);
   const on = s.sim.connected;
   $('simDot').classList.toggle('on', on);
   $('simText').textContent = on ? 'MSFS 2024 connecté' : 'MSFS 2024 : en attente du simulateur…';
@@ -573,7 +650,7 @@ function render(s) {
   $('queue').innerHTML = (a.queue || []).length ? a.queue.map(x => `<div><span><b>${esc(x.callsign)}</b></span><span class="small">${esc(x.what)}</span></div>`).join('') : '<div class="small">Aucun trafic confirmé sur cet axe. La couverture ADS-B peut être incomplète.</div>';
   const vw = !s.voice.ready ? 'Pas de clé Azure : les messages s’affichent sans voix. Ajoutez votre clé dans les Réglages.' : s.voice.error;
   $('voiceWarn').hidden = !vw; $('voiceWarn').textContent = vw || '';
-  $('pttHint').textContent = $('pttHint').textContent || `Maintenez « Parler » ou ${pttLabel(s.settings.ptt)} pour parler.`;
+  if(!$('pttHint').textContent&&!pttBusy)pttMessage(`Maintenez « Parler » ou ${pttLabel(s.settings.ptt)} pour parler.`);
   Radio.setEffect(s.settings.radioEffect);
   ptt = s.settings.ptt;
 
@@ -613,6 +690,7 @@ function fillForm(st) {
   $('sGsxPushback').checked = st.gsxPushback !== false;
   $('sRealRunways').checked = st.followRealRunways === true;
   $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false; $('sCopilot').checked = !!st.copilotMode; $('sGsxStand').checked = st.gsxStand !== false; $('sLowMem').checked = st.lowMemory === true; $('sTestChannel').checked = !!st.testChannel;
+  const mic=window.PttMicrophone.deviceId(st.microphoneId);const micSelect=$('sMicrophone');if(mic&&!Array.from(micSelect.options).some(o=>o.value===mic))micSelect.add(new Option('Micro sélectionné · à vérifier',mic));micSelect.value=mic;void listMics(false);
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
   $('sLiveGroundTraffic').checked=st.liveGroundTraffic !== false;
@@ -632,7 +710,7 @@ $('save').addEventListener('click', async () => {
   const s = await window.api.save({
     gsxPushback: $('sGsxPushback').checked, followRealRunways: $('sRealRunways').checked,
     simbriefUser: $('sSimbrief').value, lang: $('sLang').value, closed: $('sClosed').value, hearOthers: $('sHear').checked, myVoice: $('sMyVoice').checked, copilotMode: $('sCopilot').checked, gsxStand: $('sGsxStand').checked, lowMemory: $('sLowMem').checked, testChannel: $('sTestChannel').checked,
-    azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked,
+    azureKey: $('sKey').value, azureRegion: $('sRegion').value, radioEffect: $('sRadio').checked, microphoneId:$('sMicrophone').value,
     historyTraffic: $('sHistoryTraffic').checked, historyMotion:$('sHistoryMotion').checked, historyNative:$('sHistoryNative').checked, historyMode:$('sHistoryMode').value, flyItalyKey: $('sFlyItalyKey').value,
     aeroDataBoxEnabled:$('sAeroDataBoxEnabled').checked,aeroDataBoxKey:$('sAeroDataBoxKey').value,
     liveGroundTraffic: $('sLiveGroundTraffic').checked, liveTerminalNative: $('sLiveTerminalNative').checked, liveToulouseNative: $('sLiveToulouseNative').checked, liveTerminalTraffic: $('sLiveTerminalTraffic').checked, liveCruiseTraffic: $('sLiveCruiseTraffic').checked, traffic: $('sTraffic').checked, radiusNm: +$('sRadius').value, maxAi: +$('sMax').value, density: +$('sDensity').value

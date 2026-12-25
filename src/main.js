@@ -30,6 +30,7 @@ const { Controller } = require('./controller');
 const { enrichAirportFrequencies, auditAirportFrequencies } = require('./airport-frequencies');
 const { topOfDescent } = require('./descent');
 const { Voice, voiceFor } = require('./voice');
+const PTT=require('./ptt-recognition');
 const P = require('./phrases');
 const { Metar } = require('./metar');
 const { RunwayEvidence } = require('./live-runway-evidence');
@@ -68,6 +69,7 @@ const DEFAULTS = {
   simbriefUser: '', azureKey: '', azureRegion: 'francecentral', lang: 'auto', closed: '', hearOthers: true, radioEffect: true, myVoice: true, copilotMode: false, lowMemory: false, gsxStand: true, gsxPushback: true, testChannel: /-/.test(require('../package.json').version),
   followRealRunways: false, liveCruiseTraffic: false, liveTerminalTraffic: false, liveTerminalNative: false, liveToulouseNative: false, liveGroundTraffic: true, historyTraffic: true, historyMotion: true, historyNative: true, historyMode: 'real', flyItalyCipher: '', aeroDataBoxEnabled:false,aeroDataBoxCipher:'',aeroDataBoxBudget:null,
   ptt: { kind: 'key', code: 'Space', pad: -1, button: -1 },
+  microphoneId: '',
   traffic: true, radiusNm: 80, maxAi: 25, density: 70,
   community: ''
 };
@@ -87,6 +89,7 @@ function loadSettings() {
   settings.aeroDataBoxEnabled=settings.aeroDataBoxEnabled===true;
   delete settings.aeroDataBoxKey; // never persist plaintext from a legacy/manual edit
   settings.ptt = Object.assign({}, DEFAULTS.ptt, settings.ptt || {});
+  settings.microphoneId=PTT.micId(settings.microphoneId);
 }
 function saveSettings() { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); }
 
@@ -443,7 +446,7 @@ function state() {
     mapAirports: Object.fromEntries([ctl?.plan?.origin.icao, ctl?.plan?.dest.icao].filter(Boolean).map(icao => [
       icao, ctl.taxiNets.has(icao) ? 'ready' : taxiFailed.has(icao) && !taxiLoading.has(icao) ? 'missing' : 'loading'
     ])),
-    voice: { ready: voice && voice.ready, error: voice ? voice.error : '' },
+    voice: { ready: voice && voice.ready, error: voice ? voice.error : '', recognition:PTT.context(ctl,settings.lang) },
     traffic: {
       diagnostics:trafficDiag,
       performance: frameStats || null, enabled: settings.traffic,
@@ -583,9 +586,13 @@ app.whenReady().then(async () => {
     return r;
   });
   ipcMain.handle('departure-sid', (_e, id, rwy) => { const ok = ctl.setDepartureSid(id, rwy); push(); return ok; });
-  ipcMain.handle('say', (_e, text, intent, byVoice) => { const r = ctl.pilotSays(String(text || '').slice(0, 300), intent || null, !!byVoice); push(); return r; });
-  ipcMain.handle('listen', async (_e, wav) => {
-    try { return { text: await voice.listen(Buffer.from(wav), ctl.lang()) }; } catch (e) { return { error: String(e.message || e) }; }
+  ipcMain.handle('say', (e, text, intent, byVoice, scope) => {
+    if(byVoice&&(!win||e.sender!==win.webContents||typeof scope!=='string'||scope!==PTT.context(ctl,settings.lang)?.scope))return {error:'Le poste ou la langue a changé. Aucun message transmis ; recommencez.'};
+    const r = ctl.pilotSays(String(text || '').slice(0, 300), intent || null, !!byVoice); push(); return r;
+  });
+  ipcMain.handle('listen', async (e, wav, scope) => {
+    if(!win||e.sender!==win.webContents)return {status:'scope-changed'};
+    return PTT.recognize({ctl,mode:settings.lang,voice,wav,scope,still:s=>!!win&&e.sender===win.webContents&&PTT.context(ctl,settings.lang)?.scope===s});
   });
   // ATIS : texte + voix (une voix posée, sans effet de contrôleur pressé)
   ipcMain.handle('atis', async (_e, which) => {
@@ -659,6 +666,7 @@ app.whenReady().then(async () => {
     if (typeof n.azureRegion === 'string' && n.azureRegion) settings.azureRegion = txt(n.azureRegion, 40);
     if (['real','sim','density'].includes(n.historyMode)) settings.historyMode=n.historyMode;
     if (['auto', 'fr', 'en'].includes(n.lang)) settings.lang = n.lang;
+    if(typeof n.microphoneId==='string')settings.microphoneId=PTT.micId(n.microphoneId);
     if (typeof n.closed === 'string') settings.closed = txt(n.closed, 120);
     const wasFollowing = settings.followRealRunways;
     if(typeof n.flyItalyKey==='string'&&!/^•+$/.test(n.flyItalyKey)){

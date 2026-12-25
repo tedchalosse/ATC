@@ -1,0 +1,52 @@
+'use strict';
+const {app,BrowserWindow,session}=require('electron'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+app.on('window-all-closed',()=>{});const watchdog=setTimeout(()=>app.exit(1),90000);
+app.whenReady().then(async()=>{
+ session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_d,cb)=>cb({cancel:true}));
+ const win=new BrowserWindow({show:false,width:1280,height:833,webPreferences:{preload:path.join(__dirname,'nd-ui-preload.cjs'),contextIsolation:true,backgroundThrottling:false}});
+ const run=s=>win.webContents.executeJavaScript(s,true);
+ await win.loadFile(path.join(__dirname,'../renderer/index.html'));
+ await run(`(()=>{
+  window.micFixture={mode:'ready',stops:0,requests:[],resolve:null,proc:null};
+  const m=window.micFixture,node=()=>({connect(){return this},disconnect(){}});
+  const stream=()=>({getTracks:()=>[{stop(){m.stops++}}]});
+  window.AudioContext=class{constructor(){this.sampleRate=48000;this.state='running';this.destination={};}createMediaStreamSource(){return node();}createScriptProcessor(){m.proc=node();return m.proc;}createGain(){return {...node(),gain:{value:1}};}};
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:o=>{m.requests.push(o);return m.mode==='pending'?new Promise(r=>m.resolve=()=>r(stream())):Promise.resolve(stream());},enumerateDevices:async()=>[{kind:'audioinput',deviceId:'default',label:'Windows'},{kind:'audioinput',deviceId:'fixture-mic',label:'Casque USB fixture'}],addEventListener(){}}});
+  m.emit=(amp=.2)=>{const a=Float32Array.from({length:24000},(_,i)=>Math.sin(i*2*Math.PI*800/48000)*amp);m.proc?.onaudioprocess?.({inputBuffer:{getChannelData:()=>a}});};
+  api.testPttSetup();
+ })()`);
+ const wait=async(expression)=>{for(let i=0;i<120;i++){if(await run(expression))return;await new Promise(r=>setTimeout(r,25));}throw Error('timeout '+expression+' · '+await run("document.getElementById('pttHint').textContent"));};
+ assert.match(await run("document.getElementById('pttLanguage').textContent"),/Anglais.*Oslo/);
+ // Explicit local enumeration, select a device and save it.
+ await run("document.querySelector('[data-tab=reglages]').click();document.querySelector('[data-settings=\"1\"]').click();document.getElementById('refreshMics').click()");
+ await wait("Array.from(document.getElementById('sMicrophone').options).some(x=>x.value==='fixture-mic')");
+ await run("document.getElementById('sMicrophone').value='fixture-mic';document.getElementById('save').click()");
+ await wait("S.settings.microphoneId==='fixture-mic'");
+ const out=path.join(__dirname,'../dist/preview-ptt');fs.mkdirSync(out,{recursive:true});
+ win.show();win.focus();const dev=win.webContents.debugger;dev.attach('1.3');await dev.sendCommand('Emulation.setDeviceMetricsOverride',{width:1280,height:833,screenWidth:1280,screenHeight:833,deviceScaleFactor:1,mobile:false});
+ const snap=async name=>{const x=await dev.sendCommand('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(out,name),Buffer.from(x.data,'base64'));};
+ await snap('microphone-reglages.png');
+ await run("document.querySelector('[data-tab=radio]').click();window.micFixture.mode='pending'");
+ const pointer=async type=>{const p=await run(`(()=>{const b=document.getElementById('ptt');b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);await dev.sendCommand('Input.dispatchMouseEvent',{type,x:p.x,y:p.y,button:'left',clickCount:1});};
+ await pointer('mousePressed');await wait("document.getElementById('pttHint').textContent.includes('Ouverture du micro')&&!!micFixture.resolve");
+ await pointer('mouseReleased');await wait("document.getElementById('pttHint').textContent.includes('avant l’ouverture')");
+ const stops=await run("micFixture.stops");await run("micFixture.resolve();micFixture.mode='ready'");
+ await wait("micFixture.stops>"+stops);
+ assert.equal(await run("api.testPttCalls().length"),0);
+ // A real PTT gesture waits for a ready signal. Captured PCM and status are tested, no actual Azure/microphone used.
+ await pointer('mousePressed');await wait("document.getElementById('pttHint').textContent.includes('Micro prêt')");
+ await run("micFixture.emit(.2)");await wait("document.getElementById('pttMeter').value>0");assert.equal(await run("micFixture.requests.at(-1).audio.deviceId.exact"),'fixture-mic');
+ await snap('radio-micro-pret.png');await pointer('mouseReleased');
+ await wait("document.getElementById('pttHint').textContent.includes('Azure a détecté de la parole')");
+ assert.match(await run("document.getElementById('pttHint').textContent"),/Anglais/);assert.equal(await run("api.testPttCalls().filter(x=>x.kind==='listen').length"),1);assert.equal(await run("api.testPttCalls().filter(x=>x.kind==='say').length"),0);
+ await snap('radio-non-reconnu.png');
+ await pointer('mousePressed');await wait("document.getElementById('pttHint').textContent.includes('Micro prêt')");await run("micFixture.emit(0)");await pointer('mouseReleased');
+ await wait("document.getElementById('pttHint').textContent.includes('Aucun signal audio')");assert.equal(await run("api.testPttCalls().filter(x=>x.kind==='listen').length"),1);
+ await run("api.testPttReply('success')");await pointer('mousePressed');await wait("document.getElementById('pttHint').textContent.includes('Micro prêt')");await run("micFixture.emit(.2)");await pointer('mouseReleased');
+ await wait("api.testPttCalls().filter(x=>x.kind==='say').length===1");
+ assert.equal(await run("api.testPttCalls().find(x=>x.kind==='say').scope"),'oslo');
+ await run("api.testPttSetup('fr-FR','paris','fixture-mic');");
+ assert.match(await run("document.getElementById('pttLanguage').textContent"),/Français.*De Gaulle/);
+ console.log('PASS actual Electron PTT mouse gestures, delayed permission cleanup, saved mic, levels, no-match/silence no ATC, successful exact scope and locale; mocked Windows audio/Azure only');
+ dev.detach();win.destroy();clearTimeout(watchdog);app.exit(0);
+}).catch(e=>{console.error(e);clearTimeout(watchdog);app.exit(1)});

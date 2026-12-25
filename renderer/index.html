@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="unified-layout.css">
 <link rel="stylesheet" href="radar-wx.css">
 <link rel="stylesheet" href="lat-centre.css">
+<link rel="stylesheet" href="ptt-microphone.css">
 </head>
 <body>
 <img id="radioBackdrop" alt="" aria-hidden="true" hidden>
@@ -69,7 +70,8 @@
             <button type="submit" class="btn navy">Envoyer</button>
             <button type="button" class="btn red ptt" id="ptt"><svg class="lat-ui-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3" fill="currentColor" stroke="none"/><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v4m-4 0h8"/></svg><span class="lat-ptt-label">Parler<small>Appui maintenu · PTT</small></span></button>
           </form>
-          <p class="small" id="pttHint"></p>
+          <div class="ptt-diagnostic" aria-label="Reconnaissance vocale"><span id="pttLanguage" class="ptt-language">Langue en attente</span><label class="ptt-meter">Niveau micro <meter id="pttMeter" min="0" max="1" value="0" aria-label="Niveau du microphone"></meter></label><span id="pttCaptureStats" class="ptt-stats">Aucune capture</span></div>
+          <p class="small" id="pttHint" role="status"></p>
           <div class="warn" id="voiceWarn" hidden></div>
         </div>
       </div>
@@ -174,6 +176,7 @@
       </div>
     </div>
     <canvas id="ndFull" width="1050" height="530" role="img" aria-describedby="ndFullStatus" aria-label="Radar rapproché et route du plan de vol"></canvas>
+    <div class="ptt-diagnostic" aria-label="Reconnaissance vocale radar"><span id="radarPttLanguage" class="ptt-language">Langue en attente</span><label class="ptt-meter">Niveau micro <meter id="radarPttMeter" min="0" max="1" value="0" aria-label="Niveau du microphone"></meter></label><span id="radarPttCaptureStats" class="ptt-stats">Aucune capture</span></div><p class="small" id="radarPttHint" role="status"></p>
     <p id="ndFullStatus" class="small">En attente du simulateur</p>
     <p class="small" id="fullWxAge">WX : en attente</p>
     <p class="small radar-wx-credit" id="wxSource">Précipitations au sol, observations différées : <a href="https://www.rainviewer.com/" target="_blank" rel="noopener noreferrer">RainViewer</a> · Ces images ne sont pas un radar embarqué ni une mesure des turbulences.</p>
@@ -284,6 +287,9 @@
       <h2>Voix (Microsoft Azure)</h2>
       <label class="col">Clé Azure Speech <input type="password" id="sKey" autocomplete="off"></label>
       <label class="col">Région <input type="text" id="sRegion" placeholder="francecentral" autocomplete="off"></label>
+      <label class="col">Microphone utilisé pour Parler <select id="sMicrophone"><option value="">Périphérique par défaut (Windows)</option></select></label>
+      <div class="inline"><button type="button" class="btn ghost" id="refreshMics">Détecter les microphones</button><span class="small" id="micListStatus" role="status">Lecture locale, aucune transmission.</span></div>
+      <p class="small">Reconnaissance : <strong id="sRecognitionLanguage">Langue en attente</strong>. Modifiez la langue dans Contrôle si nécessaire. Détecter ouvre brièvement le micro sans enregistrement ni envoi.</p>
       <label class="check"><input type="checkbox" id="sRadio">Effet radio (son de casque, grésillement, clic)</label>
       <div class="inline"><button type="button" class="btn ghost" id="vTest">Tester la voix</button><span class="small" id="vTestMsg"></span></div>
       <div class="col"><span>Bouton « Parler »</span>
@@ -354,6 +360,7 @@
 </section>
 </main>
 <script src="volume.js"></script>
+<script src="microphone.js"></script>
 <script src="audio.js"></script>
 <script src="map.js"></script>
 <script src="nd.js"></script>
