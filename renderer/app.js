@@ -476,7 +476,7 @@ async function listMics(prompt=false){
  finally{for(const t of stream?.getTracks?.()||[])try{t.stop();}catch(_){}detectingMics=false;$('refreshMics').disabled=false;}
 }
 $('refreshMics').addEventListener('click',()=>void listMics(true));
-navigator.mediaDevices?.addEventListener?.('devicechange',()=>void listMics(false));
+// Device discovery is explicit; never let a background enumeration delay PTT.
 const pttLabel = (p) => (p.kind === 'pad' ? `Joystick ${p.pad + 1}, bouton ${p.button + 1}` : (p.code === 'Space' ? 'Espace' : p.code.replace(/^Key/, '').replace(/^Digit/, '')));
 $('pttLearn').addEventListener('click', () => { learning = true; $('pttName').textContent = 'Appuyez sur une touche ou un bouton…'; });
 async function learnDone(p) {
@@ -690,7 +690,7 @@ function fillForm(st) {
   $('sGsxPushback').checked = st.gsxPushback !== false;
   $('sRealRunways').checked = st.followRealRunways === true;
   $('sSimbrief').value = st.simbriefUser || ''; $('sLang').value = st.lang || 'auto'; $('sClosed').value = st.closed || ''; $('sHear').checked = st.hearOthers; $('sMyVoice').checked = st.myVoice !== false; $('sCopilot').checked = !!st.copilotMode; $('sGsxStand').checked = st.gsxStand !== false; $('sLowMem').checked = st.lowMemory === true; $('sTestChannel').checked = !!st.testChannel;
-  const mic=window.PttMicrophone.deviceId(st.microphoneId);const micSelect=$('sMicrophone');if(mic&&!Array.from(micSelect.options).some(o=>o.value===mic))micSelect.add(new Option('Micro sélectionné · à vérifier',mic));micSelect.value=mic;void listMics(false);
+  const mic=window.PttMicrophone.deviceId(st.microphoneId);const micSelect=$('sMicrophone');if(mic&&!Array.from(micSelect.options).some(o=>o.value===mic))micSelect.add(new Option('Micro sélectionné · à vérifier',mic));micSelect.value=mic;
   $('sKey').value = st.azureKey || ''; $('sRegion').value = st.azureRegion || 'francecentral'; $('sRadio').checked = st.radioEffect;
   $('pttName').textContent = pttLabel(st.ptt);
   $('sLiveGroundTraffic').checked=st.liveGroundTraffic !== false;

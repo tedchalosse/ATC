@@ -15,10 +15,11 @@ app.whenReady().then(async()=>{
   m.emit=(amp=.2)=>{const a=Float32Array.from({length:24000},(_,i)=>Math.sin(i*2*Math.PI*800/48000)*amp);m.proc?.onaudioprocess?.({inputBuffer:{getChannelData:()=>a}});};
   api.testPttSetup();
  })()`);
- const wait=async(expression)=>{for(let i=0;i<120;i++){if(await run(expression))return;await new Promise(r=>setTimeout(r,25));}throw Error('timeout '+expression+' · '+await run("document.getElementById('pttHint').textContent"));};
+ const wait=async(expression)=>{for(let i=0;i<120;i++){if(await run(expression))return;await new Promise(r=>setTimeout(r,25));}throw Error('timeout '+expression+' · '+await run("[document.getElementById('pttHint').textContent,document.getElementById('micListStatus').textContent,detectingMics,micFixture.requests.length].join(' / ')"));};
  assert.match(await run("document.getElementById('pttLanguage').textContent"),/Anglais.*Oslo/);
  // Explicit local enumeration, select a device and save it.
- await run("document.querySelector('[data-tab=reglages]').click();document.querySelector('[data-settings=\"1\"]').click();document.getElementById('refreshMics').click()");
+ await run("document.querySelector('[data-tab=reglages]').click();document.querySelector('[data-settings=\"1\"]').click()");
+ await wait("!detectingMics&&!document.getElementById('refreshMics').disabled");await run("document.getElementById('refreshMics').click()");
  await wait("Array.from(document.getElementById('sMicrophone').options).some(x=>x.value==='fixture-mic')");
  await run("document.getElementById('sMicrophone').value='fixture-mic';document.getElementById('save').click()");
  await wait("S.settings.microphoneId==='fixture-mic'");
