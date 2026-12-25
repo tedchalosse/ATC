@@ -110,16 +110,16 @@ window.Radio = (() => {
   }
 
   // ---------- micro ----------
-  const capture=window.PttMicrophone.createCapture({
-    getContext:()=>ac(),getMedia:options=>navigator.mediaDevices.getUserMedia(options)
-  });
+  let capture=null;
   async function startRec(device,onLevel,onLimit){
+    if(!window.PttMicrophone)return {ok:false,code:'unavailable'};
+    if(!capture)capture=window.PttMicrophone.createCapture({getContext:()=>ac(),getMedia:options=>navigator.mediaDevices.getUserMedia(options)});
     const r=await capture.start(device,onLevel,onLimit);
     if(r.ok){try{const c=ac();click(c,c.currentTime,.12);}catch(_){}}
     return r;
   }
-  function stopRec(){return capture.stop();}
-  function cancelRec(){capture.cancel();}
+  function stopRec(){return capture?.stop()||{ok:false,code:'not-ready'};}
+  function cancelRec(){capture?.cancel();}
 
   // ATIS : joué en boucle sur son propre canal (comme une deuxième radio), jusqu'à l'arrêt
   let atisSrc = null, atisGain = null;

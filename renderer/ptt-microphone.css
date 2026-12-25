@@ -9,3 +9,7 @@
 #pttHint,#radarPttHint{min-height:1.25em;overflow-wrap:anywhere;margin-top:3px}
 #sMicrophone{max-width:100%}
 #ptt[aria-busy="true"],#radarPtt[aria-busy="true"]{opacity:.85}
+
+body.lat-wide #radio .radio-compose>.ptt-diagnostic{grid-column:1/-1;grid-row:2;justify-content:center;gap:3px 8px;padding:0}
+.radio-compose .ptt-diagnostic #pttHint{flex:1 0 100%;margin:0;text-align:center;min-height:1em}
+body.lat-wide #radio .radio-compose .ptt-diagnostic{font-size:10px}
