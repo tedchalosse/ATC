@@ -22,7 +22,8 @@ jobs:
         run: |
           set -euo pipefail
           BASE=78838cf0d564a4870df46e0c1b16fb9a9130dcc2
-          test "$(git rev-parse HEAD^1)" = "$BASE"
+          test "$(git merge-base HEAD "$BASE")" = "$BASE"
+          test "$(git rev-list --count "$BASE"..HEAD)" = 2
           git diff --exit-code "$BASE" HEAD -- . ':!build-res/icon.png' ':!build-res/icon.ico' ':!build-res/atc-icon.svg' ':!src/main.js' ':!package.json' ':!test/atc-icon-ui.cjs' ':!test/atc-icon-windows.ps1' ':!.github/workflows/preview-atc-icon-test103.yml'
           git show "$BASE:package.json" > baseline-package.json
           node -e "const a=require('node:assert/strict'),b=require('./baseline-package.json'),p=require('./package.json');a.equal(p.build.nsis.installerIcon,'build-res/icon.ico');a.equal(p.build.nsis.uninstallerIcon,'build-res/icon.ico');delete p.build.nsis.installerIcon;delete p.build.nsis.uninstallerIcon;a.deepEqual(p,b);"

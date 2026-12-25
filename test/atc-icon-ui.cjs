@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,nativeImage}=require('electron'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
+const {app,BrowserWindow,nativeImage}=require('electron'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{execFile}=require('node:child_process'),{promisify}=require('node:util');
 const root=path.join(__dirname,'..'),png=path.join(root,'build-res','icon.png'),ico=path.join(root,'build-res','icon.ico');
 const config=require('../package.json');
 assert.equal(config.build.appId,'fr.lesailestricolores.atc');assert.equal(config.build.win.icon,'build-res/icon.ico');
@@ -19,7 +19,7 @@ app.whenReady().then(async()=>{
  await win.loadURL('data:text/html,<title>LAT ATC Icon test</title><body>Fixture native Windows icon</body>');win.showInactive();
  await new Promise(r=>setTimeout(r,200));
  const h=win.getNativeWindowHandle(),id=process.arch==='x64'?h.readBigUInt64LE(0).toString():String(h.readUInt32LE(0));
- const out=spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'atc-icon-windows.ps1'),'-ExpectedIcon',ico,'-WindowHandle',id,'-CaptureDirectory',path.join(root,'dist','preview-icon')],{encoding:'utf8',timeout:20000});
- console.log(out.stdout);if(out.status!==0)throw Error(out.stderr||'Native Windows icon check failed');
+ const out=await promisify(execFile)('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'atc-icon-windows.ps1'),'-ExpectedIcon',ico,'-WindowHandle',id,'-CaptureDirectory',path.join(root,'dist','preview-icon')],{encoding:'utf8',timeout:20000});
+ console.log(out.stdout);if(out.stderr)console.log(out.stderr);
  win.destroy();app.exit(0);
 }).catch(e=>{console.error(e);app.exit(1)});
