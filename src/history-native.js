@@ -4,6 +4,7 @@
 // engine executes the flight plan; LAT controls admission, strip reservation,
 // priority and verification. It cannot force MSFS to accept a runway hint.
 const geo=require('./geo'),RW=require('./runways');
+const HistoricalIfr=require('./history-ifr');
 const {parkingRadius}=require('./taxi');
 const {distanceToSegment}=require('./ground-motion');
 const {Diagnostics,positionState}=require('./traffic-diagnostics');
@@ -95,7 +96,12 @@ class HistoryNativeTraffic {
   return [{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,hex:u.f.hex,from:u.f.from,to:u.f.to,
    airport:u.f.airport,source:'adsb-history',historical:true,nativeHistory:true,nativeRunway:u.f.end.name,nativeStrip:u.f.end.pair,
    nativeStage:u.stage==='touch'?'rollout':u.stage==='vacated'||u.stage==='parked'?'vacated':u.stage,nativeQueued:this.queued===u,nativeOutbound:this.outbound.get(u.id)===u,
-   referenceDate:u.f.date,referenceAt:u.f.eventAt,isLat:false,seenAt:p.at}];});
+   referenceDate:u.f.date,referenceAt:u.f.eventAt,
+   // A local, bound IFR plan is available only while that same departure is
+   // confirmed stationary at the stand, before handing it to MSFS.
+   ...(u.stage==='parking'&&!u.planAt&&p.onGround&&p.gs<=2&&HistoricalIfr.boundToFlight(u.f)?{historyDeparture:u.f.historyDeparture,
+     ...(u.plan.historyIfrPlan&&HistoricalIfr.hasNativePlan({nativeHistory:true,historyIfrPlan:u.plan.historyIfrPlan},u.f.historyDeparture)?{historyIfrPlan:u.plan.historyIfrPlan}:{})}:{}),
+   isLat:false,seenAt:p.at}];});
  }
  rows(now=this.clock()){return this.aircraft(now).map(a=>{const u=this.all().find(v=>v.id===a.objectId);return {id:'history-native-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,source:a.source,historical:true,kind:'ai',status:'Historique '+a.referenceDate+' · '+(a.nativeQueued?'Au poste · priorité arrivée, départ en attente':a.nativeOutbound?'Vol simulé après décollage confirmé':statusText[u.stage]||u.stage)+' · piste prévue '+a.nativeRunway};});}
  diagnostics(user,now=this.clock()){

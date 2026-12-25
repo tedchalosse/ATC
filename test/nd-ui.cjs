@@ -391,5 +391,28 @@ app.whenReady().then(async () => {
   assert.match(diag.summary,/17,5 NM.*FSLTL non détectés/);
   assert.match(diag.disconnected,/MSFS non connecté/);
   assert.equal(diag.escaped,true);
+  // Real engine fixture → actual renderer onTx → radio queue → bubbles.
+  const generated=await require('./history-ifr-radio.js').run();
+  await bounded(viewport(1278,833),'Vue clairance IA');
+  const simulated=await bounded(win.webContents.executeJavaScript(`(async () => {
+    document.querySelector('[data-tab="radio"]').click();
+    document.getElementById('chat').replaceChildren();
+    window.api.testAiClearancePreview(${JSON.stringify(generated)});
+    for(let i=0;i<60;i++){
+      const rows=Array.from(document.querySelectorAll('#chat .bub'));
+      if(rows.length===3)return {labels:rows.map(r=>r.querySelector('.radio-tag').textContent),
+        texts:rows.map(r=>r.querySelector('.radio-message').textContent),
+        freq:document.getElementById('fMhz').textContent,own:document.getElementById('lastRadioInstruction').textContent};
+      await new Promise(resolve=>setTimeout(resolve,150));
+    }
+    throw Error('Séquence IA incomplète dans la radio réelle');
+  })()`),'Réception radio IA');
+  assert.deepEqual(simulated.labels,['Trafic · Pilote','Trafic · Contrôle','Trafic · Pilote']);
+  assert.deepEqual(simulated.texts,generated.map(m=>m.text));
+  assert.equal(simulated.freq,'121.965');
+  assert.equal(simulated.own,'','la dernière clairance du joueur ne vient jamais du trafic');
+  console.log('Electron : séquence IFR IA issue du contrôleur, radio Prévol réelle et collationnement vérifiés.');
+  const aiShot=await bounded(devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,fromSurface:true,clip:{x:0,y:0,width:1278,height:833,scale:1}}),'Capture clairance IA');
+  fs.writeFileSync('dist/preview-radio/clairance-ia-test98-fixture.png',Buffer.from(aiShot.data,'base64'));
   app.exit(0);
 }).catch(err=>{console.error(err); app.exit(1);});

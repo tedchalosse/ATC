@@ -1,6 +1,6 @@
 'use strict';
 const {contextBridge,ipcRenderer} = require('electron');
-let stateListener;
+let stateListener,txListener;
 let runwayState;
 let previewActive=false;
 const previewGeometry=()=>({paths:[],stands:[]}); // uniquement image réelle + télémétrie de démonstration
@@ -18,9 +18,24 @@ contextBridge.exposeInMainWorld('api',{
   airportMap:()=>Promise.resolve(previewActive?previewGeometry():{paths:[],stands:[]}),
   airportPhoto:icao=>previewActive&&icao==='LFPG'?ipcRenderer.invoke('test-airport-photo'):Promise.resolve({ok:false,status:'Aucune image test'}),
   weatherRadar:()=>Promise.resolve({ok:false,status:'WX : données non disponibles dans les tests'}),
-  onTx:()=>{}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
+  onTx:fn=>{txListener=fn;}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
   state:()=>Promise.resolve(state(true)),
   testConnection:connected=>{previewActive=false;stateListener(state(connected));},
+  testAiClearancePreview:messages=>{
+    previewActive=true;
+    const s=state(true),station=messages[0];
+    Object.assign(s.sim.user,{lat:48.998,lon:2.55,alt:392,ialt:392,gs:0,onGround:true});
+    s.airports.dep={icao:'LFPG',lat:49.01,lon:2.55,runways:[]};
+    s.mapAirports={LFPG:'ready'};
+    s.atc={phase:'gate',phaseLabel:'À la porte',station:{name:station.station,freq:station.freq},next:{name:'Sol',freq:121.58},
+      plan:{callsign:'LAT3146',origin:{icao:'LFPG',lat:49.01,lon:2.55},dest:{icao:'ENGM',lat:60.193,lon:11.10},aircraft:'B38M',initialFl:360,steps:[]},depRwy:'09L'};
+    s.aircraft=[];
+    s.traffic.flights=[];
+    stateListener(s);
+    // Replay the actual controller fixture's text events through onTx and
+    // the real radio queue, never a production network or simulator link.
+    for(const msg of messages)txListener({msg,audio:null});
+  },
   testPreflightPreview:()=>{
     previewActive=true;
     const s=state(false);

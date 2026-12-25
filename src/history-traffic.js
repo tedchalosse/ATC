@@ -7,6 +7,7 @@ const {parkingRadius}=require('./taxi');
 const {referenceDay}=require('./flyitaly-source');
 const {Diagnostics,positionState}=require('./traffic-diagnostics');
 const Motion=require('./history-motion');
+const HistoricalIfr=require('./history-ifr');
 const {HistoryNativeTraffic,candidates:nativeCandidates}=require('./history-native');
 const {withinMotion,distanceToSegment}=require('./ground-motion');
 const DAY=86400000,MIN=60000,CAP=20;
@@ -16,7 +17,7 @@ const meters=(a,b)=>geo.nm(a,b)*1852;
 // of their current hour. Rank realistic temporal matches first, then longer
 // parking windows and finally the day's other observed flights.
 function historyEvents(rows,icao,date){
- const base=Date.parse(date+'T00:00:00Z'),events=new Map();
+ const base=Date.parse(date+'T00:00:00Z'),events=new Map(),ambiguousIfr=new Set();
  for(const x of rows||[]){
   const hex=String(x?.icao||'').toLowerCase(),cs=String(x?.callsign||'').trim().toUpperCase(),type=String(x?.t||'').trim().toUpperCase();
   if(!/^[0-9a-f]{6}$/.test(hex)||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(cs)||!parkingRadius(type)||(Number(x.dbFlags)&13)!==0)continue;
@@ -24,7 +25,13 @@ function historyEvents(rows,icao,date){
    if(e?.airport!==icao||!['ground','low'].includes(e.seen)||!Number.isFinite(e.time))continue;
    const at=e.time*1000;if(at<base||at>=base+DAY)continue;
    const row={hex,callsign:cs,airline:cs.slice(0,3),type,airport:icao,date,role,eventAt:at,from:x.from?.airport||null,to:x.to?.airport||null};
-   events.set(hex+'|'+cs+'|'+role+'|'+at,row);
+   const key=hex+'|'+cs+'|'+role+'|'+at,previous=events.get(key);
+   const historicalIfr=HistoricalIfr.observedDeparture(x,row);
+   // Contradictory duplicates must not confer a simulated IFR destination;
+   // preserve the existing movement selection independently.
+   if(previous&&role==='dep'&&!HistoricalIfr.same(previous.historyDeparture,historicalIfr))ambiguousIfr.add(key);
+   if(historicalIfr&&!ambiguousIfr.has(key))row.historyDeparture=historicalIfr;
+   events.set(key,row);
   }
  }
  return [...events.values()];
@@ -104,7 +111,7 @@ class HistoryTraffic{
   if(u.motion)return u.motion.verified&&a.gs<=15&&withinMotion(a,u.motion)?a:null;
   return a.gs<=2&&meters(a,u.held||u.stand)<=(u.held?12:30)?a:null;
  }
- staticAircraft(now=this.clock()){return [...this.units.values()].flatMap(u=>{const p=this.live(u,now);return p?[{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,to:u.f.airport,airport:u.f.airport,source:'adsb-history',historical:true,referenceDate:u.f.date,referenceAt:u.f.eventAt,historyTier:u.f.tier,parkingEstimate:u.f.estimate||null,motion:u.motion?.pause?.confirmed?'held':u.motion?.verified?u.motion.kind:u.held?'held':null,retained:!!u.retained,arrivalAt:u.f.arrivalAt||null,departureAt:u.f.departureAt||null,isLat:false,seenAt:p.at}]:[]});}
+ staticAircraft(now=this.clock()){return [...this.units.values()].flatMap(u=>{const p=this.live(u,now);return p?[{...p,objectId:u.id,callsign:u.f.callsign,type:u.f.type,to:u.f.airport,airport:u.f.airport,source:'adsb-history',historical:true,referenceDate:u.f.date,referenceAt:u.f.eventAt,historyTier:u.f.tier,parkingEstimate:u.f.estimate||null,motion:u.motion?.pause?.confirmed?'held':u.motion?.verified?u.motion.kind:u.held?'held':null,retained:!!u.retained,arrivalAt:u.f.arrivalAt||null,departureAt:u.f.departureAt||null,...(HistoricalIfr.boundToFlight(u.f)&&!u.motion&&!u.held&&!u.retained&&!u.nativeParked&&u.f.departureAt===u.f.eventAt?{historyDeparture:u.f.historyDeparture,historyHex:u.f.hex,historyReadyAtStand:true}:{}),isLat:false,seenAt:p.at}]:[]});}
  aircraft(now=this.clock()){return [...this.staticAircraft(now),...this.native.aircraft(now)];}
  rows(now=this.clock()){return this.staticAircraft(now).map(a=>({id:'history-'+a.callsign,callsign:a.callsign,to:a.to,type:a.type,source:a.source,historical:true,kind:'ai',status:'Historique '+a.referenceDate+' '+new Date(a.referenceAt).toISOString().slice(11,16)+'Z · '+(a.motion==='pushback'?'repoussage simulé confirmé':a.motion==='taxi'?'roulage simulé confirmé':a.motion==='held'?'arrêt simulé sur voie':a.retained?'parking historique prolongé':'parking simulé')+(a.parkingEstimate?' · '+a.parkingEstimate:a.historyTier===2?' · horaire décalé':'')})).concat(this.native.rows(now));}
  diagnostics(user,now=this.clock()){

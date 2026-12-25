@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const geo = require('./geo');
+const HistoricalIfr = require('./history-ifr');
 
 // niveau de croisière réaliste selon la distance (pieds), arrondi au niveau impair/pair selon le sens
 function cruiseFeet(distNm, track) {
@@ -139,7 +140,11 @@ function writeHistoryNative(dir,f,c){
  const valid=p=>Number.isFinite(p?.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p?.lon)&&Math.abs(p.lon)<=180;
  const dep=f.fromA,arr=f.toA,end=f.end;
  if(!valid(dep)||!valid(arr)||!end||!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(f.callsign)||dep.icao===arr.icao)return null;
- if(f.role==='dep')return write(dir,'history-dep-'+f.callsign,dep,arr,{dep:end.name});
+ if(f.role==='dep'){
+  const p=write(dir,'history-dep-'+f.callsign,dep,arr,{dep:end.name});
+  const proof=HistoricalIfr.nativePlan(f,p);
+  return proof?{...p,historyIfrPlan:proof}:p;
+ }
  if(f.role!=='arr'||!valid(c)||!arr.ilsRunways?.includes(end.name)||c.n!==18)return null;
  const wps=[geo.dest(c,(end.hdg+180)%360,2),geo.dest(c,end.hdg,2)];
  const p=build(dep,arr,{arr:end.name},{alt:Math.round(c.alt),wps});

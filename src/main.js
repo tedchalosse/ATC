@@ -208,7 +208,7 @@ function onTx(m) {
   if (ambient) {
     ambientChain = ambientChain.then(() => p).then(buf => {
       if (epoch !== radioEpoch || !settings.hearOthers || ctl.plan !== plan || ctl.station !== m.role ||
-          ctl.current(ctl.lastUser).name !== m.station || Date.now() - m.at > 20000) return;
+          ctl.current(ctl.lastUser).name !== m.station || ctl.current(ctl.lastUser).freq !== m.freq || Date.now() - m.at > 20000) return;
       log(`[radio IA] ${m.station} | ${m.from || m.to} | ${buf ? 'audio prêt' : 'texte seul'} | ${m.text}`);
       send('tx', { msg, audio: buf ? buf.toString('base64') : null });
     }).catch(e => log('Radio IA : ' + e.message));

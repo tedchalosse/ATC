@@ -4,6 +4,7 @@ const geo = require('./geo');
 const P = require('./phrases');
 const { levelParts } = require('./traffic-level');
 const { radioGreeting } = require('./radio-greeting');
+const HistoricalIfr=require('./history-ifr');
 
 function historicalGroundMotion(a,apt,now){
   return a.source==='adsb-history'&&a.historical===true&&!a.nativeHistory&&a.airport===apt?.icao&&
@@ -32,7 +33,8 @@ function nearby(c, user, now) {
   const out = [];
   for (const a of c.aircraft || []) {
     // Les positions au sol n’impliquent aucune clairance ni destination connue.
-    if(a.source==='adsb-ground'||a.source==='adsb-history'&&!(role==='ground'&&historicalGroundMotion(a,apt,now)))continue;
+    const historicalDeparture=a.source==='adsb-history'&&role==='clearance'&&HistoricalIfr.contactDeparture(a,apt,now);
+    if(a.source==='adsb-ground'||a.source==='adsb-history'&&!historicalDeparture&&!(role==='ground'&&historicalGroundMotion(a,apt,now)))continue;
     if (!a.callsign || a.callsign === c.plan?.callsign || !Number.isFinite(a.lat) || !Number.isFinite(a.lon)) continue;
     if (a.seenAt && now - a.seenAt > 12000) continue;
     const dist = geo.nm(user, a);
@@ -40,7 +42,7 @@ function nearby(c, user, now) {
       if (dist > 80 || a.onGround || !Number.isFinite(a.alt) || a.alt < 6000 || a.gs < 80) continue;
     } else {
       if (!apt || geo.nm(a, apt) > (role === 'approach' ? 50 : role === 'departure' ? 40 : 12)) continue;
-      if (role === 'clearance' && (!a.onGround || a.gs > 2 || a.from !== apt.icao || a.arrived)) continue;
+      if (role === 'clearance' && !historicalDeparture && (!a.onGround || a.gs > 2 || a.from !== apt.icao || a.arrived)) continue;
       if (role === 'departure' || role === 'approach') {
         if (a.onGround || !Number.isFinite(a.alt) || a.gs < 60 || a.alt - (apt.alt || 0) > 20000) continue;
         if ((role === 'departure' ? a.from : a.to) !== apt.icao) continue;
@@ -70,14 +72,55 @@ function introduceCenter(c,station,callsign,report,now,instruction=[],user=c.las
   return true;
 }
 
+function historicalKey(c,station,a,e){
+  return contactKey(c,station,a.callsign)+'/hist-dep/'+e.hex+'/'+e.eventAt+'/'+a.objectId;
+}
+function historicalEligible(c,station,a,e){
+  if(!e||station.role!=='clearance'||station.apt!==e.from||!Number.isFinite(station.freq)||station.freq<118||station.freq>=137||
+     (c.aircraft||[]).filter(v=>v.callsign===a.callsign).length!==1)return false;
+  const phase=c.aiState.get(historicalKey(c,station,a,e))?.phase;
+  return !phase||phase==='standby'&&HistoricalIfr.hasNativePlan(a,e);
+}
+function historicalExchange(c,station,a,e,now){
+  if(!historicalEligible(c,station,a,e))return false;
+  const key=historicalKey(c,station,a,e),old=c.aiState.get(key),plan=HistoricalIfr.hasNativePlan(a,e),fr=station.lang==='fr';
+  const lang=station.lang,cs=P.callsign(a.callsign,lang),dest=P.airport(e.to,lang);
+  const proof=plan?'lat-msfs-native-ifr-plan':'adsb-history-endpoints';
+  const extra={simulated:true,historical:true,radioProvenance:proof};
+  const pilot=(parts,purpose)=>c.tx('ai',station,P.join(parts),{...extra,from:a.callsign,voiceKey:'pilot-'+a.callsign,purpose});
+  const control=(parts,purpose)=>c.tx('atc-ai',station,P.join([cs,',',...parts]),{...extra,to:a.callsign,purpose});
+  // Record before transmitting, so a synchronous UI listener cannot cause
+  // duplicates. This is radio chatter only: no controller or MSFS state change.
+  c.aiState.set(key,{at:now,phase:plan?'cleared':'standby'});
+  if(!old)pilot([station.name,',',cs,',',fr?'demandons clairance IFR pour':'request IFR clearance to',dest],'simulated-ai-ifr-request');
+  if(!plan){
+    control([fr?'attendez':'stand by'],'simulated-ai-ifr-standby');
+    return true;
+  }
+  // An abbreviated local simulation clearance based on the exact native
+  // aircraft's already written IFR plan, not an actual historical clearance.
+  // Do not announce a runway hint, SID, initial altitude or transponder.
+  const clearance=[fr?'autorisé à destination de':'cleared to',dest,',',fr?'selon le plan IFR de simulation':'via the simulated IFR flight plan'];
+  control(clearance,'simulated-ai-ifr-clearance');
+  pilot([...clearance,',',cs],'simulated-ai-ifr-readback');
+  return true;
+}
 function exchange(c, user, traffic, now) {
   const station = c.current(user);
   const role = station.role;
   const lang = station.lang, fr = lang === 'fr';
   const key = a => contactKey(c,station,a.callsign);
-  const pilots = traffic.filter(a => !hasContact(c,station,a.callsign));
-  pilots.sort((a,b)=>geo.nm(user,a)-geo.nm(user,b));
+  const departure=a=>role==='clearance'&&a.source==='adsb-history'?HistoricalIfr.contactDeparture(a,c.aptFor?.(c.stationAptKey||'dep'),now):null;
+  const pilots = traffic.filter(a => a.source==='adsb-history'?historicalEligible(c,station,a,departure(a)):!hasContact(c,station,a.callsign));
+  // The opportunity for an actual native departure is short; let it take
+  // precedence over requests which could only be answered "stand by".
+  const planAvailable=a=>HistoricalIfr.hasNativePlan(a,departure(a));
+  pilots.sort((a,b)=>Number(planAvailable(b))-Number(planAvailable(a))||geo.nm(user,a)-geo.nm(user,b));
   for (const a of pilots) {
+    if(a.source==='adsb-history'){
+      if(historicalExchange(c,station,a,departure(a),now))return true;
+      continue;
+    }
     const cs = P.callsign(a.callsign, lang);
     const call=(...parts)=>c.tx('ai',station,P.join([station.name,',',cs,',',...parts]),{from:a.callsign,voiceKey:'pilot-'+a.callsign});
     const control=(...parts)=>c.tx('atc-ai',station,P.join([cs,',',...parts]),{to:a.callsign});
