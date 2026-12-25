@@ -83,7 +83,7 @@ test('shared airport opt-in: one actual 29 NM report serves two disjoint modes, 
   assert.equal(a.observedAt,base);assert.equal(a.reused,true);assert.deepEqual(a.aircraft.map(a=>a.hex),['a10002']);
   assert.equal(calls,1);assert.equal(urls[0],'https://api.adsb.lol/v2/point/49.00970/2.54790/29');
   assert.equal((await s.sampleTerminal(hub)).status,'cooldown');assert.equal(calls,1);
-  assert.deepEqual(s.diagnostics(),{sharedAirport:'LFPG',sharedRequests:1,sharedReuses:1,used:1,limit:400,limited:false,sharedPaused:false,lastSharedAt:base});
+  const {departures,...diagnostics}=s.diagnostics();assert.deepEqual(diagnostics,{sharedAirport:'LFPG',sharedRequests:1,sharedReuses:1,used:1,limit:400,limited:false,sharedPaused:false,lastSharedAt:base});assert.equal(departures.transitions,0);assert.equal(departures.frameAt,base);
   t+=41_000;const term=await s.sampleTerminal(hub);assert.equal(term.reused,false);const ground=await s.sampleGround(hub);assert.equal(ground.reused,true);assert.equal(term.observedAt,ground.observedAt);assert.equal(calls,2);
 });
 test('unshared mode retains radius 5/29 and per-mode source rate; opt-out invalidates shared snapshot',async()=>{

@@ -250,8 +250,16 @@ function renderTrafficDiagnostic() {
     }
     const q=tInfo?.sourceSnapshot;
     if(q&&(tInfo?.ground?.enabled||tInfo?.terminal?.enabled||tInfo?.cruise?.enabled)){
-      hint.push('Source publique ADS-B : '+q.used+'/'+q.limit+' requêtes aujourd’hui'+(q.limited?' · quota/délai fournisseur atteint':'')+
+      hint.push('Source publique ADS-B : '+q.used+'/'+q.limit+' requêtes (budget local, session du jour UTC)'+(q.limited?' · quota/délai fournisseur atteint':'')+
         (q.sharedAirport?' · lecture commune '+q.sharedAirport+' : '+q.sharedRequests+' requêtes, '+q.sharedReuses+' lectures réutilisées (même horodatage)'+(Number.isFinite(q.lastSharedAt)?' · dernier relevé '+new Date(q.lastSharedAt).toISOString().slice(11,19)+'Z':'')+(q.sharedPaused?' · retour temporaire aux lectures séparées':''):''));
+    }
+    const departures=q?.departures;
+    if(departures?.airport&&Number.isFinite(departures.frameAt)){
+      hint.push('Départs ADS-B '+departures.airport+' (observations seules, aucun avion créé par ce suivi) : '+
+        departures.transitions+' transition(s) réelle(s) sol → montée depuis activation locale, '+departures.active+' suivi(s) frais · '+(departures.coverageFresh?'dernier relevé : '+departures.ground+' au sol, '+departures.lowAir+' bas en vol (pas tous des départs)':'relevé ancien, couverture actuelle inconnue'));
+      for(const row of departures.rows||[])hint.push(row.callsign+' '+row.type+' · '+(row.runway?'axe piste compatible '+row.runway:'piste non confirmée')+
+        ' · '+row.alt+' ft géom. · '+row.points+' points observés · '+(row.status==='observed'?'suivi ADS-B':'suivi interrompu, dernier écho')+
+        ' '+new Date(row.lastAt).toISOString().slice(11,19)+'Z · '+(row.msfsConfirmed?'position MSFS live recoupée':'ADS-B seulement, aucune position MSFS recoupée'));
     }
     const h=tInfo?.history;
     if(h?.enabled)hint.push('Historique FlyItalyADSB : '+(h.icao||'aéroport du plan')+' · '+historyLabel(h));

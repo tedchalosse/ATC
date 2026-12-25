@@ -2,6 +2,7 @@
 // Observations civiles pour la simulation uniquement. Source publique :
 // https://www.adsb.lol/docs/open-data/api (ODbL 1.0, pas de clé).
 const geo=require('./geo');
+const {DepartureObservation}=require('./departure-observation');
 const HOST = 'https://api.adsb.lol';
 const RADIUS_NM = 10;
 const MAX_BYTES = 192 * 1024;
@@ -63,6 +64,7 @@ class LiveRunwaySource {
     this.bucket=-1;
     this.count=0;
     this.sharedAirport=null;
+    this.departureObservation=new DepartureObservation();
     this.sharedEpoch=0;
     this.sharedCache=null;
     this.sharedPauseUntil=0;
@@ -78,18 +80,20 @@ class LiveRunwaySource {
   setSharedAirport(icao) {
     const next=typeof icao==='string'&&/^[A-Z0-9]{4}$/.test(icao)?icao:null;
     if(next===this.sharedAirport)return;
-    this.sharedEpoch++;this.sharedAirport=next;this.sharedCache=null;this.sharedPauseUntil=0;
+    this.sharedEpoch++;this.sharedAirport=next;this.sharedCache=null;this.sharedPauseUntil=0;this.departureObservation.reset();
   }
-  diagnostics() {
+  diagnostics(msfs=[]) {
     const now=this.now();this.rollDay(now);
     return {sharedAirport:this.sharedAirport,sharedRequests:this.sharedRequests,sharedReuses:this.sharedReuses,
       used:this.count,limit:LOCAL_DAILY_MAX,limited:now<this.limitedUntil||this.count>=LOCAL_DAILY_MAX,
       sharedPaused:!!this.sharedAirport&&now<this.sharedPauseUntil,
-      lastSharedAt:this.sharedCache?.observedAt??null};
+      lastSharedAt:this.sharedCache?.observedAt??null,
+      departures:this.sharedAirport&&!this.sharedPauseUntil?this.departureObservation.view(now,msfs):null};
   }
   async sharedView(apt,role) {
     const t=this.now();this.rollDay(t);
     if(this.sharedAirport!==apt?.icao||t<this.sharedPauseUntil)return null;
+    if(this.sharedPauseUntil)this.sharedPauseUntil=0;
     const cached=this.sharedCache;
     if(cached&&cached.icao===apt.icao&&!cached.used.has(role)&&
       finite(cached.observedAt,t-SHARED_MAX_AGE,t+3000)&&t-cached.receivedAt>=0&&t-cached.receivedAt<=SHARED_MAX_AGE){
@@ -102,10 +106,11 @@ class LiveRunwaySource {
     if(sample.status==='unavailable'){
       // A dense airport can exceed the existing 1 MiB cap. Fall back to the
       // narrow independent modes after the source's ordinary failure delay.
-      this.sharedCache=null;this.sharedPauseUntil=this.now()+SHARED_FAILURE_PAUSE;
+      this.sharedCache=null;this.sharedPauseUntil=this.now()+SHARED_FAILURE_PAUSE;this.departureObservation.reset();
       return {...sample,shared:true};
     }
     if(sample.status!=='ok')return {...sample,shared:true};
+    this.departureObservation.ingest(apt,sample.traceRows,sample.observedAt,this.now());
     this.sharedCache={icao:apt.icao,observedAt:sample.observedAt,receivedAt:this.now(),views:sample.views,used:new Set([role])};
     return {...sample.views[role],shared:true,reused:false};
   }
@@ -156,7 +161,7 @@ class LiveRunwaySource {
       const observedAt=Number.isFinite(n) ? Math.round(n<100_000_000_000?n*1000:n) : received;
       if(!finite(observedAt,received-60_000,received+10_000))throw Error('ADS-B stale');
       if(mode.shared){
-        const ground=[],terminal=[],presentHex=new Set(),rowsByHex=new Map(),ambiguous=new Set();
+        const ground=[],terminal=[],traceRows=[],presentHex=new Set(),rowsByHex=new Map(),ambiguous=new Set();
         let groundReceived=0;
         for(const row of raw.ac){
           // The broad snapshot must not widen the existing ground coverage.
@@ -169,6 +174,8 @@ class LiveRunwaySource {
           if(!a||(Number(row.dbFlags)&13)!==0||typeof row.flight!=='string'||row.flight.length>16)continue;
           a.flight=row.flight.trim().toUpperCase();
           if(typeof row.t==='string'&&/^[A-Z0-9]{2,4}$/.test(row.t))a.t=row.t;
+          if(finite(row.true_heading,0,360))a.true_heading=row.true_heading;
+          traceRows.push(a);
           const role=local&&a.alt_baro==='ground'?'ground':finite(a.alt_baro-mode.elevation,2600,10000)&&geo.nm(a,apt)<=29?'terminal':null;
           if(!role)continue;
           if(role==='ground'&&finite(row.true_heading,0,360))a.true_heading=row.true_heading;
@@ -187,7 +194,7 @@ class LiveRunwaySource {
         }
         // Never reconstruct a timestamp. Each view is a literal projection
         // of the same received report; downstream freshness filters remain.
-        return {status:'ok',observedAt,views:{
+        return {status:'ok',observedAt,traceRows,views:{
           ground:{status:'ok',aircraft:ground,observedAt,groundReceived,presentHex:[...presentHex]},
           terminal:{status:'ok',aircraft:terminal,observedAt}
         }};

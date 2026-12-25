@@ -450,6 +450,7 @@ function state() {
     traffic: {
       diagnostics:trafficDiag,
       performance: frameStats || null, enabled: settings.traffic,
+      sourceSnapshot:liveRunwaySource.diagnostics(visible),
       cruise: {enabled:settings.liveCruiseTraffic,status:cruise?.status,confirmed:adsbRows.length,sample:cruise?.sampleSummary||null},
       terminal: {enabled:settings.liveTerminalTraffic,status:terminal?.status,observed:terminal?.observed||0,confirmed:terminalRows.length},
       ground:{enabled:settings.liveGroundTraffic,icao:ground?.airportIcao||null,status:ground?.status,observed:ground?.observed||0,confirmed:groundRows.length,sample:ground?.sampleStats||null},
