@@ -89,7 +89,7 @@ app.whenReady().then(async () => {
     new Promise((_,reject)=>setTimeout(()=>reject(new Error('Capture Radio en attente après 10 s')),10000))
   ]);
   assert.ok(!screenshot.isEmpty(),'Capture Radio vide');
-  fs.writeFileSync('dist/preview-radio/radio-test96-compact.png',screenshot.toPNG());
+  fs.writeFileSync('dist/preview-radio/radio-test97-1280x720.png',screenshot.toPNG());
   console.log('Electron : capture Radio enregistrée.');
   await win.webContents.executeJavaScript(`(() => {
     document.querySelector('[data-tab="radio"]').click();
@@ -109,7 +109,7 @@ app.whenReady().then(async () => {
   // Une fenêtre non visible peut suspendre les frames après capturePage sous Windows CI.
   win.showInactive();
   const bounded = (promise,label) => Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error(label+' : délai dépassé')),12000))]);
-  for (const [width,height] of [[1920,1080],[1440,900],[1280,720],[920,590],[768,550]]) {
+  for (const [width,height] of [[1920,1080],[1440,900],[1278,833],[1280,720],[1150,700],[920,590],[768,550]]) {
     console.log('Electron : validation '+width+'×'+height);
     await bounded(viewport(width,height),'Dimensions CSS '+width);
     await new Promise(resolve=>setTimeout(resolve,150));
@@ -122,7 +122,7 @@ app.whenReady().then(async () => {
         const fit = () => document.scrollingElement.scrollHeight <= innerHeight &&
           document.scrollingElement.scrollWidth <= innerWidth && scrollY === 0;
         const summaries = Array.from(document.querySelectorAll('.radio-tools summary'));
-        const wide = innerWidth >=1320 && innerHeight >=780;
+        const wide = innerWidth >=1150 && innerHeight >=700;
         const tools = ['loadPlan','atisDep','qTitle'].map((id,i) => {
           if(wide) {
             const control=document.getElementById(id);
@@ -181,7 +181,30 @@ app.whenReady().then(async () => {
   assert.ok(wideTaxi,'Carte de roulage centrale réelle (fixture locale)');
   console.log('Electron : carte de roulage centrale validée, capture en cours');
   const preview=await bounded(devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,fromSurface:true,clip:{x:0,y:0,width:1672,height:941,scale:1}}),'Capture centre de contrôle');
-  fs.writeFileSync('dist/preview-radio/centre-test96.png',Buffer.from(preview.data,'base64'));
+  fs.writeFileSync('dist/preview-radio/centre-test97.png',Buffer.from(preview.data,'base64'));
+  // Régression utilisateur : fenêtre native ~1278×833, plan SimBrief chargé,
+  // simulateur éteint. Même centre à trois colonnes ; aucune fausse position.
+  await bounded(viewport(1278,833),'Taille fenêtre utilisateur');
+  await win.webContents.executeJavaScript(`(()=>{window.api.testPreflightPreview();document.getElementById('chat').querySelectorAll('.bub').forEach(e=>e.remove());document.getElementById('latTestBadge').textContent='DONNÉES DE TEST · PRÉVOL';})()`);
+  await new Promise(resolve=>setTimeout(resolve,300));
+  const preflight=await win.webContents.executeJavaScript(`(()=>{
+    const e=id=>document.getElementById(id);
+    return innerWidth===1278&&innerHeight===833&&document.body.classList.contains('lat-wide')
+     && !e('latCentre').hidden&&!e('groundMini').hidden&&e('groundMini').closest('#latRadarHome')!==null
+     && photoLayer?.image&&e('miniTaxiStatus').textContent.includes('MSFS non connecté')
+     && e('latGroundFollow').disabled&&e('latTrafficCount').textContent==='En attente du simulateur'
+     && !e('latTrafficCards').textContent.includes('STALE123')&&document.querySelector('.top .tabs')!==null
+     && document.scrollingElement.scrollHeight<=innerHeight;
+  })()`);
+  assert.ok(preflight,'Même centre LAT à 1278×833, sans MSFS et sans fausse télémétrie');
+  const actualSize=await bounded(devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,fromSurface:true,clip:{x:0,y:0,width:1278,height:833,scale:1}}),'Capture taille réelle, prévol');
+  fs.writeFileSync('dist/preview-radio/centre-test97-1278-prevol.png',Buffer.from(actualSize.data,'base64'));
+  await win.webContents.executeJavaScript(`window.api.testCentrePreview();document.getElementById('latTestBadge').textContent='DONNÉES DE TEST · CONNECTÉ'`);
+  await new Promise(resolve=>setTimeout(resolve,200));
+  const connectedActual=await win.webContents.executeJavaScript(`!document.getElementById('groundMini').hidden && document.getElementById('groundMini').closest('#latRadarHome')!==null && document.getElementById('latTrafficCards').textContent.includes('LAT5486')`);
+  assert.ok(connectedActual,'Même disposition à la taille de Ted avec le simulateur connecté');
+  const liveSize=await bounded(devtools.sendCommand('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,fromSurface:true,clip:{x:0,y:0,width:1278,height:833,scale:1}}),'Capture taille réelle, roulage');
+  fs.writeFileSync('dist/preview-radio/centre-test97-1278-roulage.png',Buffer.from(liveSize.data,'base64'));
   await win.webContents.executeJavaScript(`document.getElementById('radioBackdrop').hidden=false; document.getElementById('latTestBadge')?.remove(); window.api.testConnection(true)`);
   await viewport(768,550);
   const automatic = await win.webContents.executeJavaScript(`(() => {

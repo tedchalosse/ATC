@@ -568,7 +568,7 @@ app.whenReady().then(async () => {
   // La vue aérienne est un fond cartographique indépendant, jamais une source de navigation ATC.
   ipcMain.handle('airport-photo', (_e, icao) => {
     const apt=ctl?.plan&&[ctl.plan.origin,ctl.plan.dest].find(a=>a.icao===icao);
-    if(!sim?.connected||!apt)return {ok:false,status:'Vue aérienne : chargez un vol MSFS'};
+    if(!apt)return {ok:false,status:'Vue aérienne : chargez un plan SimBrief'};
     return loadAirportPhoto(apt);
   });
   ipcMain.handle('airport-map', (_e, icao) => {

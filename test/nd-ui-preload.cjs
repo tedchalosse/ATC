@@ -21,6 +21,14 @@ contextBridge.exposeInMainWorld('api',{
   onTx:()=>{}, onUpdate:()=>{}, onState:fn=>{stateListener=fn;},
   state:()=>Promise.resolve(state(true)),
   testConnection:connected=>{previewActive=false;stateListener(state(connected));},
+  testPreflightPreview:()=>{
+    previewActive=true;
+    const s=state(false);
+    s.planApts={dep:{icao:'LFPG',lat:49.015,lon:2.56},arr:{icao:'EHAM',lat:52.308,lon:4.764}};
+    s.atc={phase:'gate',phaseLabel:'À la porte',station:{name:'Prévol'},next:{name:'Sol'},plan:{callsign:'LAT5486',origin:{icao:'LFPG',lat:49.015,lon:2.56},dest:{icao:'EHAM',lat:52.308,lon:4.764},aircraft:'A320',initialFl:310,steps:[]},depRwy:'26R',arrRwy:'27'};
+    s.traffic.flights=[{callsign:'STALE123',type:'A320',source:'adsb',status:'Ancienne position'}];
+    stateListener(s);
+  },
   testCentrePreview:()=>{
     previewActive=true;
     const s=state(true),now=Date.now();

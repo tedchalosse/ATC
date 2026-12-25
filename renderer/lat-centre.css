@@ -21,7 +21,7 @@ body:has(#radioBackdrop:not([hidden])){background:var(--flight-bg)}
 #radio .head h1,#radio .nd-top h2{font-size:18px}
 #radio .lat-flight-box{display:none}
 #radio .lat-centre{min-width:0;min-height:0}
-@media(min-width:1320px) and (min-height:780px){
+@media(min-width:1150px) and (min-height:700px){
  body.lat-wide #radio .radio-layout{grid-template-columns:minmax(0,29fr) minmax(0,45fr) minmax(0,26fr);gap:10px}
  body.lat-wide #radio .lat-flight-box{display:block;max-width:290px}
  body.lat-wide #radio .freq .pills{gap:6px;flex-wrap:nowrap}
@@ -78,7 +78,7 @@ body > .top {
 }
 body > .top .brand {text-shadow:0 2px 6px #000}
 body > .top .pill {background:rgba(13,36,61,.93)}
-@media(min-width:1320px) and (min-height:780px){
+@media(min-width:1150px) and (min-height:700px){
   body.lat-wide > .top { min-height:clamp(86px,12.5vh,132px);padding:13px 22px; }
   body.lat-wide > .top .brand { align-self:center; }
   body.lat-wide > .top .lat-logo {width:47px;height:47px}
@@ -90,7 +90,7 @@ body > .top .pill {background:rgba(13,36,61,.93)}
 
 /* Version fidèle à la maquette approuvée : bandeau navigation, bande vol,
    trois colonnes, grand PTT, carte centrale et instruments à droite. */
-@media(min-width:1320px) and (min-height:780px){
+@media(min-width:1150px) and (min-height:700px){
  body.lat-wide > .top {
    display:grid;grid-template-columns:minmax(275px,1fr) auto minmax(250px,1fr);
    min-height:clamp(94px,13.4vh,146px);gap:10px;padding:12px 20px;
@@ -193,7 +193,7 @@ body > .top .pill {background:rgba(13,36,61,.93)}
 /* Détails graphiques rapprochés de la première maquette. Les SVG sont
    purement décoratifs, tous les contrôles conservent leurs identifiants. */
 .lat-logo-large,.lat-ui-icon,.lat-ptt-label small{display:none}
-@media(min-width:1320px) and (min-height:780px){
+@media(min-width:1150px) and (min-height:700px){
  body.lat-wide > .top{
    min-height:clamp(92px,13.2vh,139px);
    background:linear-gradient(180deg,rgba(6,15,34,.58),rgba(6,15,34,.08) 75%,rgba(6,15,34,.24)),url('assets/identity-tour-controle.webp') center 43.5%/cover no-repeat;
@@ -256,7 +256,7 @@ body > .top .pill {background:rgba(13,36,61,.93)}
  body.lat-wide #radio .radio-clearance .kv b{font-size:16px}
 }
 
-@media(min-width:1320px) and (min-height:780px){
+@media(min-width:1150px) and (min-height:700px){
  body.lat-wide #radio .freq .box:last-child{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
  body.lat-wide #radio .freq .box:last-child .lbl{margin:0}
  body.lat-wide #radio .radio-clearance{max-height:230px}
@@ -270,8 +270,91 @@ body > .top .pill {background:rgba(13,36,61,.93)}
 /* Rouge LAT premium : moins saturé, contraste blanc conservé. */
 :is(#radio,#radar) .ptt:not(.rec){background:#b51638;border-color:#c63e59;color:#fff}
 .tabs .tab.on{border-bottom-color:#b7193b}
-@media(min-width:1320px) and (min-height:780px){
+@media(min-width:1150px) and (min-height:700px){
  body.lat-wide > .top .tabs .tab.on{border-bottom-color:#b7193b}
  body.lat-wide #radio .radio-compose #ptt:not(.rec){background:linear-gradient(180deg,#bd2143,#9e1230);border-color:#c44760;color:white}
  body.lat-wide #radio .radio-tools .radio-tool-panel #loadPlan{background:#b51638;border-color:#c44760;color:white}
+}
+
+/* Même centre LAT sur les écrans de 1280 px : réduction des espacements,
+   jamais de retour à l’ancien bureau à deux colonnes à cette résolution. */
+@media(min-width:1150px) and (max-width:1399px) and (min-height:700px){
+ body.lat-wide > .top{grid-template-columns:minmax(245px,1.05fr) auto minmax(202px,1fr);padding:8px 13px;gap:6px;min-height:clamp(78px,11vh,99px)}
+ body.lat-wide > .top .lat-logo-large{width:93px}
+ body.lat-wide > .top .brand .name{font-size:clamp(12px,1.22vw,17px)}
+ body.lat-wide > .top .brand .sub{font-size:9px}
+ body.lat-wide > .top .tabs{gap:4px}
+ body.lat-wide > .top .tabs .tab{font-size:13px;padding:8px 6px}
+ body.lat-wide > .top > .pills{gap:3px}
+ body.lat-wide > .top > .pills .pill{font-size:10px;padding:4px 5px}
+ body.lat-wide > .top .sound-strip input{width:64px}
+ body.lat-wide #radio .freq{grid-template-columns:minmax(0,1.6fr) minmax(0,1.35fr) minmax(0,.71fr) minmax(0,.77fr);gap:4px;padding:4px 7px;min-height:50px}
+ body.lat-wide #radio #latFlightBrief{font-size:clamp(12px,1.2vw,17px)}
+ body.lat-wide #radio #latFlightType{font-size:12px;padding-left:4px}
+ body.lat-wide #radio .freq .lat-flight-box{gap:5px}
+ body.lat-wide #radio .freq .mhz{font-size:40px}
+ body.lat-wide #radio .radio-active .lbl{font-size:10px}
+ body.lat-wide #radio .radio-active{gap:3px;padding-left:6px}
+ body.lat-wide #radio .radio-active-line{gap:3px}
+ body.lat-wide #radio .freq .nm{font-size:9px}
+ body.lat-wide #radio .freq .box{padding:1px 5px}
+ body.lat-wide #radio .freq .box b{font-size:12px}
+ body.lat-wide #radio .freq .box .lbl{font-size:9px}
+ body.lat-wide #radio .freq .box:last-child b{font-size:15px}
+ body.lat-wide #radio .freq .box:last-child .lbl{font-size:11px}
+ body.lat-wide #radio .radio-layout{gap:7px;grid-template-columns:minmax(0,26fr) minmax(0,49fr) minmax(0,25fr)}
+ body.lat-wide #radio .radio-tools{gap:6px}
+ body.lat-wide #radio .head,body.lat-wide #radio #latRadarHome .nd-top{padding:8px;min-height:37px}
+ body.lat-wide #radio :is(.head h1,.nd-top h2,.radio-tools summary,.radio-clearance h2){font-size:16px}
+ body.lat-wide #radio .lat-ui-icon{width:18px;height:18px;margin-right:5px}
+ body.lat-wide #radio .head::after,body.lat-wide #radio .radio-tools summary::before,body.lat-wide #radio .radio-clearance h2::after{width:21px;height:10px}
+ body.lat-wide #radio .chat{padding:8px;gap:6px}
+ body.lat-wide #radio .bub{padding:7px 8px}
+ body.lat-wide #radio .bub .who{font-size:10px;margin-bottom:3px;gap:4px}
+ body.lat-wide #radio .radio-message{font-size:13px}
+ body.lat-wide #radio .radio-compose{padding:8px;gap:5px}
+ body.lat-wide #radio .radio-compose #ptt:not(.rec){height:clamp(47px,7vh,60px);min-height:45px;font-size:19px}
+ body.lat-wide #radio .lat-ptt-label small{font-size:10px}
+ body.lat-wide #radio .radio-compose #ptt .lat-ui-icon{width:23px;height:23px}
+ body.lat-wide #radio .radio-compose #msg{font-size:12px;padding:6px}
+ body.lat-wide #radio .radio-compose #sugg{max-height:58px}
+ body.lat-wide #radio .sugg button{font-size:11px;min-height:24px;padding:4px 6px}
+ body.lat-wide #radio .radio-tools summary{padding:6px 8px}
+ body.lat-wide #radio .radio-tools .radio-tool-panel{max-height:clamp(112px,17vh,155px);padding:6px 8px}
+ body.lat-wide #radio .radio-tools details:nth-of-type(2) .radio-tool-panel{max-height:72px}
+ body.lat-wide #radio .radio-tools details:nth-of-type(3) .radio-tool-panel{max-height:75px}
+ body.lat-wide #radio .radio-tools .radio-tool-panel #loadPlan{min-height:30px;font-size:13px}
+ body.lat-wide #radio #planBox .lat-route{font-size:20px}
+ body.lat-wide #radio #planBox .lat-plan-id{font-size:11px}
+ body.lat-wide #radio .radio-clearance{max-height:185px}
+ body.lat-wide #radio .radio-clearance h2{padding:6px 8px}
+ body.lat-wide #radio .radio-clearance .kv{padding:0 7px}
+ body.lat-wide #radio .radio-clearance .kv div{padding:4px 1px}
+ body.lat-wide #radio .radio-clearance .kv span{font-size:10px}
+ body.lat-wide #radio .radio-clearance .kv b{font-size:13px}
+ body.lat-wide #radio .lat-contact{padding:6px;gap:2px}
+ body.lat-wide #radio .lat-contact b{font-size:12px}
+ body.lat-wide #radio .lat-contact span{font-size:10px}
+ body.lat-wide #radio .lat-contact small{font-size:9px}
+ body.lat-wide #radio .lat-traffic-cards{padding:5px;gap:4px}
+ body.lat-wide #radio .lat-traffic-heading{padding:5px 7px}
+ body.lat-wide #radio .lat-traffic-heading h2{font-size:13px}
+ body.lat-wide #radio #latRadarHome #latGroundControls{top:43px;right:6px;gap:3px}
+ body.lat-wide #radio #latRadarHome #latGroundControls .btn{min-width:34px;min-height:30px;font-size:16px}
+ body.lat-wide #radio #latRadarHome #latGroundControls :is(#latGroundAirport,#latGroundFollow){max-width:52px;font-size:10px}
+}
+
+@media(min-width:1150px) and (max-width:1399px) and (min-height:700px){
+ body.lat-wide #radio .radio-display{background:#0b223c}
+}
+@media(min-width:1150px) and (max-height:765px){
+ body.lat-wide > .top{min-height:73px;padding-block:6px}
+ body.lat-wide #radio .radio-tools .radio-tool-panel{max-height:109px}
+ body.lat-wide #radio .radio-tools details:nth-of-type(2) .radio-tool-panel{max-height:59px}
+ body.lat-wide #radio .radio-tools details:nth-of-type(3) .radio-tool-panel{max-height:65px}
+ body.lat-wide #radio .radio-clearance{max-height:164px}
+ body.lat-wide #radio .radio-clearance .kv div{padding:3px 1px}
+ body.lat-wide #radio .radio-compose #ptt:not(.rec){height:43px;min-height:43px}
+ body.lat-wide #radio .radio-compose{padding:6px;gap:4px}
+ body.lat-wide #radio .radio-compose #sugg{max-height:45px}
 }

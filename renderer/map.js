@@ -48,8 +48,8 @@ function updateTrafficSelection(user, contacts) {
 function mapAirports() {
   const { airports = {}, planApts = {} } = S;
   const planned = planApts || {};
-  const dep = validPos(airports.dep) ? airports.dep : planned.dep;
-  const arr = validPos(airports.arr) ? airports.arr : planned.arr;
+  const dep = !S.sim.connected&&validPos(planned.dep)?planned.dep:validPos(airports.dep) ? airports.dep : planned.dep;
+  const arr = !S.sim.connected&&validPos(planned.arr)?planned.arr:validPos(airports.arr) ? airports.arr : planned.arr;
   return [dep, arr].filter(validPos).filter((a, i, all) => all.findIndex(b => a.icao === b.icao) === i);
 }
 function routePts() {
@@ -84,7 +84,7 @@ function mapGeo(x, y) {
 let airportLayer = null;
 let photoLayer=null;
 function getPhotoLayer(apt){
-  if(!apt||!S.sim.connected||!S.atc?.plan||!window.api.airportPhoto||typeof document==='undefined'||!document.body.classList.contains('lat-wide'))return null;
+  if(!apt||!S.atc?.plan||!window.api.airportPhoto||typeof document==='undefined'||!document.body.classList.contains('lat-wide'))return null;
   const key=apt.icao+':'+apt.lat+':'+apt.lon;
   if(photoLayer?.key!==key){
     const layer={key,status:'Vue aérienne IGN : chargement…',image:null,bounds:null};
@@ -197,18 +197,18 @@ function drawGround(mini = false) {
   const c = cv.getContext('2d');
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   view.width = w; view.height = h;
-  const user = validPos(S.sim.user) ? S.sim.user : null;
+  const user = validPos(S.sim.user)&&(!mini||S.sim.connected) ? S.sim.user : null;
   const apt = nearbyAirport(user), route = routePts(), tod = S.tod;
   const surface = !!apt && view.mode !== 'route' && (view.mode === 'airport' || !user || user.onGround);
   const showRoute = route.length > 1 && (view.mode === 'route' || (!surface && !user?.onGround));
-  const layer = surface ? getAirportLayer(apt) : null;
+  const layer = surface&&(!mini||S.sim.connected) ? getAirportLayer(apt) : null;
   const photo=mini&&surface?getPhotoLayer(apt):null;
   const assigned = S.atc?.taxi;
   // Une route de départ peut encore être mémorisée si MSFS ne fournit pas
   // de trajet vers le poste à l’arrivée : ne pas la réafficher dans Radio.
   const relevant = !mini || (S.atc?.phase === 'parking'
     ? assigned?.to?.startsWith('poste ') : assigned?.to?.startsWith('piste '));
-  const taxi = surface && relevant && assigned?.points?.length > 1 ? assigned : null;
+  const taxi = surface && relevant && assigned?.points?.length > 1 && (!mini||S.sim.connected) ? assigned : null;
   const zoom = Math.min(w, h);
   if (view.mode === 'follow' && user) {
     centerMap(user, view);
@@ -228,7 +228,7 @@ function drawGround(mini = false) {
   if (view.lat == null && (apt || route[0])) centerMap(apt || route[0], view);
   const hasCenter = view.lat != null && !!(user || apt || route.length);
   if (mini) {
-    const hint = !apt ? 'Plan d’aéroport indisponible'
+    const hint = !apt ? 'Plan d’aéroport indisponible' : !S.sim.connected ? 'Aperçu de l’aéroport SimBrief · MSFS non connecté'
       : layer?.geometry ? localReference(user, layer.geometry) || 'Plan au sol MSFS'
       : layer?.failed || S.mapAirports?.[apt.icao] === 'missing' ? 'Voies et postes indisponibles'
       : 'Chargement du plan au sol MSFS…';
@@ -380,7 +380,7 @@ function drawGround(mini = false) {
 
   if(mini&&apt&&photo?.image){const [x,y]=pixel(apt);label(apt.icao,x+11,y-20,'#fff','#102a45','700 16px Segoe UI');}
   const planeSymbol=(ctx,x,y,heading,color,scale=1)=>{ctx.save();ctx.translate(x,y);ctx.rotate(heading*Math.PI/180);ctx.scale(scale,scale);ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(0,-14);ctx.lineTo(3,-4);ctx.lineTo(13,2);ctx.lineTo(13,5);ctx.lineTo(3,3);ctx.lineTo(3,9);ctx.lineTo(7,12);ctx.lineTo(7,14);ctx.lineTo(0,12);ctx.lineTo(-7,14);ctx.lineTo(-7,12);ctx.lineTo(-3,9);ctx.lineTo(-3,3);ctx.lineTo(-13,5);ctx.lineTo(-13,2);ctx.lineTo(-3,-4);ctx.closePath();ctx.fill();ctx.restore();};
-  for (const a of mini ? S.aircraft || [] : tracked) {
+  for (const a of mini ? (S.sim.connected?S.aircraft || []:[]) : tracked) {
     if (a.onGround && ppn < 25 || !validPos(a)) continue;
     const [x,y] = pixel(a);
     if (!visible(x,y,5)) continue;

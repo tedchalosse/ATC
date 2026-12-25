@@ -58,7 +58,7 @@ const latTools = latAside.querySelector('.radio-tools');
 const latClearance = latAside.querySelector('.radio-clearance');
 const latRadar = latAside.querySelector('.nd-card');
 const latDetails = [...latTools.querySelectorAll('details')];
-const latWideViewport = matchMedia('(min-width:1320px) and (min-height:780px)');
+const latWideViewport = matchMedia('(min-width:1150px) and (min-height:700px)');
 let latWide = null;
 function applyLatLayout() {
   const wide = latWideViewport.matches;
@@ -81,7 +81,20 @@ function applyLatLayout() {
     $('latCentre').hidden = true;
     latDetails.forEach(detail => { detail.open = false; detail.setAttribute('name','radio-tools'); });
   }
-  $('latGroundControls').hidden = !wide || !showTaxiMini;
+  updateMiniView(S);
+}
+function updateMiniView(s) {
+  const planned=s?.atc?.plan?.origin;
+  // No position or aircraft is fabricated: the preflight picture is the
+  // planned airport, not a simulator observation.
+  const staticPreview=!!(latWide&&s&&!s.sim.connected&&planned?.icao&&Number.isFinite(s.planApts?.dep?.lat??planned.lat)&&Number.isFinite(s.planApts?.dep?.lon??planned.lon));
+  const next=!!(s&&taxiMiniActive(s.sim,s.atc?.phase))||staticPreview;
+  if(staticPreview&&(!showTaxiMini||miniMapView.mode!=='airport')){miniMapView.mode='airport';miniMapView.auto=true;}
+  showTaxiMini=next;
+  for(const id of ['miniTaxiTitle','miniTaxiHint','groundMini','miniTaxiStatus'])$(id).hidden=!showTaxiMini;
+  for(const id of ['miniRadarTitle','miniRadarControls','ndMini','ndMiniStatus'])$(id).hidden=showTaxiMini;
+  $('latGroundControls').hidden=!latWide||!showTaxiMini;
+  $('latGroundFollow').disabled=staticPreview;
 }
 applyLatLayout();
 latWideViewport.addEventListener('change',()=> { applyLatLayout(); requestAnimationFrame(renderND); });
@@ -485,9 +498,7 @@ function render(s) {
   const t = s.sim.user ? s.sim.user.simTime : Date.now();
   $('clock').textContent = hm(t) + ' UTC' + (s.sim.user ? '' : ' (PC)');
   const a = s.atc || {};
-  showTaxiMini = taxiMiniActive(s.sim, a.phase);
-  for (const id of ['miniTaxiTitle','miniTaxiHint','groundMini','miniTaxiStatus']) $(id).hidden = !showTaxiMini;
-  for (const id of ['miniRadarTitle','miniRadarControls','ndMini','ndMiniStatus']) $(id).hidden = showTaxiMini;
+  updateMiniView(s);
   const p = a.plan;
   const radioPlan = p ? [p.callsign, p.origin.icao, p.dest.icao].join('/') : null;
   if (radioPlan !== lastRadioPlan) {
