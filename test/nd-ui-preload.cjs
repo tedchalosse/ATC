@@ -50,10 +50,10 @@ contextBridge.exposeInMainWorld('api',{
     s.traffic.flights=[{callsign:'STALE123',type:'A320',source:'adsb',status:'Ancienne position'}];
     stateListener(s);
   },
-  testCentrePreview:()=>{
+  testCentrePreview:(offset=0)=>{
     previewActive=true;
     const s=state(true),now=Date.now();
-    Object.assign(s.sim.user,{lat:49.008,lon:2.536,hdg:90,magHdg:89,alt:390,ialt:390,gs:12,onGround:true});
+    Object.assign(s.sim.user,{lat:49.008+offset,lon:2.536,hdg:90,magHdg:89,alt:390,ialt:390,gs:12,onGround:true});
     s.airports.dep={icao:'LFPG',lat:49.015,lon:2.56,runways:[]};
     s.mapAirports={LFPG:'ready'};
     Object.assign(s.atc,{phase:'taxi',phaseLabel:'Roulage',station:{freq:121.850,name:'Tour · exemple'},next:{name:'Sol · exemple',freq:121.625},

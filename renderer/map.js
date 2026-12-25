@@ -76,9 +76,43 @@ function mapPixel(p, view) {
   const [x, y] = offset(p, view);
   return [view.width / 2 + x * view.zoom, view.height / 2 - y * view.zoom];
 }
-function mapGeo(x, y) {
-  return { lon: mapView.lon + (x - mapView.width / 2) / (60 * lonScale(mapView.lat) * mapView.zoom),
-    lat: mapView.lat - (y - mapView.height / 2) / (60 * mapView.zoom) };
+function mapGeo(x, y, view = mapView) {
+  return { lon: view.lon + (x - view.width / 2) / (60 * lonScale(view.lat) * view.zoom),
+    lat: view.lat - (y - view.height / 2) / (60 * view.zoom) };
+}
+// Exact inverse of mapPixel with the new centre latitude: preserve the geographic
+// point under the pointer even where longitude scale changes with latitude.
+function anchorMiniMap(p, x, y) {
+  const v=miniMapView;
+  v.lat=Math.max(-89.9,Math.min(89.9,p.lat+(y-v.height/2)/(60*v.zoom)));
+  v.lon=wrapLon(p.lon-(x-v.width/2)/(60*lonScale(v.lat)*v.zoom));
+}
+function bindMiniMap() {
+  const cv=$('groundMini'), v=miniMapView;
+  const ready=()=>!cv.hidden&&validPos(v)&&v.width>0&&v.height>0;
+  const point=e=>{const r=cv.getBoundingClientRect();return [e.clientX-r.left-cv.clientLeft,e.clientY-r.top-cv.clientTop];};
+  const manual=()=>{v.mode='pan';v.auto=false;};
+  let drag=null;
+  const end=e=>{if(drag?.id===e.pointerId){drag=null;cv.classList.remove('dragging');}};
+  cv.addEventListener('pointerdown',e=>{
+    if(!ready()||e.button!==0||!e.isPrimary||drag)return;
+    const [x,y]=point(e);drag={id:e.pointerId,x,y,anchor:mapGeo(x,y,v),moved:false};
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove',e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    if(!ready()){end(e);return;}
+    const [x,y]=point(e);
+    if(!drag.moved&&Math.hypot(x-drag.x,y-drag.y)<3)return;
+    drag.moved=true;manual();anchorMiniMap(drag.anchor,x,y);
+    cv.classList.add('dragging');drawGround(true);
+  });
+  for(const name of ['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(name,end);
+  cv.addEventListener('wheel',e=>{
+    if(!ready()||!e.deltaY)return;
+    e.preventDefault();const [x,y]=point(e), anchor=mapGeo(x,y,v);
+    manual();v.zoom=clampZoom(v.zoom*(e.deltaY<0?1.25:0.8));anchorMiniMap(anchor,x,y);drawGround(true);
+  },{passive:false});
 }
 
 let airportLayer = null;
@@ -232,7 +266,9 @@ function drawGround(mini = false) {
       : layer?.geometry ? localReference(user, layer.geometry) || 'Plan au sol MSFS'
       : layer?.failed || S.mapAirports?.[apt.icao] === 'missing' ? 'Voies et postes indisponibles'
       : 'Chargement du plan au sol MSFS…';
-    const status = [apt?.icao, taxi?.to, hint, photo?.status].filter(Boolean).join(' · ');
+    const status = [apt?.icao, taxi?.to, hint, photo?.status, view.mode==='pan'?'Vue libre':null].filter(Boolean).join(' · ');
+    $('latGroundAirport').setAttribute('aria-pressed',String(view.mode==='airport'));
+    $('latGroundFollow').setAttribute('aria-pressed',String(view.mode==='follow'));
     const el = $('miniTaxiStatus');
     if (el.textContent !== status) { el.textContent = status; el.title = status; }
   }
@@ -421,6 +457,7 @@ function drawGround(mini = false) {
 }
 
 function bindMap() {
+  bindMiniMap();
   const cv = $('ground');
   const contactAt = (clientX, clientY) => {
     const rect = cv.getBoundingClientRect(), x = clientX - rect.left, y = clientY - rect.top;

@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor fae40cfa23f511be4da94c6bb55fbd889c9707ad HEAD
-          git diff --exit-code fae40cfa23f511be4da94c6bb55fbd889c9707ad HEAD -- src/controller.js src/sim.js src/history-ifr.js src/history-native.js src/history-motion.js src/ground-traffic.js src/terminal-traffic.js src/cruise-traffic.js src/traffic-radio.js src/plan.js renderer/lat-centre.css renderer/unified-layout.css renderer/nd.js renderer/map.js renderer/volume.js
+          git diff --exit-code fae40cfa23f511be4da94c6bb55fbd889c9707ad HEAD -- src/controller.js src/sim.js src/history-ifr.js src/history-native.js src/history-motion.js src/ground-traffic.js src/terminal-traffic.js src/cruise-traffic.js src/traffic-radio.js src/plan.js renderer/lat-centre.css renderer/unified-layout.css renderer/nd.js renderer/volume.js
           test "$(node -p "require('./package.json').version")" = '0.1.0-test.99'
       - uses: actions/setup-node@v4
         with:
@@ -49,6 +49,16 @@ jobs:
         with:
           name: ATC-Microphone-Test99-PTT
           path: dist/preview-ptt/*.png
+          if-no-files-found: error
+          retention-days: 30
+      - name: Vérifier mini-carte interactive dans Electron
+        timeout-minutes: 3
+        run: npx --no-install electron test/mini-map-ui.cjs
+      - name: Captures réelles de la mini-carte
+        uses: actions/upload-artifact@v4
+        with:
+          name: ATC-Microphone-Test99-Mini-Carte
+          path: dist/preview-mini-map/*.png
           if-no-files-found: error
           retention-days: 30
       - name: Fabriquer l'installateur

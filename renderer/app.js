@@ -9,6 +9,7 @@ let lastSugg = '';
 let lastRadioPlan = null;
 const taxiMiniActive = TaxiMini.create();
 let showTaxiMini = false;
+let miniViewContext = null;
 let ptt = { kind: 'key', code: 'Space', pad: -1, button: -1 };
 bindMap();
 window.api.radioBackground().then((url) => {
@@ -68,7 +69,7 @@ function applyLatLayout() {
   if(wide) {
     latHeader.insertBefore(latNav,latHeaderPills);
     latHeaderPills.append(latSound);
-    miniMapView.mode='airport'; miniMapView.auto=true;
+    if(miniMapView.mode!=='pan'){miniMapView.mode='airport'; miniMapView.auto=true;}
     $('latCentre').hidden = false;
     $('latRadarHome').append(latRadar);
     latDetails.forEach(detail => { detail.removeAttribute('name'); detail.open = true; });
@@ -76,7 +77,7 @@ function applyLatLayout() {
   } else {
     document.body.insertBefore(latNav,document.querySelector('main'));
     latNav.append(latSound);
-    miniMapView.mode='follow'; miniMapView.auto=true;
+    if(miniMapView.mode!=='pan'){miniMapView.mode='follow'; miniMapView.auto=true;}
     latAside.append(latClearance,latRadar);
     $('latCentre').hidden = true;
     latDetails.forEach(detail => { detail.open = false; detail.setAttribute('name','radio-tools'); });
@@ -89,11 +90,19 @@ function updateMiniView(s) {
   // planned airport, not a simulator observation.
   const staticPreview=!!(latWide&&s&&!s.sim.connected&&planned?.icao&&Number.isFinite(s.planApts?.dep?.lat??planned.lat)&&Number.isFinite(s.planApts?.dep?.lon??planned.lon));
   const next=!!(s&&taxiMiniActive(s.sim,s.atc?.phase))||staticPreview;
-  if(staticPreview&&(!showTaxiMini||miniMapView.mode!=='airport')){miniMapView.mode='airport';miniMapView.auto=true;}
+  const apt=next?nearbyAirport(s.sim.connected&&validPos(s.sim.user)?s.sim.user:null):null;
+  const context=next?(staticPreview?'preview:':'live:')+(apt?.icao||planned?.icao||''):null;
+  // Preserve a manual camera on all telemetry, photo and responsive redraws.
+  // A genuinely different airport/flight context starts a fresh view.
+  if(next&&context!==miniViewContext){
+    miniMapView.mode=staticPreview||latWide?'airport':'follow';miniMapView.auto=true;
+    miniMapView.lat=null;miniMapView.lon=null;
+  }
+  miniViewContext=context;
   showTaxiMini=next;
   for(const id of ['miniTaxiTitle','miniTaxiHint','groundMini','miniTaxiStatus'])$(id).hidden=!showTaxiMini;
   for(const id of ['miniRadarTitle','miniRadarControls','ndMini','ndMiniStatus'])$(id).hidden=showTaxiMini;
-  $('latGroundControls').hidden=!latWide||!showTaxiMini;
+  $('latGroundControls').hidden=!showTaxiMini;
   $('latGroundFollow').disabled=staticPreview;
 }
 applyLatLayout();
