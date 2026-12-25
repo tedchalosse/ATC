@@ -268,7 +268,7 @@ function renderTrafficDiagnostic() {
     }
     const q=tInfo?.sourceSnapshot;
     if(q&&(tInfo?.ground?.enabled||tInfo?.terminal?.enabled||tInfo?.cruise?.enabled)){
-      hint.push('Source publique ADS-B : '+q.used+'/'+q.limit+' requêtes (budget local, session du jour UTC)'+(q.limited?' · quota/délai fournisseur atteint':'')+
+      hint.push('Source publique ADS-B : '+q.used+'/'+q.limit+' requêtes ('+(q.persistentBudget?'budget local journalier conservé entre redémarrages':'budget local, session du jour UTC')+')'+(q.budgetWritable===false?' · compteur indisponible, aucune nouvelle requête':'')+(q.limited?' · quota/délai fournisseur atteint':'')+
         (q.sharedAirport?' · lecture commune '+q.sharedAirport+' : '+q.sharedRequests+' requêtes, '+q.sharedReuses+' lectures réutilisées (même horodatage)'+(Number.isFinite(q.lastSharedAt)?' · dernier relevé '+new Date(q.lastSharedAt).toISOString().slice(11,19)+'Z':'')+(q.sharedPaused?' · retour temporaire aux lectures séparées':''):''));
     }
     const departures=q?.departures;
@@ -303,7 +303,7 @@ $('openTrafficDiag').addEventListener('click',()=>{
 $('trafficDiagFilter').addEventListener('change',renderTrafficDiagnostic);
 
 // Mode expérimental, action explicite et temporaire. Pas d'activation implicite.
-const burstReasons={off:'inactif',stopped:'arrêté',context:'attend le terminal du vol en heure réelle',expired:'20 min écoulées',reserve:'réserve quota protégée',limited:'quota/délai fournisseur atteint',failure:'source indisponible',day:'nouveau jour UTC'};
+const burstReasons={off:'inactif',stopped:'arrêté',context:'attend le terminal du vol en heure réelle',expired:'20 min écoulées',reserve:'réserve quota protégée',limited:'quota/délai fournisseur atteint',failure:'source indisponible',budget:'compteur local indisponible, aucune nouvelle requête',day:'nouveau jour UTC'};
 let burstAction=false,burstMessage='';
 function renderBurst(){
  const b=S?.traffic?.terminal?.burst,button=$('terminalBurstToggle'),status=$('terminalBurstStatus');

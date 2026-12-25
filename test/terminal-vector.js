@@ -53,10 +53,16 @@ function motion(p,sec,at){return {...geo.dest(p,p.track,p.gs*sec/3600),alt:p.alt
  assert.equal(vector.count(),0);
  // Duplicate identities and missed observations never generate a vector.
  await vector.clear();now=base;await sweep();await observe([raw1]);
- now+=15000;await sweep();a=await observe([raw2,{...raw2,flight:'SAS202'}]);assert.equal(a.candidates.length,0);
+ now+=15000;await sweep();a=await observe([raw2,{...raw2,hex:raw2.hex.toUpperCase(),flight:'SAS202'}]);assert.equal(a.candidates.length,0);
  await vector.clear();now=base;await sweep();await observe([raw1]);now+=15000;await sweep();a=await observe([raw2]);await admit(a.candidates);
  assert.equal(creates,2);const u=vector.units.get('SAS201'),watchdog=u.timer;
  now=u.path.until;watchdog.fn();await Promise.resolve();await Promise.resolve();assert.equal(vector.count(),0,'independent deadline removes even without a new source poll');
+ // Stop while a refresh command is in flight: late return cannot revive/announce an object.
+ await vector.clear();now=base;await sweep();await observe([raw1]);now+=15000;await sweep();a=await observe([raw2]);await admit(a.candidates);
+ now+=1000;objects.set(1,motion(pair,1,now));vector.aircraft(now);now+=2000;objects.set(1,motion(pair,3,now));assert.equal(vector.aircraft(now).length,1);
+ now=base+30000;objects.set(1,motion(pair,15,now));await sweep();
+ const realCommand=sim.setTerminalWaypoints;let currentContext=true;sim.setTerminalWaypoints=async()=>{currentContext=false;await vector.clear('arrêt utilisateur');};
+ a=await observe([row(30)],{isCurrent:()=>currentContext});assert.equal(a.candidates.length,0);assert.equal(vector.count(),0);sim.setTerminalWaypoints=realCommand;
  // Integration: strict finals stay separate; fresh transition now removes before
  // same-sample strict admission and only a later observed valid final can spawn.
  now=base;let reads=[raw1],strictCreates=0,vectorCreates=0,removed=0;

@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -21,8 +21,9 @@ jobs:
         run: |
           set -euo pipefail
           BASE=49c20052fc9d9d7a5cf0756c6f35cb47283893d1
-          test "$(git rev-parse HEAD^1)" = "$BASE"
-          git diff --exit-code "$BASE" HEAD -- . ':!src/terminal-burst.js' ':!src/live-runway-source.js' ':!src/terminal-vector.js' ':!src/terminal-traffic.js' ':!src/main.js' ':!src/preload.js' ':!renderer/index.html' ':!renderer/app.js' ':!package.json' ':!package-lock.json' ':!src/changelog.json' ':!test/terminal-burst.js' ':!test/terminal-vector.js' ':!test/terminal-vector-simconnect.js' ':!test/nd-ui-preload.cjs' ':!test/terminal-vector-ui.cjs' ':!.github/workflows/preview-atc-terminal-vector-test103.yml'
+          test "$(git rev-parse HEAD^1)" = "e6c377070ffd9fe2b4b445f60d2181b3e9671c92"
+          test "$(git rev-parse HEAD^1^1)" = "$BASE"
+          git diff --exit-code "$BASE" HEAD -- . ':!src/terminal-burst.js' ':!src/live-runway-source.js' ':!src/terminal-vector.js' ':!src/terminal-traffic.js' ':!src/main.js' ':!src/preload.js' ':!renderer/index.html' ':!renderer/app.js' ':!package.json' ':!package-lock.json' ':!src/changelog.json' ':!test/terminal-burst.js' ':!test/terminal-vector.js' ':!test/terminal-vector-simconnect.js' ':!test/nd-ui-preload.cjs' ':!test/terminal-vector-ui.cjs' ':!.github/workflows/preview-atc-terminal-vector-test103.yml' ':!test/observed-traffic.js' ':!src/adsb-budget.js'
           test "$(node -p "require('./package.json').version")" = '0.1.0-test.103'
       - run: npm ci
       - name: Vérifier trajectoire 3D et quota du terminal (fixtures)
@@ -67,7 +68,7 @@ jobs:
           $proc = Start-Process -FilePath $new.FullName -ArgumentList @('/S', "/D=$location") -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "Installation Test.103 : $($proc.ExitCode)" }
           $env:LAT_INSTALL_ASAR = Join-Path $location 'resources/app.asar'
-          node -e "const a=require('@electron/asar'),f=require('fs'),p=JSON.parse(a.extractFile(process.env.LAT_INSTALL_ASAR,'package.json'));if(p.version!=='0.1.0-test.103')throw Error('version '+p.version);for(const n of ['src/terminal-burst.js','src/terminal-vector.js','src/terminal-observation.js','src/terminal-traffic.js','src/live-runway-source.js','src/main.js','src/preload.js','renderer/app.js','renderer/index.html','renderer/map.js','renderer/nd.js'])if(!a.extractFile(process.env.LAT_INSTALL_ASAR,n).equals(f.readFileSync(n)))throw Error('fichier installé différent '+n);"
+          node -e "const a=require('@electron/asar'),f=require('fs'),p=JSON.parse(a.extractFile(process.env.LAT_INSTALL_ASAR,'package.json'));if(p.version!=='0.1.0-test.103')throw Error('version '+p.version);for(const n of ['src/adsb-budget.js','src/terminal-burst.js','src/terminal-vector.js','src/terminal-observation.js','src/terminal-traffic.js','src/live-runway-source.js','src/main.js','src/preload.js','renderer/app.js','renderer/index.html','renderer/map.js','renderer/nd.js'])if(!a.extractFile(process.env.LAT_INSTALL_ASAR,n).equals(f.readFileSync(n)))throw Error('fichier installé différent '+n);"
           if ($LASTEXITCODE -ne 0) { throw 'Application installée incorrecte' }
       - name: Vérifier manifeste et blockmap du canal Test
         shell: bash

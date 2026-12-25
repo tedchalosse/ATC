@@ -153,14 +153,14 @@ class TerminalVectorTraffic {
       !Number.isFinite(sample.observedAt)||sample.observedAt<=this.lastSnapshot)return {transition,candidates};
     this.lastSnapshot=sample.observedAt;
     const counts=new Map(),callCounts=new Map();
-    for(const a of sample.radarAircraft){counts.set(a.hex,(counts.get(a.hex)||0)+1);callCounts.set(a.flight,(callCounts.get(a.flight)||0)+1);}
+    for(const a of sample.radarAircraft){const h=String(a.hex||'').toLowerCase();counts.set(h,(counts.get(h)||0)+1);callCounts.set(a.flight,(callCounts.get(a.flight)||0)+1);}
     const fresh=new Map(),pairs=new Map();
     this.stats={received:sample.radarAircraft.length,measured:0,paired:0,eligible:0,created:0,confirmed:this.aircraft(now).length,rejected:{}};
     const reject=k=>{if(this.stats)this.stats.rejected[k]=(this.stats.rejected[k]||0)+1;};
     for(const a of sample.radarAircraft){
       const p=measured(a,airport,sample.observedAt,now,reject);
       if(!p)continue;
-      if(counts.get(a.hex)!==1||callCounts.get(a.flight)!==1||blocked.has(p.callsign)){reject('vectorIdentity');continue;}
+      if(counts.get(p.hex)!==1||callCounts.get(a.flight)!==1||blocked.has(p.callsign)||(sample.terminalAmbiguousHex||[]).includes(p.hex)){reject('vectorIdentity');continue;}
       fresh.set(p.hex,p);const c=coherent(this.tracks.get(p.hex),p);if(c)pairs.set(p.hex,c);else reject('vectorPair');
     }
     this.tracks=fresh;
@@ -179,6 +179,7 @@ class TerminalVectorTraffic {
         u.path=path;u.p=p;u.commandAt=this.clock();u.first=null;u.confirmed=false;this.arm(u);
       }catch{await this.remove(u,'commande de trajectoire refusée');}
     }
+    if(!isCurrent()||!this.stats||this.session!==session)return {transition,candidates:[]};
     for(const p of pairs.values()){
       if(strictHex.has(p.hex)||this.units.has(p.callsign)||transition.has(p.callsign))continue;
       const path=segment(p,airport);if(!path){reject('vectorRunway');continue;}

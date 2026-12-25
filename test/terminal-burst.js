@@ -2,6 +2,8 @@
 const assert=require('node:assert/strict');
 const {TerminalBurst,INTERVAL,DURATION,MAX_REQUESTS}=require('../src/terminal-burst');
 const {LiveRunwaySource}=require('../src/live-runway-source');
+const {makeAdsbBudgetStore}=require('../src/adsb-budget');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const apt={icao:'ENGM',lat:60.1939,lon:11.1004,alt:681},key={};
 let now=Date.UTC(2026,11,25,16,0,0),b=new TerminalBurst();
 assert.equal(b.view(now,0,false).active,false,'default off');
@@ -45,5 +47,20 @@ assert(b.start(apt.icao,key,now,0,false).ok);assert.equal(b.view(now+DURATION,0,
  assert.equal(source.terminalBurstStatus().active,false);assert(!source.startTerminalBurst(apt.icao,key).ok);
  assert.equal(source.count,300,'reserve not spent by burst');
  now+=20000;assert.equal((await source.sampleTerminal(apt)).status,'ok','normal mode may retain reserved budget');assert.equal(source.count,301);
- console.log('Burst: explicit, bounded 20 min/80, default 90 s, 15 s selected, one shared packet, 100 reserved, 429 and failure stop.');
+ // Actual local budget file: no aircraft identifiers, and reservations persist
+ // across reconstructed source instances (a user restarting ATC).
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lat-adsb-budget-')),file=path.join(dir,'adsb-budget.json');
+ const budgetStore=makeAdsbBudgetStore(()=>file);let trackedCalls=0;
+ const newSource=(store=budgetStore)=>new LiveRunwaySource({now:()=>now,budgetStore:store,fetcher:async()=>{trackedCalls++;return new Response(JSON.stringify({ac:[],now}),{headers:{'content-type':'application/json'}});}});
+ const day=Math.floor(now/86400000);
+ let s=newSource();assert.equal((await s.sampleTerminal(apt)).status,'ok');assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{day,used:1});
+ s=newSource();assert.equal(s.diagnostics().used,1);assert.equal(s.diagnostics().persistentBudget,true);
+ budgetStore.save(day,299);s=newSource();assert(s.startTerminalBurst(apt.icao,key).ok);assert.equal((await s.sampleTerminal(apt)).status,'ok');assert.equal(s.diagnostics().used,300);
+ s=newSource();assert(!s.startTerminalBurst(apt.icao,key).ok);assert.equal(s.diagnostics().used,300);
+ budgetStore.save(day,400);s=newSource();assert.equal((await s.sampleTerminal(apt)).status,'rate-limited');assert.equal(trackedCalls,2);
+ now+=86400000;s=newSource();assert.equal((await s.sampleTerminal(apt)).status,'ok');assert.equal(s.diagnostics().used,1);
+ fs.writeFileSync(file,'bad');s=newSource();assert.equal((await s.sampleTerminal(apt)).status,'unavailable');assert.equal(s.terminalBurstStatus().reason,'budget');assert.equal(trackedCalls,3);
+ s=newSource({load:()=>0,save:()=>{throw Error('disk');}});assert.equal((await s.sampleTerminal(apt)).status,'unavailable');assert(!s.startTerminalBurst(apt.icao,key).ok);assert.equal(trackedCalls,3,'counter failure never consumes a request');
+ fs.unlinkSync(file);fs.rmdirSync(dir);
+ console.log('Burst: explicit, bounded 20 min/80, default 90 s, 15 s selected, one shared packet, 100 reserved, 429 and failure stop, daily quota persisted across restarts.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -74,9 +74,9 @@ async function boundedJSON(response, maxBytes=MAX_BYTES) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 class LiveRunwaySource {
-  constructor({fetcher=globalThis.fetch,now=Date.now}={}) {
+  constructor({fetcher=globalThis.fetch,now=Date.now,budgetStore=null}={}) {
     this.fetcher=fetcher;
-    this.now=now;
+    this.now=now;this.budgetStore=budgetStore;this.budgetWritable=true;
     this.airports=new Map();
     this.nextRequest=0;
     this.limitedUntil=0;
@@ -94,10 +94,12 @@ class LiveRunwaySource {
   }
   rollDay(t=this.now()) {
     const day=Math.floor(t/DAY_MS);
-    if(day!==this.bucket){if(this.bucket!==-1)this.terminalBurst.stop('day');this.bucket=day;this.count=0;this.sharedRequests=0;this.sharedReuses=0;}
+    if(day!==this.bucket){if(this.bucket!==-1)this.terminalBurst.stop('day');this.bucket=day;this.count=0;this.sharedRequests=0;this.sharedReuses=0;this.budgetWritable=true;
+      if(this.budgetStore)try{const used=this.budgetStore.load(day);if(!Number.isInteger(used)||used<0||used>LOCAL_DAILY_MAX)throw Error('invalid budget');this.count=used;}catch{this.budgetWritable=false;}}
   }
   startTerminalBurst(icao,key){
     const now=this.now();this.rollDay(now);
+    if(!this.budgetWritable)return {ok:false,reason:'budget'};
     const previous=this.terminalBurst.session;
     const r=this.terminalBurst.start(icao,key,now,this.count,now<this.limitedUntil);
     if(r.ok&&!previous){for(const k of ['terminal:'+icao,'shared:'+icao])if(this.airports.has(k))this.airports.set(k,Math.min(this.airports.get(k),now+BURST_INTERVAL));}
@@ -110,7 +112,8 @@ class LiveRunwaySource {
   }
   terminalBurstStatus(){
     const now=this.now();this.rollDay(now);
-    return this.terminalBurst.view(now,this.count,now<this.limitedUntil);
+    const state=this.terminalBurst.view(now,this.count,now<this.limitedUntil||!this.budgetWritable);
+    return this.budgetWritable?state:{...state,active:false,reason:'budget',limited:true};
   }
   burstFor(icao){const now=this.now();this.rollDay(now);return this.terminalBurst.active(icao,now,this.count,now<this.limitedUntil);}
   // Only the main traffic loop may opt in when both local modes are enabled.
@@ -122,7 +125,7 @@ class LiveRunwaySource {
   }
   diagnostics(msfs=[]) {
     const now=this.now();this.rollDay(now);
-    return {sharedAirport:this.sharedAirport,sharedRequests:this.sharedRequests,sharedReuses:this.sharedReuses,
+    return {...(this.budgetStore?{persistentBudget:true,budgetWritable:this.budgetWritable}:{}),sharedAirport:this.sharedAirport,sharedRequests:this.sharedRequests,sharedReuses:this.sharedReuses,
       used:this.count,limit:LOCAL_DAILY_MAX,limited:now<this.limitedUntil||this.count>=LOCAL_DAILY_MAX,
       sharedPaused:!!this.sharedAirport&&now<this.sharedPauseUntil,
       lastSharedAt:this.sharedCache?.observedAt??null,
@@ -170,10 +173,12 @@ class LiveRunwaySource {
        !finite(apt.lat,-90,90) || !finite(apt.lon,-180,180))return empty('unavailable');
     const t=this.now(), key=mode.cruise ? 'cruise' : mode.shared ? 'shared:'+apt.icao : mode.ground ? 'ground:'+apt.icao : mode.terminal ? 'terminal:'+apt.icao : apt.icao;
     this.rollDay(t);
+    if(!this.budgetWritable)return empty('unavailable');
     if(t<this.limitedUntil || this.count>=LOCAL_DAILY_MAX)return empty('rate-limited');
     if(this.inFlight || t<this.nextRequest || t<(this.airports.get(key)||0))return empty('cooldown');
     for(const [k,until] of this.airports)if(until<=t)this.airports.delete(k);
     if(mode.fast&&!this.terminalBurst.reserve(apt.icao,t,this.count,t<this.limitedUntil))return empty('cooldown');
+    if(this.budgetStore)try{this.budgetStore.save(this.bucket,this.count+1);}catch{this.budgetWritable=false;this.terminalBurst.stop('budget');return empty('unavailable');}
     this.airports.set(key,t+(mode.fast?BURST_INTERVAL:mode.cruise ? 120_000 : mode.shared ? SHARED_INTERVAL : mode.ground ? 45_000 : AIRPORT_INTERVAL));
     this.inFlight=true;
     this.nextRequest=t+MIN_INTERVAL;

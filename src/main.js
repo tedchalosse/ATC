@@ -97,7 +97,8 @@ let win = null;
 let pushStatus = '';
 let sim, cruise, terminal, ground, history, ctl, voice, liaison, gsx, clearanceAudio;
 const metar = new Metar();
-const liveRunwaySource = new LiveRunwaySource();
+const {makeAdsbBudgetStore}=require('./adsb-budget');
+const liveRunwaySource = new LiveRunwaySource({budgetStore:makeAdsbBudgetStore(()=>path.join(dataDir(),'adsb-budget.json'))});
 let aeroDataBoxKey='';
 const aeroDataBox=new AeroDataBox({enabled:()=>settings.aeroDataBoxEnabled===true,key:()=>aeroDataBoxKey,
  reserve:at=>{
