@@ -23,7 +23,7 @@ app.whenReady().then(async()=>{
  const out=path.join(__dirname,'../dist/preview-mini-map');fs.mkdirSync(out,{recursive:true});
  const snap=async name=>{const x=await dev.sendCommand('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(out,name),Buffer.from(x.data,'base64'));};
  await viewport(1278,833);
- await run(`window.api.testCentrePreview();const badge=document.createElement('span');badge.className='pill strong';badge.textContent='DONNÉES DE TEST';document.querySelector('.top .pills').append(badge);`);
+ await run(`window.api.testCentrePreview();const badge=document.createElement('span');badge.className='pill strong';badge.id='miniMapFixtureBadge';badge.textContent='DONNÉES DE TEST';document.querySelector('.top .pills').append(badge);`);
  await wait("photoLayer?.image&&miniMapView.width>0");
  await click('latGroundFollow');assert.equal((await state()).mode,'follow');
  const first=await state(),a=await p(),before=await run(`mapGeo(${a.l},${a.t},miniMapView)`);
@@ -44,9 +44,9 @@ app.whenReady().then(async()=>{
  assert.match(await run("document.getElementById('miniTaxiStatus').textContent"),/MSFS non connecté.*Vue libre/);
  await snap('mini-carte-prevol-vue-libre.png');
  await click('latGroundAirport');assert.equal((await state()).mode,'airport');
- await viewport(768,550);await run("window.api.testPhase('taxi',12,true)");
+ await run("document.getElementById('miniMapFixtureBadge').remove()");await viewport(768,550);await run("window.api.testPhase('taxi',12,true)");await new Promise(r=>setTimeout(r,200));
  await wait("!document.getElementById('groundMini').hidden&&miniMapView.width>0");
- assert.ok(await run("document.getElementById('latGroundControls').checkVisibility()&&document.getElementById('groundMini').getBoundingClientRect().height>=95"));
+ const compact=await run(`(()=>{const c=document.getElementById('latGroundControls'),m=document.getElementById('groundMini');return {controls:c.checkVisibility(),hidden:c.hidden,display:getComputedStyle(c).display,mapHeight:m.getBoundingClientRect().height,mapBottom:m.getBoundingClientRect().bottom,width:innerWidth,height:innerHeight,wide:document.body.classList.contains('lat-wide')}})()`);assert.ok(compact.controls&&compact.mapHeight>=95&&compact.mapBottom<=compact.height,JSON.stringify(compact));
  const narrow=await state();await drag(25,15);const n=await state();manual(n);assert.notEqual(n.lon,narrow.lon);
  await wheel();await run("window.api.testPhase('taxi',12,true)");manual(await state());
  await snap('mini-carte-compacte.png');
