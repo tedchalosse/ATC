@@ -73,11 +73,14 @@ jobs:
       - name: Diagnostic trafic réel dans Electron (fixture sans réseau)
         timeout-minutes: 3
         run: npx --no-install electron test/shared-traffic-ui.cjs
+      - name: Vérifier et capturer le diagnostic après rendu effectif
+        timeout-minutes: 3
+        run: npx --no-install electron test/combined-traffic-ui.cjs
       - name: Captures réelles du trafic
         uses: actions/upload-artifact@v4
         with:
           name: ATC-Test100-Trafic
-          path: dist/preview-traffic-shared/*.png
+          path: dist/preview-traffic-shared/ATC-Test100-diagnostic-trafic.png
           if-no-files-found: error
           retention-days: 30
 
