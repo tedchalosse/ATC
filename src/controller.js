@@ -75,7 +75,7 @@ class Controller extends EventEmitter {
   reset() {
     this.flightRevision = (this.flightRevision || 0) + 1;
     // Une rotation ne réutilise ni la dernière trame, ni le trajet au sol de la précédente.
-    this.lastUser = null; this.aircraft = []; this.taxiRunway = null;
+    this.lastUser = null; this.aircraft = []; this.taxiRunway = null; this.missedTrafficEvidence=null;
     for (const t of this.timers || []) clearTimeout(t); // réponses en attente du vol précédent : annulées
     this.manualSid = null; this.manualRunways = {}; this.clearanceDeparture = null; this.clearancePlan = null; this.plan = null; this.descentProfile = null; this.dep = null; this.arr = null;
     this.centerCur = null; this.centerChannel = null; this.centerAt = 0;
@@ -125,9 +125,11 @@ class Controller extends EventEmitter {
       delete this.flags.missedStrictRejoin;delete this.flags.missedRejoin;
     }
   }
-  missedProfile(){
-    const p=missedNav.profile(this.arr,this.plan,this.arrRwy?.name);
-    return p&&this.now()-p.dataAt>=0&&this.now()-p.dataAt<12*3600000?p:null;
+  missedProfiles(){
+    return missedNav.profiles(this.arr,this.plan,this.arrRwy?.name).filter(p=>this.now()-p.dataAt>=0&&this.now()-p.dataAt<12*3600000);
+  }
+  missedProfile(identity=this.flags.missed?.procedure?.identity||this.flags.missedStrictRejoin?.procedure?.identity||this.flags.missedConfirmation?.identity){
+    return this.missedProfiles().find(p=>p.identity===identity)||null;
   }
   missedConfirmed(){
     const p=this.missedProfile(),s=this.flags.missedConfirmation;
@@ -138,8 +140,13 @@ class Controller extends EventEmitter {
     const t=user?.at??user?.seenAt;
     return user?.onGround===false&&Number.isFinite(t)&&t<=this.now()+1000&&this.now()-t<=8000&&Number.isFinite(user.ialt);
   }
-  confirmMissedFmc(){
-    const p=this.missedProfile();
+  missedTrafficFresh(){
+    const e=this.missedTrafficEvidence,now=this.now();
+    return this.settings.traffic===true&&e?.airport===this.plan?.dest.icao&&
+      [e.groundAt,e.terminalAt].every(t=>Number.isFinite(t)&&now-t>=0&&now-t<=17000);
+  }
+  confirmMissedFmc(identity){
+    const p=this.missedProfile(identity);
     if(!p||!this.missedFresh()||!this.phaseIs('approach','final')||this.flags.missed)return false;
     this.flags.missedConfirmation={identity:p.identity,dataAt:p.dataAt,revision:this.flightRevision,at:this.now()};
     return true;
@@ -599,7 +606,7 @@ class Controller extends EventEmitter {
     if(!byCopilot&&['missedfmc','misseddone'].includes(intentHint)){
       const offered=this.suggestions().find(x=>x.intent===intentHint&&x.text===text);
       if(!offered)return {ok:false,error:'Confirmation non disponible'};
-      const ok=intentHint==='missedfmc'?this.confirmMissedFmc():this.confirmMissedDone();
+      const ok=intentHint==='missedfmc'?this.confirmMissedFmc(offered.identity):this.confirmMissedDone();
       if(ok&&intentHint==='misseddone')this.say('approach','arr',[st.lang==='fr'?'reçu, attendez nouvelle approche':'roger, expect another approach']);
       return {ok,intent:intentHint};
     }
@@ -684,9 +691,11 @@ class Controller extends EventEmitter {
         (this.phaseIs('approach','final') || this.phase==='descent' && this.station==='approach')) {
       add('goaround', fr ? `${st}, ${cs}, remettons les gaz` : `${st}, ${cs}, going around`);
     }
-    const missedProfile=this.missedProfile(), missed=this.flags.missed;
-    if(missedProfile&&!missed&&!this.missedConfirmed()&&this.phaseIs('approach','final')&&this.missedFresh())
-      add('missedfmc',fr?`Je confirme au FMC ${missedProfile.label}`:`I confirm FMC ${missedProfile.label}`);
+    const missed=this.flags.missed;
+    if(!missed&&this.phaseIs('approach','final')&&this.missedFresh()){
+      for(const p of this.missedProfiles())if(p.identity!==this.missedConfirmed()?.identity)
+        out.push({intent:'missedfmc',identity:p.identity,text:fr?`Je confirme au FMC ${p.label}`:`I confirm FMC ${p.label}`});
+    }
     if(missed?.strict&&missed.stage==='rejoin'&&missed.procedure&&missed.terminalSeen&&!missed.completed&&
       this.station==='approach'&&!this.flags.needCheckin&&this.missedFresh())
       add('misseddone',fr?`Procédure interrompue terminée, prêt pour une nouvelle approche ${missed.procedure.label}`:
@@ -2114,6 +2123,7 @@ class Controller extends EventEmitter {
     if (!Number.isFinite(sampleAt) || sampleAt<=m.sampleAt || sampleAt>this.now()+1000 ||
         this.now()-sampleAt>8000 || !Number.isFinite(user.ialt)) return;
     m.sampleAt=sampleAt;
+    if(m.strict&&runway)this.arrivalRunwayTraffic(runway);
     if(m.strict&&m.procedure){
       const p=this.missedProfile();
       if(!p||p.identity!==m.procedure.identity||p.dataAt!==m.procedure.dataAt){m.procedure=null;m.completed=false;}
@@ -2141,11 +2151,11 @@ class Controller extends EventEmitter {
     if(m.strict){
       // Unknown X/holds/variants do not receive a fabricated automatic rejoin.
       // Even verified Y requires actual terminal observation + pilot report.
-      const p=this.missedProfile(),final=approach.ilsProfile(this.plan?.dest.icao,runway.name,this.arr,this.plan?.dest.approach);
+      const p=this.missedProfile(),final=approach.ilsProfile(this.plan?.dest.icao,runway.name,this.arr,p?.label);
       if(!m.completed||!m.procedure||!p||p.identity!==m.procedure.identity||p.dataAt!==m.procedure.dataAt||
         !p.identity.startsWith('4/')||final?.source!=='MSFS-navdata'||final.variant!=='Y'||
         !approach.readyForIls(final,g,user))return;
-      if(this.settings.traffic!==true)return;
+      if(!this.missedTrafficFresh())return;
       const traffic=this.arrivalRunwayTraffic(runway);
       const seq=this.arrivalOrder(user);
       if(!traffic.free||traffic.uncertain.length||traffic.ahead.length||seq&&seq.gap<6)return;
@@ -2168,7 +2178,7 @@ class Controller extends EventEmitter {
   // user : état de votre avion ; aircraft : avions IA [{ callsign, lat, lon, alt, gs, onGround }]
   tick(user, aircraft) {
     this.lastUser = user; this.aircraft = aircraft || [];
-    if (!this.plan || !user) { this.cdgArrival=null; return; }
+    if (!this.plan || !user) { this.cdgArrival=null; if(this.flags.missedStrictRejoin)this.invalidateMissedProcedure(); return; }
     this.observeClimbClearance(user);
     const fr = this.lang() === 'fr';
     const busy = this.now() - this.lastUserTx < this.delay + 1500;
@@ -2261,13 +2271,13 @@ class Controller extends EventEmitter {
         if (this.flags.missed) { this.updateMissedApproach(user); break; }
         if(this.flags.missedStrictRejoin){
           const m=this.flags.missedStrictRejoin,p=this.missedProfile();
-          const final=e&&approach.ilsProfile(this.plan?.dest.icao,e.name,this.arr,this.plan?.dest.approach);
+          const final=e&&approach.ilsProfile(this.plan?.dest.icao,e.name,this.arr,p?.label);
           const geoFinal=e&&approach.finalGeometry(e,user);
           const traffic=e&&this.arrivalRunwayTraffic(e),seq=this.arrivalOrder(user);
           if(!p||p.identity!==m.procedure?.identity||p.dataAt!==m.procedure?.dataAt){
             this.invalidateMissedProcedure();break;
           }
-          if(this.settings.traffic!==true||!this.missedFresh(user)||!this.usableRunway('arr',e?.name)||!final||final.variant!=='Y'||final.source!=='MSFS-navdata'||
+          if(!this.missedTrafficFresh()||!this.missedFresh(user)||!this.usableRunway('arr',e?.name)||!final||final.variant!=='Y'||final.source!=='MSFS-navdata'||
             !geoFinal||!approach.readyForIls(final,geoFinal,user)||!traffic?.free||traffic.uncertain.length||traffic.ahead.length||seq&&seq.gap<6)break;
         }
         if (!user.onGround && this.holdUnavailableArrival('approach')) break;
@@ -2281,7 +2291,7 @@ class Controller extends EventEmitter {
         }
         if (this.continueDescent(user)) break;
         if (!this.flags.ilsReady && this.handleHaneda34L(user,e)) break;
-        const profile = e && approach.ilsProfile(this.plan?.dest.icao, e.name, this.arr, this.matchesArrivalProcedure(e.name)?this.plan?.dest.approach:undefined);
+        const profile = e && approach.ilsProfile(this.plan?.dest.icao, e.name, this.arr, this.flags.missedStrictRejoin?.procedure?.label||(this.matchesArrivalProcedure(e.name)?this.plan?.dest.approach:undefined));
         const ils = e && (profile || this.arr?.ilsRunways?.includes(e.name));
         if (ils && !this.flags.ilsReady) {
           const geometry = approach.finalGeometry(e, user);
@@ -2338,6 +2348,16 @@ class Controller extends EventEmitter {
               profile ? (fr ? 'jusqu’à interception du plan' : 'until glide path interception') : ''
             ], profile ? [e.name, String(profile.ft)] : [e.name], () => {
                 if (this.phase !== 'approach') return;
+                if(this.flags.missedStrictRejoin){
+                  const m=this.flags.missedStrictRejoin,p=this.missedProfile(),runway=this.arrRwy,u=this.lastUser;
+                  const final=runway&&approach.ilsProfile(this.plan?.dest.icao,runway.name,this.arr,p?.label);
+                  const traffic=runway&&this.arrivalRunwayTraffic(runway),seq=this.arrivalOrder(u);
+                  if(!this.missedTrafficFresh()||!p||p.identity!==m.procedure?.identity||p.dataAt!==m.procedure?.dataAt||
+                    !this.missedFresh(u)||!this.usableRunway('arr',runway?.name)||final?.source!=='MSFS-navdata'||final.variant!=='Y'||
+                    !approach.readyForIls(final,approach.finalGeometry(runway,u),u)||!traffic?.free||traffic.uncertain.length||traffic.ahead.length||seq&&seq.gap<6){
+                    this.invalidateMissedProcedure();return;
+                  }
+                }
                 delete this.flags.missedStrictRejoin;
                 this.flags.ilsReady = true; this.flags.ilsPending = false; delete this.flags.missedRejoin; delete this.flags.missedTraffic;
               });
@@ -2592,10 +2612,10 @@ class Controller extends EventEmitter {
       rejoin:'Remise de gaz · nouvelle approche en attente' };
     return {
       plan: this.plan ? { callsign: this.plan.callsign, origin: this.plan.origin, dest: this.plan.dest, sid: this.plan.sid, star: this.plan.star, initialFl: this.plan.initialFl, steps: this.plan.steps, route: this.plan.route } : null,
-      phase: this.phase, phaseLabel: goAroundLabels[goAroundStage] || PHASE_LABEL[this.phase],
+      phase: this.phase, phaseLabel: (goAroundLabels[goAroundStage] || PHASE_LABEL[this.phase]) + (this.flags.missed?.strict ? (this.flags.missed.procedure?' · '+this.flags.missed.procedure.label:' · procédure non confirmée') : ''),
       goAround: goAroundStage ? { stage:goAroundStage, runway:this.arrivalRunway() || null,
-        ...(this.flags.missed?.strict?{procedure:this.flags.missed.procedure?.label||null,source:this.flags.missed.procedure?.source||null,
-          terminalObserved:this.flags.missed.terminalSeen,completed:this.flags.missed.completed,cycle:'MSFS cycle unknown'}:{}) } : null, station: cur, next, squawk: this.squawk,
+        ...(this.flags.missed?.strict?{procedure:this.flags.missed.procedure?.label||null,source:this.flags.missed.procedure?.source||null,sourceUrl:this.flags.missed.procedure?.sourceUrl||null,
+          terminalObserved:this.flags.missed.terminalSeen,completed:this.flags.missed.completed,cycle:'MSFS cycle unknown',trafficFresh:this.missedTrafficFresh()}:{}) } : null, station: cur, next, squawk: this.squawk,
       departureInfo: this.departureInfo(), clearanceDeparture: this.clearanceDeparture,
       liveRunway: this.explainObservedRunways(),
       runwayAssignment: { dep: this.runwayAssignment('dep'), arr: this.runwayAssignment('arr') },

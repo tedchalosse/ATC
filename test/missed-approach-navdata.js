@@ -30,11 +30,11 @@ function make({raw='ILS Y RWY19R',rows=[proc],stale=false,traffic=true}={}){
  const c=new Controller({delay:0,now:()=>now,settings:{lang:'en',traffic,hearOthers:false}});
  c.setPlan(plan(raw));c.setAirports(origin,arr);c.runways();c.phase='final';c.station='tower';c.stationAptKey='arr';
  let tx=[];c.on('tx',x=>{if(x.kind==='atc')tx.push(x.text)});
- const tick=(dt,n,ft,more={},contacts=[])=>{now+=dt;c.tick({...pos(n),at:now,ialt:ft,alt:ft,agl:ft-680,vs:1200,hdg:196,gs:150,onGround:false,...more},contacts.map(x=>({...x,at:x.at??now})))};
+ const tick=(dt,n,ft,more={},contacts=[])=>{now+=dt;c.missedTrafficEvidence={airport:'ENGM',groundAt:now,terminalAt:now};c.tick({...pos(n),at:now,ialt:ft,alt:ft,agl:ft-680,vs:1200,hdg:196,gs:150,onGround:false,...more},contacts.map(x=>({...x,at:x.at??now})))};
  const confirm=(intent='missedfmc',copilot=false)=>{const p=c.suggestions().find(x=>x.intent===intent);return p&&c.pilotSays(p.text,p.intent,false,copilot)};
  return {c,arr,tick,tx,confirm,pos};
 }
-const a=make();a.tick(0,3,2000);assert(a.c.missedProfile());assert(!a.confirm('missedfmc',true)?.ok);assert(a.confirm().ok);
+const a=make();a.tick(0,3,2000);assert(a.c.missedProfiles().length===1);assert(!a.confirm('missedfmc',true)?.ok);assert(a.confirm().ok);
 a.c.onGoAround();assert(a.c.flags.missed.procedure);assert.match(a.tx.at(-1),/climb to/i);assert.equal(a.c.clearedFt,null);
 a.tick(12000,-2,3500);assert.equal(a.c.flags.missed.stage,'contact');a.c.onCheckin();
 a.tick(5000,15,4000);assert(a.c.flags.missed,'former final geometry does not complete missed approach');
@@ -48,9 +48,12 @@ a.tick(5000,14.8,4000,{},[{...geo.dest(a.pos(0),100,1),objectId:33,callsign:'LAT
 assert(a.c.flags.ilsPending,'confirmed new ILS only after completion, position and traffic');assert(!a.c.flags.missed);
 const above=make();above.tick(0,3,5400);assert(above.confirm().ok);above.c.onGoAround();assert(!/climb to|descend to/.test(above.tx.at(-1)));
 const noConfirm=make();noConfirm.tick(0,3,2000);noConfirm.c.onGoAround();assert(!noConfirm.c.flags.missed.procedure);assert.match(noConfirm.tx.at(-1),/if available/);
-for(const opts of [{raw:'ILS X RWY19R'},{raw:'ILS19R'},{stale:true},{rows:[{...proc,initialFt:1524}]},{rows:[{...proc,legs:[...legs.slice(0,2),{...legs[2],type:14}]}]},{rows:[{...proc,legs:[{...base,minutes:1},...legs.slice(1)]}]},{rows:[proc,proc]}]){
+for(const opts of [{raw:'ILS X RWY19R'},{stale:true},{rows:[{...proc,initialFt:1524}]},{rows:[{...proc,legs:[...legs.slice(0,2),{...legs[2],type:14}]}]},{rows:[{...proc,legs:[{...base,minutes:1},...legs.slice(1)]}]},{rows:[proc,proc]}]){
  const x=make(opts);x.tick(0,3,2000);assert(!x.confirm());x.c.onGoAround();assert(!x.c.flags.missed.procedure);assert(!/climb to/.test(x.tx.at(-1)));
 }
+const generic=make({raw:'ILS19R'});generic.tick(0,3,2000);assert(generic.confirm().ok);generic.c.onGoAround();assert(generic.c.flags.missed.procedure,'generic OFP requires explicit exact FMC report');
+const absent=make({raw:''});absent.tick(0,3,2000);assert(absent.confirm().ok);absent.c.onGoAround();assert(absent.c.flags.missed.procedure);
+const noTraffic=make({traffic:false});noTraffic.tick(0,3,2000);assert(noTraffic.confirm().ok);noTraffic.c.onGoAround();noTraffic.tick(12000,-2,3500);noTraffic.c.onCheckin();noTraffic.tick(5000,30,5000,terminal);assert(noTraffic.confirm('misseddone').ok);noTraffic.tick(5000,15,4000);assert(noTraffic.c.flags.missed,'absence de trafic confirmé ne signifie pas piste libre');
 const changed=make();changed.tick(0,3,2000);assert(changed.confirm().ok);changed.c.onGoAround();changed.c.invalidateMissedProcedure();assert(changed.c.flags.missed.strict&&!changed.c.flags.missed.procedure);
 const changedPlan=make();changedPlan.tick(0,3,2000);assert(changedPlan.confirm().ok);changedPlan.c.setPlan(plan('ILS X RWY19R'));changedPlan.c.onGoAround();assert(!changedPlan.c.flags.missed.procedure);
 console.log('ENGM Y19R synthetic facility records, explicit FMC/completion, stale/ambiguous/hold, traffic and rejoin guards verified.');

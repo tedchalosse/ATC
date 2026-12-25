@@ -412,6 +412,12 @@ function atcLoop() {
     ctl.historyReservation=history?.reservation()||null;
     if (sim.connected && Number.isFinite(age) && age>=0 && age<=4000) {
       const own=sim.user,aircraft=observedAircraft(),plan=ctl.plan,revision=ctl.flightRevision,handle=sim.handle;
+      // Strict missed rejoin does not interpret unavailable ADS-B/simulator
+      // traffic coverage as a free runway. No additional polling is requested.
+      const airport=plan?.dest?.icao, g=ground?.sampleStats, t=terminal?.sampleStats;
+      ctl.missedTrafficEvidence=settings.traffic&&settings.liveGroundTraffic&&settings.liveTerminalTraffic&&
+        g?.airport===airport&&t?.airport===airport&&['ok','cooldown'].includes(ground?.status)&&['ok','cooldown'].includes(terminal?.status)?
+        {airport,groundAt:g.observedAt,terminalAt:t.observedAt}:null;
       ctl.tick(own,aircraft);
       if(chartsTrafficContext?.plan===plan&&chartsTrafficContext?.revision===revision&&chartsTrafficContext?.handle===handle&&ctl.plan===plan&&ctl.flightRevision===revision)
         chartsTrafficCache={plan,revision,handle,frame:makeFrame({plan,own,aircraft,enabled:settings.traffic,connected:sim.connected})};
@@ -419,6 +425,7 @@ function atcLoop() {
     }
     else {
       chartsTrafficCache=null;
+      ctl.missedTrafficEvidence=null;
       liaison?.invalidateLive();
       if (ctl.lastUser) ctl.tick(null, []);
     }
@@ -518,7 +525,7 @@ app.whenReady().then(async () => {
   } catch { /* Pas encore de programme importé. */ }
   sim = new Sim();
   loadModels(); saveSettings();
-  ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true } });
+  ctl = new Controller({ liveRunwayEvidence, settings: { lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, traffic:settings.traffic===true, followRealRunways: settings.followRealRunways === true } });
   // Un horaire peut préciser l'origine d'un contact déjà observé, jamais créer un avion.
   const observedModel = c => models.pick(c.airline,c.type || models.usualType(c.airline) || 'A320',c.callsign);
   ground=new GroundTraffic({sim,source:liveGroundSource,model:c=>models.pick(c.airline,c.type,c.callsign,null,{allowForeign:false,exactType:true}),log});
@@ -707,7 +714,7 @@ app.whenReady().then(async () => {
     voice.setKey(settings.azureKey, settings.azureRegion);
     if(!settings.traffic||!settings.liveGroundTraffic||!settings.liveTerminalTraffic)liveRunwaySource.setSharedAirport(null);
     sim.setTrafficFrames(settings.lowMemory);
-    ctl.setSettings({ lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, followRealRunways: settings.followRealRunways === true });
+    ctl.setSettings({ lang: settings.lang, closed: settings.closed, hearOthers: settings.hearOthers, copilotMode: settings.copilotMode, traffic:settings.traffic===true, followRealRunways: settings.followRealRunways === true });
     if (wasFollowing !== settings.followRealRunways) {
       runwayEpoch++;
       if (!settings.followRealRunways) { liveRunwayEvidence.reset(); ctl.observedSelection = {}; }

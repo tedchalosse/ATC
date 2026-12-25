@@ -57,8 +57,18 @@ const sourceUrl='https://aim-prod.avinor.no/no/AIP/View/Index/156/2026-11-26-AIR
 // AIP Y19R initial climb 5000ft and terminal BAVAD. Corroboration checks
 // local coded course-to-DME legs; no geometry inferred for DME/turns.
 // Deliberately rejects unsupported encodings, true-course variants and holds.
-function profile(airport,plan,rwy){
-  const picked=selection(plan?.dest?.approach,rwy);
+function profile(airport,plan,rwy,explicit=null){
+  const raw=plan?.dest?.approach,planned=selection(raw,rwy);
+  // A missing or generic OFP is not a confirmation. It may offer the
+  // pilot a precise FMC report; any explicit variant conflict is rejected.
+  const generic=id(raw).replace(/[\s_-]/g,'').match(/^(ILS|LOC|I|L)(?:RWY)?(\d{2}[LRC]?)$/);
+  let picked=planned;
+  if(explicit){
+    const type=explicit==='4/19R/Y'?4:explicit==='5/19R/Y'?5:null;
+    if(!type||planned&&key(planned)!==explicit||
+      raw&&!planned&&(!generic||generic[2]!==rwy||(['ILS','I'].includes(generic[1])?4:5)!==type))return null;
+    picked={type,runway:rwy,suffix:'Y'};
+  }
   if(airport?.icao!=='ENGM'||plan?.dest?.icao!=='ENGM'||rwy!=='19R'||picked?.suffix!=='Y')return null;
   const data=airport.navMissed;
   if(!data||data.source!=='MSFS-navdata'||!Number.isFinite(data.at)||!Array.isArray(data.rows))return null;
@@ -76,4 +86,5 @@ function profile(airport,plan,rwy){
   if(geo.nm({lat:first.originLat,lon:first.originLon},{lat:second.originLat,lon:second.originLon})>.05)return null;
   return {identity:key(picked),label:label(picked),initialFt:a.initialFt,terminal:{ident:last.fix,lat:last.lat,lon:last.lon},source,sourceUrl,cycle:'MSFS cycle unknown',dataAt:data.at};
 }
-module.exports={fields,init,collect,complete,selection,key,label,profile};
+function profiles(airport,plan,rwy){return ['4/19R/Y','5/19R/Y'].map(k=>profile(airport,plan,rwy,k)).filter(Boolean);}
+module.exports={fields,init,collect,complete,selection,key,label,profile,profiles};
