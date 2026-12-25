@@ -174,7 +174,9 @@ app.whenReady().then(async () => {
     document.getElementById('latGroundZoomIn').click(); const zoom=miniMapView.zoom>before;
     document.getElementById('latGroundFollow').click();const follow=miniMapView.mode==='follow';
     document.getElementById('latGroundAirport').click();const airport=miniMapView.mode==='airport';
-    return !canvas.hidden && canvas.closest('#latRadarHome')!==null && canvas.getBoundingClientRect().height>250 && zoom && follow && airport && document.getElementById('latTrafficCards').textContent.includes('LAT5486') && document.querySelectorAll('#latTrafficCards .lat-contact').length===4 && !!document.querySelector('.top .tabs');
+    const level=document.getElementById('kLvl').getBoundingClientRect();
+    const clearance=document.querySelector('#radio .radio-clearance').getBoundingClientRect();
+    return level.top>=clearance.top && level.bottom<=clearance.bottom && !canvas.hidden && canvas.closest('#latRadarHome')!==null && canvas.getBoundingClientRect().height>250 && zoom && follow && airport && document.getElementById('latTrafficCards').textContent.includes('LAT5486') && document.querySelectorAll('#latTrafficCards .lat-contact').length===4 && !!document.querySelector('.top .tabs');
   })()`);
   assert.ok(wideTaxi,'Carte de roulage centrale réelle (fixture locale)');
   console.log('Electron : carte de roulage centrale validée, capture en cours');
